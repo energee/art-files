@@ -82,7 +82,7 @@ const COLLAPSED: Ctx["more"] = { typography: false, position: false };
 
 export function LayerInspector(props: {
   /** The app's length unit (rulers.ts) for X, Y, gap, width, height, wrap
-   *  width, module width and QR size; set from the ruler corner or View →
+   *  width, module width, QR size and stroke width; set from the ruler corner or View →
    *  Units, never here. Absent = points. */
   unit?: LengthUnit;
   /** The resolved layer being edited. */

@@ -56,7 +56,7 @@ import {
   addLabelLayer, addLayer, addVariant, adoptMaster, heldAssetIds, referencedAssetIds, masterAssetIds, masterFontIds, referencedFontIds, bindingPatch, unbindPatch, clearLabelOverride, clearOverride, isLabelOnly,
   applyPromotions, pinPromoted, checkLabelBindings, masterChanges, masterDiff, type MasterChange, moveBy, removeVariantIn, renameVariant, showVersion, nearestLine, snapDelta, type SnapTarget, moveLayers, resizeBy, type ResizeHandle, overrideBadges, overriddenPaths, patchLayers, removeLayerIn, setContentIn, learnValueIn, setValue, structureOnlyMaster,
 } from "@/model/edit";
-import { layerRows } from "@/model/rows";
+import { layerRows, rowDraws } from "@/model/rows";
 import { convertConfigV1, convertLabelV2, guideLines } from "@/model/convert";
 import { formatLink, parseLink } from "@/model/format";
 import { rebindLabel } from "@/model/rebindLayers";
@@ -91,7 +91,7 @@ import {
 import { LayerList } from "@/components/LayerList";
 import { useStableCallback } from "@/useStableCallback";
 import { LayerInspector } from "@/components/LayerInspector";
-import { ChoiceBox, TextEditor } from "@/components/TextEditor";
+import { ChoiceBox, TextEditor, tabOutKey } from "@/components/TextEditor";
 import { FileDrop } from "@/components/FileDrop";
 import { MasterPicker, type LibraryEntry } from "@/components/MasterPicker";
 import { AssetDropOverlay } from "@/components/AssetDropOverlay";
@@ -512,7 +512,7 @@ export const DocumentEditor = memo(function DocumentEditor({
   // loaded slots. What the preview (through useSettledQr), the hit boxes, the
   // drag targets and the exports all plan from.
   const drawLayers = useMemo(() => withPageArt(
-    rows.filter((r) => r.layer.enabled && (!r.variant || r.variant.enabled)).map((r) => r.layer),
+    rows.filter(rowDraws).map((r) => r.layer),
     !!texture, !!mask,
   ), [rows, texture, mask]);
   const pageOn = (role: "background" | "mask") =>
@@ -971,6 +971,20 @@ export const DocumentEditor = memo(function DocumentEditor({
     if (!id) return;
     setSelection({ ids: [id], anchor: id });
     focusContentField(id, () => activeRef.current);
+  };
+  /** Tab in a layer's text, barcode or QR field: selects the next layer down
+   *  the Layers list that draws and has one of those fields, and focuses it.
+   *  False when there is none, so the key keeps its normal focus order. */
+  const tabToLayer = (from: string) => {
+    const order = listOrder();
+    for (let i = order.indexOf(from) + 1; i < order.length; i++) {
+      const row = rowById.get(order[i]);
+      if (!row || !rowDraws(row) || row.layer.kind === "image") continue;
+      setSelection({ ids: [row.layer.id], anchor: row.layer.id });
+      focusContentField(row.layer.id, () => activeRef.current);
+      return true;
+    }
+    return false;
   };
   // Read by the toast's action, which outlives the render that showed it: the
   // first invalid layer may have changed by the time it is clicked.
@@ -2382,7 +2396,8 @@ export const DocumentEditor = memo(function DocumentEditor({
           onChange={(lines) => setContent(layer, lines, id)}
           uppercase={uppercaseOf(layer)}
           input={layer.input} min={layer.min} max={layer.max} symbology={layer.symbology}
-          suffix={layer.suffix} choices={layer.choices} title={layer.title} />
+          suffix={layer.suffix} choices={layer.choices} title={layer.title}
+          onTabOut={() => tabToLayer(layer.id)} />
       );
     }
     if (layer.kind === "image") {
@@ -2448,7 +2463,9 @@ export const DocumentEditor = memo(function DocumentEditor({
           <div className="flex items-center gap-1.5">
             <span className="text-[11px] text-muted-foreground">{t("followed by")}</span>
             <Select items={sources} value={src || "none"} onValueChange={(v) => write(link.prefix, v === "none" ? "" : (v ?? ""), false)}>
+              {/* Tab from the link box reaches this picker; Tab from here moves on. */}
               <SelectTrigger id={`${id}-src`} size="sm" aria-label={t("Link suffix")}
+                onKeyDown={tabOutKey(() => tabToLayer(layer.id))}
                 className="h-6 w-32 text-xs">
                 <SelectValue />
               </SelectTrigger>
@@ -2464,7 +2481,7 @@ export const DocumentEditor = memo(function DocumentEditor({
       );
     }
     return (
-      <div className="space-y-1">
+      <div className="space-y-1" onKeyDown={tabOutKey(() => tabToLayer(layer.id))}>
         <Label id={`${id}-label`} htmlFor={id} className="text-xs text-muted-foreground">
           {layer.kind === "barcode" ? t("Code") : t("Value")}
         </Label>

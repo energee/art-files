@@ -395,7 +395,6 @@ const en = {
   "Stroke Color": "Stroke Color",
   "Stroke Plate": "Stroke Plate",
   "Stroke Width": "Stroke Width",
-  "Stroke width is pixels at 600 DPI": "Stroke width is pixels at 600 DPI",
   "Solid background": "Solid background",
   "New choice": "New choice",
   "New choice {{count}}": "New choice {{count}}",
