@@ -32,7 +32,7 @@ import {
 } from "lucide-react";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Layer, LayerKind } from "@/model/layers";
-import type { LayerRow } from "@/model/rows";
+import { rowDraws, type LayerRow } from "@/model/rows";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "@/i18n";
 import { COARSE, useMedia } from "@/usePhoneLayout";
@@ -149,7 +149,7 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
   const Icon = iconFor(layer);
   // Dimmed end to end when the layer isn't drawing: its own power is off, or
   // the variant that adds it is off.
-  const inactive = !layer.enabled || (row.variant !== undefined && !row.variant.enabled);
+  const inactive = !rowDraws(row);
   const locked = !!layer.locked;
   const dragHint = t("Drag to reorder · Alt+↑/↓ · {{range}} for a range, {{add}} to add", {
     range: isMacOS() ? "⇧-click" : "Shift-click", add: isMacOS() ? "⌘-click" : "Ctrl-click",
