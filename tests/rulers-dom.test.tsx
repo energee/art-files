@@ -56,18 +56,11 @@ const MANUAL: ManualGuide[] = [
 
 function renderRulers(
   over: Partial<Parameters<typeof Rulers>[0]> = {}, pageRect: DOMRect = rect(800, 500),
-  gripRect?: DOMRect,
 ) {
   const pane = document.createElement("div");
   pane.getBoundingClientRect = () => rect(800, 500);
   const page = document.createElement("div");
   page.getBoundingClientRect = () => pageRect;
-  if (gripRect) {
-    const grip = document.createElement("span");
-    grip.setAttribute("data-divider-grip", "");
-    grip.getBoundingClientRect = () => gripRect;
-    page.appendChild(grip);
-  }
   container.appendChild(pane);
   const previewRef: { current: PreviewCompareHandle } = {
     current: {
@@ -80,7 +73,7 @@ function renderRulers(
     showRulers: true, unit: "in", onUnitChange: vi.fn(),
     showGuides: true, marginPt: DEFAULT_MARGIN_PT, onMarginChange: vi.fn(),
     manual: MANUAL, onAddManual: vi.fn(), onMoveManual: vi.fn(), onRemoveManual: vi.fn(),
-    bleedIn: DEFAULT_RENDER.bleedIn, dpi: DEFAULT_RENDER.dpi, split: 0,
+    bleedIn: DEFAULT_RENDER.bleedIn, dpi: DEFAULT_RENDER.dpi,
     ...over,
   };
   act(() => { root.render(createElement(Rulers, props)); });
@@ -156,26 +149,6 @@ it("ends margin and centre guides at the page, manual guides at the pane", () =>
     if (x1 === x2) expect([y1, y2]).toEqual([20, 500]);
     else expect([x1, x2]).toEqual([20, 800]);
   }
-});
-
-// The white-ink divider's grip lives in the transformed sheet, which no
-// z-index can lift above this overlay, so the guides leave a hole where it is.
-it("cuts every guide out where the divider grip sits, and only there", () => {
-  const page = { ...rect(400, 300), left: 100, top: 50, right: 500, bottom: 350 } as DOMRect;
-  const grip = { ...rect(12, 40), left: 100, top: 180, right: 112, bottom: 220 } as DOMRect;
-  renderRulers({}, page, grip);
-  const group = container.querySelector("svg g[clip-path]")!;
-  expect(group.querySelectorAll('line[class*="stroke-cyan"]').length).toBe(6);
-  expect(group.querySelectorAll("line.stroke-primary").length).toBe(2);
-  const id = group.getAttribute("clip-path")!.match(/url\(#(.+)\)/)![1];
-  const path = container.querySelector(`clipPath[id="${id}"] path`)!;
-  expect(path.getAttribute("clip-rule")).toBe("evenodd");
-  expect(path.getAttribute("d")).toContain("M100 180h12v40h-12Z");
-});
-
-it("leaves the guides whole when there is no divider grip", () => {
-  renderRulers();
-  expect(container.querySelector("svg g[clip-path]")).toBeNull();
 });
 
 it("arrows move the focused guide and do not reach layer shortcuts (#301)", () => {

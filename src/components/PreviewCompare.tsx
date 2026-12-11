@@ -409,8 +409,7 @@ export const PreviewCompare = forwardRef<
             colours: it sits on label art, light or dark, whatever the theme.
             A border, not a ring, so the sheet's clip can't cut it. Slid by
             -split% of its own width so it stays inside the sheet at both ends
-            (the sheet clips; at 0% a centred grip lost half). Rulers cuts the
-            guides around it. */}
+            (the sheet clips; at 0% a centred grip lost half). */}
         <span data-divider-grip className="absolute top-1/2 left-1/2 flex h-10 w-4 items-center justify-center rounded-full border border-white bg-neutral-900 text-white"
           style={{ transform: `translate(-${split}%, -50%)` }}>
           <ChevronsLeftRight className="size-3" aria-hidden="true" />
