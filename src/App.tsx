@@ -2803,7 +2803,7 @@ export const DocumentEditor = memo(function DocumentEditor({
                 showGuides={showGuides} marginPt={marginPt}
                 onMarginChange={rulerMargin} manual={manualGuides}
                 onAddManual={rulerAdd} onMoveManual={rulerMove} onSnapGuide={rulerSnap}
-                onRemoveManual={rulerRemove} bleedIn={render.bleedIn} dpi={render.dpi} />
+                onRemoveManual={rulerRemove} bleedIn={render.bleedIn} dpi={render.dpi} split={split} />
             )}
             {/* Always mounted, so a screen reader announces the note when
                 an export fills it: a live region that mounts already holding

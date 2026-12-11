@@ -7,7 +7,7 @@
 // session view state; the settings popover's margin inset is the exception —
 // it writes the master's guides, so it sits locked under a "Master" heading.
 import {
-  memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type MouseEvent, type PointerEvent, type RefObject,
 } from "react";
 import { useTranslation } from "@/i18n";
@@ -46,6 +46,9 @@ interface Geometry {
   pageTop: number;
   pageWidth: number;
   pageHeight: number;
+  /** The white-ink divider's grip, in the same frame as the page; null when
+   *  the sheet has none. The guides leave a hole there. */
+  grip: { left: number; top: number; width: number; height: number } | null;
 }
 
 /** `pulled`: the pointer has left the rulers for the page at least once, so
@@ -165,8 +168,12 @@ export const Rulers = memo(function Rulers(props: {
    *  re-renders when either changes. */
   bleedIn: number;
   dpi: number;
+  /** Not read here either: the divider's position, so moving it re-measures
+   *  the grip the guides are cut around. */
+  split: number;
 }) {
   const { t } = useTranslation();
+  const guidesClip = useId();
   const {
     paneRef, previewRef, view, showRulers, unit, onUnitChange, showGuides,
     marginPt, onMarginChange, manual, onAddManual, onMoveManual, onRemoveManual,
@@ -186,6 +193,8 @@ export const Rulers = memo(function Rulers(props: {
     const page = previewRef.current?.getPageElement()?.getBoundingClientRect();
     if (!paneElement || !pane?.width || !pane.height || !page?.width || !page.height) return;
     const { z, x, y } = view.get();
+    const grip = previewRef.current?.getPageElement()?.querySelector("[data-divider-grip]")
+      ?.getBoundingClientRect();
     setFitted({
       width: pane.width,
       height: pane.height,
@@ -197,12 +206,19 @@ export const Rulers = memo(function Rulers(props: {
       pageTop: (page.top - pane.top - paneElement.clientTop - y) / z,
       pageWidth: page.width / z,
       pageHeight: page.height / z,
+      grip: grip?.width ? {
+        left: (grip.left - pane.left - paneElement.clientLeft - x) / z,
+        top: (grip.top - pane.top - paneElement.clientTop - y) / z,
+        width: grip.width / z,
+        height: grip.height / z,
+      } : null,
     });
   }, [paneRef, previewRef, view]);
 
   // Observers cover pane/sidebar and responsive page resizing. Toggling the
   // rulers pads the page, which moves it without resizing it at its size cap.
-  useLayoutEffect(() => { measure(); }, [measure, showRulers]);
+  // The divider's grip moves with the split, inside the page, unobserved.
+  useLayoutEffect(() => { measure(); }, [measure, showRulers, props.split]);
   useEffect(() => {
     const pane = paneRef.current;
     const page = previewRef.current?.getPageElement();
@@ -221,6 +237,12 @@ export const Rulers = memo(function Rulers(props: {
     pageTop: fitted.borderTop + transform.y + fitted.pageTop * transform.z,
     pageWidth: fitted.pageWidth * transform.z,
     pageHeight: fitted.pageHeight * transform.z,
+    grip: fitted.grip && {
+      left: fitted.borderLeft + transform.x + fitted.grip.left * transform.z,
+      top: fitted.borderTop + transform.y + fitted.grip.top * transform.z,
+      width: fitted.grip.width * transform.z,
+      height: fitted.grip.height * transform.z,
+    },
   }, [fitted, transform]);
 
   const horizontalTicks = useMemo(() => geometry && showRulers ? rulerTicks({
@@ -253,6 +275,7 @@ export const Rulers = memo(function Rulers(props: {
     ? screenToPoint(event.clientX - geometry.paneLeft, geometry.pageLeft, geometry.pageWidth, PAGE.w)
     : screenToPoint(event.clientY - geometry.paneTop, geometry.pageTop, geometry.pageHeight, PAGE.h);
   const contentStart = showRulers ? RULER_SIZE : 0;
+  const { grip } = geometry;
   const overRuler = (event: PointerEvent<HTMLElement>) => showRulers && (
     event.clientX - geometry.paneLeft <= RULER_SIZE
     || event.clientY - geometry.paneTop <= RULER_SIZE
@@ -338,15 +361,26 @@ export const Rulers = memo(function Rulers(props: {
     <div data-slot="rulers" className="pointer-events-none absolute inset-0 z-30 overflow-hidden">
       <svg width={geometry.width} height={geometry.height} className="absolute inset-0" aria-hidden="true">
         {/* Guides are painted before the opaque rulers so lines stop cleanly
-            at their edges even when the transformed page sits underneath. */}
-        {showGuides && locked.verticalMargins.map((point, index) =>
-          guideLine("x", point, `margin-x-${index}`, MARGIN_STROKE, "page"))}
-        {showGuides && locked.horizontalMargins.map((point, index) =>
-          guideLine("y", point, `margin-y-${index}`, MARGIN_STROKE, "page"))}
-        {showGuides && guideLine("x", locked.center, "center-x", CENTER_STROKE, "page")}
-        {showGuides && guideLine("y", locked.middle, "center-y", CENTER_STROKE, "page")}
-        {paintedManual.map((guide) =>
-          guideLine(guide.axis, guide.point, `manual-${guide.id}`, "stroke-primary"))}
+            at their edges even when the transformed page sits underneath.
+            The divider's grip lives in that transformed sheet, which no
+            z-index lifts above this overlay, so the guides skip its box
+            (an even-odd hole) to leave it on top. */}
+        {grip && (
+          <clipPath id={guidesClip}>
+            <path clipRule="evenodd" d={`M0 0H${geometry.width}V${geometry.height}H0Z`
+              + `M${grip.left} ${grip.top}h${grip.width}v${grip.height}h-${grip.width}Z`} />
+          </clipPath>
+        )}
+        <g clipPath={grip ? `url(#${guidesClip})` : undefined}>
+          {showGuides && locked.verticalMargins.map((point, index) =>
+            guideLine("x", point, `margin-x-${index}`, MARGIN_STROKE, "page"))}
+          {showGuides && locked.horizontalMargins.map((point, index) =>
+            guideLine("y", point, `margin-y-${index}`, MARGIN_STROKE, "page"))}
+          {showGuides && guideLine("x", locked.center, "center-x", CENTER_STROKE, "page")}
+          {showGuides && guideLine("y", locked.middle, "center-y", CENTER_STROKE, "page")}
+          {paintedManual.map((guide) =>
+            guideLine(guide.axis, guide.point, `manual-${guide.id}`, "stroke-primary"))}
+        </g>
 
         {showRulers && (
           <>

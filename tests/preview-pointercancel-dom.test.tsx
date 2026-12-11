@@ -109,6 +109,11 @@ it("makes the divider findable with a titled separator and a glyph grip", () => 
   expect(separator.getAttribute("title")).toBe("White ink comparison");
   const grip = container.querySelector("[data-divider-grip]")!;
   expect(grip.className).toContain("h-10");
-  expect(grip.className).toContain("w-3");
+  expect(grip.className).toContain("w-4");
+  // Fixed dark fill, white glyph and edge: the label art ignores the app
+  // theme, so a themed (bg-foreground) pill went pale on a white label.
+  expect(grip.className).toContain("bg-neutral-900");
+  expect(grip.className).toContain("border-white");
+  expect(grip.className).toContain("text-white");
   expect(grip.querySelector("svg")).not.toBeNull();
 });

@@ -405,11 +405,15 @@ export const PreviewCompare = forwardRef<
         }}>
         <span className="absolute inset-y-0 left-1/2 w-px bg-border/60" />
         {/* The grip: a pill with a glyph, big enough to find on the label's
-            edge at split 0. Slid by -split% of its own width so it stays inside
-            the sheet at both ends (the sheet clips; at 0% a centred grip lost half). */}
-        <span data-divider-grip className="absolute top-1/2 left-1/2 flex h-10 w-3 items-center justify-center rounded-full border border-background bg-foreground/70 text-background"
+            edge at split 0. Fixed dark fill, white glyph and edge, not theme
+            colours: it sits on label art, light or dark, whatever the theme.
+            A border, not a ring, so the sheet's clip can't cut it. Slid by
+            -split% of its own width so it stays inside the sheet at both ends
+            (the sheet clips; at 0% a centred grip lost half). Rulers cuts the
+            guides around it. */}
+        <span data-divider-grip className="absolute top-1/2 left-1/2 flex h-10 w-4 items-center justify-center rounded-full border border-white bg-neutral-900 text-white"
           style={{ transform: `translate(-${split}%, -50%)` }}>
-          <ChevronsLeftRight className="size-2.5" aria-hidden="true" />
+          <ChevronsLeftRight className="size-3" aria-hidden="true" />
         </span>
       </div>
       {/* Trim guide: the ART box. Percentages off PAGE so it tracks the

@@ -7,7 +7,7 @@ that section to the new version (see .agents/release-steward.md).
 ## [Unreleased]
 
 ### Changed
-- **Guides stop at the label, and the white-ink divider is easy to find.** Margin and centre guides now end at the label's edge instead of crossing the grey around it; guides you drag from a ruler still cross the whole preview. The white-ink comparison divider has a larger grip with arrows, and shows its name on hover.
+- **Guides stop at the label, and the white-ink divider is easy to find.** Margin and centre guides now end at the label's edge instead of crossing the grey around it; guides you drag from a ruler still cross the whole preview. The white-ink comparison divider has a larger dark grip with arrows that stands out on light and dark art, guides no longer cross it, and it shows its name on hover.
 
 ## [0.1.122] - 2026-11-21
 
