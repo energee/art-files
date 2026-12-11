@@ -308,15 +308,20 @@ export const Rulers = memo(function Rulers(props: {
   }
 
   const shownManual = showGuides ? manual : [];
-  /** A guide line runs the full content box across its axis, stopping at the
-   *  rulers. One shape for all four kinds — margin, center, manual, and the
-   *  one being dragged — so a stroke or clipping change lands once. */
-  const guideLine = (axis: GuideAxis, point: number, key: string, className: string) =>
+  /** A guide line across its axis. `span: "pane"` (manual guides and the one
+   *  being dragged) runs the full content box, stopping at the rulers;
+   *  `span: "page"` (margin and centre) stops at the bleed page, 0..PAGE, so
+   *  they don't cross the grey around the label. One shape for all four kinds,
+   *  so a stroke or clipping change lands once. */
+  const guideLine = (
+    axis: GuideAxis, point: number, key: string, className: string, span: "page" | "pane" = "pane",
+  ) =>
     axis === "x" ? (
       <line key={key} x1={xOf(point)} x2={xOf(point)}
-        y1={contentStart} y2={geometry.height} className={className} />
+        y1={span === "page" ? yOf(0) : contentStart} y2={span === "page" ? yOf(PAGE.h) : geometry.height}
+        className={className} />
     ) : (
-      <line key={key} x1={contentStart} x2={geometry.width}
+      <line key={key} x1={span === "page" ? xOf(0) : contentStart} x2={span === "page" ? xOf(PAGE.w) : geometry.width}
         y1={yOf(point)} y2={yOf(point)} className={className} />
     );
   // The dragged guide is painted at its live point instead of its stored one;
@@ -335,11 +340,11 @@ export const Rulers = memo(function Rulers(props: {
         {/* Guides are painted before the opaque rulers so lines stop cleanly
             at their edges even when the transformed page sits underneath. */}
         {showGuides && locked.verticalMargins.map((point, index) =>
-          guideLine("x", point, `margin-x-${index}`, MARGIN_STROKE))}
+          guideLine("x", point, `margin-x-${index}`, MARGIN_STROKE, "page"))}
         {showGuides && locked.horizontalMargins.map((point, index) =>
-          guideLine("y", point, `margin-y-${index}`, MARGIN_STROKE))}
-        {showGuides && guideLine("x", locked.center, "center-x", CENTER_STROKE)}
-        {showGuides && guideLine("y", locked.middle, "center-y", CENTER_STROKE)}
+          guideLine("y", point, `margin-y-${index}`, MARGIN_STROKE, "page"))}
+        {showGuides && guideLine("x", locked.center, "center-x", CENTER_STROKE, "page")}
+        {showGuides && guideLine("y", locked.middle, "center-y", CENTER_STROKE, "page")}
         {paintedManual.map((guide) =>
           guideLine(guide.axis, guide.point, `manual-${guide.id}`, "stroke-primary"))}
 

@@ -4,6 +4,11 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Changed
+- **Guides stop at the label, and the white-ink divider is easy to find.** Margin and centre guides now end at the label's edge instead of crossing the grey around it; guides you drag from a ruler still run the full width. The white-ink comparison divider has a larger grip with arrows, and shows its name on hover.
+
 ## [0.1.122] - 2026-11-21
 
 ### Added

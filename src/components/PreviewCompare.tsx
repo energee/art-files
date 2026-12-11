@@ -17,6 +17,7 @@
 import {
   forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 } from "react";
+import { ChevronsLeftRight } from "lucide-react";
 import { useTranslation } from "@/i18n";
 import { drawPlate, type CanvasRenderSource } from "@/canvas/draw";
 import { planLayerScene } from "@/planLayers";
@@ -380,7 +381,7 @@ export const PreviewCompare = forwardRef<
         className="absolute inset-0 h-full w-full"
         style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}
       />
-      <div role="separator" tabIndex={0} aria-label={t("White ink comparison")}
+      <div role="separator" tabIndex={0} aria-label={t("White ink comparison")} title={t("White ink comparison")}
         aria-orientation="vertical" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(split)}
         data-slot="resizable-handle"
         className="absolute inset-y-0 z-10 w-3 -translate-x-1/2 cursor-col-resize touch-none focus-visible:outline focus-visible:outline-ring"
@@ -403,10 +404,13 @@ export const PreviewCompare = forwardRef<
           e.preventDefault(); e.stopPropagation(); changeSplit(value);
         }}>
         <span className="absolute inset-y-0 left-1/2 w-px bg-border/60" />
-        {/* The grip: slid by -split% of its own width so it stays inside the
-            sheet at both ends (the sheet clips; at 0% a centred grip lost half). */}
-        <span data-divider-grip className="absolute top-1/2 left-1/2 h-8 w-1.5 rounded-full border border-background bg-foreground/70"
-          style={{ transform: `translate(-${split}%, -50%)` }} />
+        {/* The grip: a pill with a glyph, big enough to find on the label's
+            edge at split 0. Slid by -split% of its own width so it stays inside
+            the sheet at both ends (the sheet clips; at 0% a centred grip lost half). */}
+        <span data-divider-grip className="absolute top-1/2 left-1/2 flex h-10 w-3 items-center justify-center rounded-full border border-background bg-foreground/70 text-background"
+          style={{ transform: `translate(-${split}%, -50%)` }}>
+          <ChevronsLeftRight className="size-2.5" aria-hidden="true" />
+        </span>
       </div>
       {/* Trim guide: the ART box. Percentages off PAGE so it tracks the
           wrapper at any size, same trick as the selection box below. */}

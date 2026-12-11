@@ -94,3 +94,21 @@ it("keeps the divider grip inside the sheet at both ends", () => {
   act(() => { handle.current!.showMask(); });
   expect(grip().style.transform).toBe("translate(-100%, -50%)");
 });
+
+// At split 0 the divider sits on the label's left edge; a bare 6px bar there
+// was nearly invisible, so the grip is a pill with a glyph and a tooltip.
+it("makes the divider findable with a titled separator and a glyph grip", () => {
+  const props = {
+    canvasRender: source, layers: [layer], editLayerOf: (l: TextLayer) => l, selected: [],
+    onPick: vi.fn(), onEditText: vi.fn(), onEditUppercase: vi.fn(), onEditCommit: vi.fn(),
+    onDrag: () => ({ x: null, y: null, dx: 0, dy: 0 }), onDragCancel: vi.fn(), onResize: vi.fn(),
+    onEditSession: vi.fn(), cornerRadiusPct: 0, zoom: 1, bleedIn: L.SHIPPED_BLEED_IN, unit: "in",
+  };
+  act(() => { root.render(createElement(PreviewCompare, props as never)); });
+  const separator = container.querySelector('[role="separator"]')!;
+  expect(separator.getAttribute("title")).toBe("White ink comparison");
+  const grip = container.querySelector("[data-divider-grip]")!;
+  expect(grip.className).toContain("h-10");
+  expect(grip.className).toContain("w-3");
+  expect(grip.querySelector("svg")).not.toBeNull();
+});
