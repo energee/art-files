@@ -4,6 +4,11 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Security
+- **Patched libraries in the desktop app.** Updated the built-in cookie, JSON and web-address libraries to versions that fix a repeatable cookie nonce (RUSTSEC-2026-0594), three JSON parsing flaws including a stack overflow on untrusted input (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659) and a stack overflow on nested `blob:` addresses (RUSTSEC-2026-0592). No visible change.
+
 ## [0.1.122] - 2026-11-21
 
 ### Added
