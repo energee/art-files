@@ -5,8 +5,8 @@
 // remain the authoritative coordinate unit; every other unit is display only.
 import { ART, OUTPUT_DPI } from "@/layout";
 
-/** The display unit for lengths. Type size, letter spacing and stroke width
- *  keep their own fixed units (see LayerInspectorSections.tsx). */
+/** The display unit for lengths. Type size and letter spacing keep their own
+ *  fixed unit, points (see LayerInspectorSections.tsx). */
 export type LengthUnit = "in" | "mm" | "pt" | "px";
 export const LENGTH_UNITS: readonly LengthUnit[] = ["in", "mm", "pt", "px"];
 export type GuideAxis = "x" | "y";

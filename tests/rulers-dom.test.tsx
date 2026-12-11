@@ -54,11 +54,13 @@ const MANUAL: ManualGuide[] = [
   { id: 8, axis: "y", point: 60 },
 ];
 
-function renderRulers(over: Partial<Parameters<typeof Rulers>[0]> = {}) {
+function renderRulers(
+  over: Partial<Parameters<typeof Rulers>[0]> = {}, pageRect: DOMRect = rect(800, 500),
+) {
   const pane = document.createElement("div");
   pane.getBoundingClientRect = () => rect(800, 500);
   const page = document.createElement("div");
-  page.getBoundingClientRect = () => rect(800, 500);
+  page.getBoundingClientRect = () => pageRect;
   container.appendChild(pane);
   const previewRef: { current: PreviewCompareHandle } = {
     current: {
@@ -124,6 +126,29 @@ describe("Rulers manual-guide removal", () => {
     expect(removeButton("vertical")).toBeNull();
     expect(removeButton("horizontal")).toBeNull();
   });
+});
+
+// Margin and centre guides belong to the label, so they stop at its bleed
+// page; a manual guide is the user's own tool and keeps the full pane run.
+it("ends margin and centre guides at the page, manual guides at the pane", () => {
+  const page = { ...rect(400, 300), left: 100, top: 50, right: 500, bottom: 350 } as DOMRect;
+  renderRulers({}, page);
+  const lines = (selector: string) => [...container.querySelectorAll<SVGLineElement>(selector)]
+    .map((line) => ["x1", "x2", "y1", "y2"].map((name) => Number(line.getAttribute(name))));
+  const vertical = ([x1, x2]: number[]) => x1 === x2;
+  const locked = lines('line[class*="stroke-cyan"]');
+  expect(locked.filter(vertical).length).toBeGreaterThan(0);
+  expect(locked.filter((l) => !vertical(l)).length).toBeGreaterThan(0);
+  for (const [x1, x2, y1, y2] of locked) {
+    if (x1 === x2) expect([y1, y2]).toEqual([50, 350]);
+    else expect([x1, x2]).toEqual([100, 500]);
+  }
+  const manual = lines("line.stroke-primary");
+  expect(manual).toHaveLength(2);
+  for (const [x1, x2, y1, y2] of manual) {
+    if (x1 === x2) expect([y1, y2]).toEqual([20, 500]);
+    else expect([x1, x2]).toEqual([20, 800]);
+  }
 });
 
 it("arrows move the focused guide and do not reach layer shortcuts (#301)", () => {

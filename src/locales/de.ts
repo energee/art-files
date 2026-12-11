@@ -396,7 +396,6 @@ const de: Record<keyof typeof en, string> = {
   "Stroke Color": "Konturfarbe",
   "Stroke Plate": "Konturdruckplatte",
   "Stroke Width": "Konturstärke",
-  "Stroke width is pixels at 600 DPI": "Die Konturstärke wird bei 600 DPI in Pixeln angegeben",
   "Solid background": "Einfarbiger Hintergrund",
   "New choice": "Neue Auswahl",
   "New choice {{count}}": "Neue Auswahl {{count}}",

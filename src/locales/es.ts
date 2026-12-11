@@ -396,7 +396,6 @@ const es: Record<keyof typeof en, string> = {
   "Stroke Color": "Color del trazo",
   "Stroke Plate": "Plancha del trazo",
   "Stroke Width": "Grosor del trazo",
-  "Stroke width is pixels at 600 DPI": "El grosor del trazo está en píxeles a 600 DPI",
   "Solid background": "Fondo sólido",
   "New choice": "Nueva opción",
   "New choice {{count}}": "Nueva opción {{count}}",

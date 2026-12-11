@@ -4,6 +4,16 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Changed
+- **Guides stop at the label, and the white-ink divider is easy to find.** Margin and centre guides now end at the label's edge instead of crossing the grey around it; guides you drag from a ruler still cross the whole preview. The white-ink comparison divider has a larger dark grip with arrows that stands out on light and dark art, and shows its name on hover.
+### Added
+- **Tab moves to the next layer's field.** In the inspector, Tab in a text, barcode or QR layer's box selects the next layer down the Layers list that has one of those boxes and puts the cursor there. Hidden layers and images are passed over; a box with a choice list keeps what you typed and closes its list; from the last box Tab moves focus as before. Shift+Tab still reaches the text toolbar.
+- **Stroke width follows your unit.** The Stroke **Width** field now shows and takes inches, millimetres, points or pixels, whichever you picked in the ruler corner or View → Units, like the other length fields. The default stroke reads 0.635 mm or 1.8 pt. Saved labels keep the same stroke weight. With pixels picked, the field counts pixels at the PSD resolution, as the rulers do.
+### Security
+- **Patched libraries in the desktop app.** Updated the built-in cookie, JSON and web-address libraries to versions that fix a repeatable cookie nonce (RUSTSEC-2026-0594), three JSON parsing flaws including a stack overflow on untrusted input (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659) and a stack overflow on nested `blob:` addresses (RUSTSEC-2026-0592). No visible change.
+
 ## [0.1.122] - 2026-11-21
 
 ### Added

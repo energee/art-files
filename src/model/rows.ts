@@ -41,6 +41,12 @@ export function variantChips(master: Master, label: LabelFile): VariantChip[] {
   }));
 }
 
+/** The row's layer draws: its own power is on, and so is the variant that
+ *  adds it, if any. What the list dims, and what the preview and exports skip. */
+export function rowDraws(row: LayerRow): boolean {
+  return row.layer.enabled && (!row.variant || row.variant.enabled);
+}
+
 /** The list's rows in draw order (back to front). Also the resolver's
  *  warnings/errors, so App resolves once per change. */
 export function layerRows(master: Master, label: LabelFile): {
