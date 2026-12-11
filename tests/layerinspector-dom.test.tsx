@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LayerInspector } from "../src/components/LayerInspector";
 import { FieldPair, Row } from "../src/components/LayerInspectorControls";
 import { ScrubField } from "../src/components/ScrubField";
+import { DESIGN_DPI, setOutputDpi } from "../src/layout";
 import type {
   BarcodeLayer, ImageLayer, Layer, QrLayer, TextLayer,
 } from "../src/model/layers";
@@ -250,7 +251,8 @@ describe("LayerInspector header", () => {
 
 
   // One app-wide unit (rulers, View → Units) converts the length fields; the
-  // inspector spends no row on it. Fixed-unit fields say why they don't follow.
+  // inspector spends no row on it. Fixed-unit fields say why they don't follow;
+  // stroke width follows the unit, so its addon has no title.
   it("has no Lengths in row, and titles the fixed-unit addons", () => {
     render(text({ style: { ...STYLE, stroke: "#000000" } }), { unit: "mm" });
     expect(byLabel("Lengths in")).toBeNull();
@@ -259,7 +261,7 @@ describe("LayerInspector header", () => {
       $(`#${id}`)!.closest("[data-slot=input-group]")!.querySelector("[title]")?.getAttribute("title");
     expect(addonTitle("name-size")).toBe("Type size is always points");
     expect(addonTitle("name-tracking")).toBe("Letter spacing is always points");
-    expect(addonTitle("name-stroke-width")).toBe("Stroke width is pixels at 600 DPI");
+    expect(addonTitle("name-stroke-width")).toBeUndefined();
     render(image({ id: "background", name: "Background", role: "background", fit: "cover" }), { unit: "mm" });
     expect(byLabel("Lengths in")).toBeNull();
   });
@@ -558,7 +560,7 @@ describe("LayerInspector style", () => {
     expect($("#name-stroke-width")).toBeNull();
     click(byLabel("Outer stroke")!);
     expect(onChange).toHaveBeenLastCalledWith({ style: { stroke: "#000000" } });
-    render(text({ style: { ...STYLE, stroke: "#000000" } }), { onChange });
+    render(text({ style: { ...STYLE, stroke: "#000000" } }), { onChange, unit: "px" });
     type($("#name-stroke-width")!, "20");
     expect(onChange).toHaveBeenLastCalledWith({ style: { strokeWidth: 20 } });
   });
@@ -954,6 +956,34 @@ it("converts barcode and QR dimensions while preserving their point-based model"
   expect(($("#qr-size") as HTMLInputElement).value).toBe("25.4");
   type($("#qr-size")!, "12.7");
   expect(onChange).toHaveBeenLastCalledWith({ size: 36 });
+});
+
+// Stroke width follows the unit picker, but is saved in px at 600 DPI
+// (layout.ts PX): 15px is 1.8pt, 0.635mm.
+it("shows and edits stroke width in the picked unit, keeping the model in 600 DPI px", () => {
+  const stroked = { style: { ...STYLE, stroke: "#000000" as const } };
+  const { onChange } = render(text(stroked), { unit: "mm" });
+  const addon = $("#name-stroke-width")!.closest("[data-slot=input-group]")!
+    .querySelector("[data-slot=input-group-addon]")!.textContent;
+  expect(addon).toBe("mm");
+  expect(($("#name-stroke-width") as HTMLInputElement).value).toBe("0.635");
+  type($("#name-stroke-width")!, "1");
+  const stored = (vi.mocked(onChange).mock.lastCall?.[0] as { style: { strokeWidth: number } }).style.strokeWidth;
+  expect(stored).toBeCloseTo(23.62, 2);
+  // The 1 to 60 px clamp holds in the shown unit: 10mm is past 60px.
+  type($("#name-stroke-width")!, "10");
+  expect(onChange).toHaveBeenLastCalledWith({ style: { strokeWidth: 60 } });
+  render(text(stroked), { unit: "pt", onChange });
+  expect(($("#name-stroke-width") as HTMLInputElement).value).toBe("1.8");
+  // Pixels in the picker are output pixels, like every px field; the saved
+  // width stays 600 DPI px, so at 300 DPI 15 saved px read 7.5.
+  setOutputDpi(300);
+  try {
+    render(text(stroked), { unit: "px", onChange });
+    expect(($("#name-stroke-width") as HTMLInputElement).value).toBe("7.5");
+  } finally {
+    setOutputDpi(DESIGN_DPI);
+  }
 });
 
 it("changes only the selected layer's font and offers inheritance", async () => {

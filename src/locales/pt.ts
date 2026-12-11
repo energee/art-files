@@ -396,7 +396,6 @@ const pt: Record<keyof typeof en, string> = {
   "Stroke Color": "Cor do contorno",
   "Stroke Plate": "Chapa do contorno",
   "Stroke Width": "Espessura do contorno",
-  "Stroke width is pixels at 600 DPI": "A espessura do contorno é em pixels a 600 DPI",
   "Solid background": "Fundo sólido",
   "New choice": "Nova opção",
   "New choice {{count}}": "Nova opção {{count}}",

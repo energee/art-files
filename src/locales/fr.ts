@@ -396,7 +396,6 @@ const fr: Record<keyof typeof en, string> = {
   "Stroke Color": "Couleur du contour",
   "Stroke Plate": "Plaque du contour",
   "Stroke Width": "Épaisseur du contour",
-  "Stroke width is pixels at 600 DPI": "L'épaisseur du contour est en pixels à 600 DPI",
   "Solid background": "Arrière-plan uni",
   "New choice": "Nouveau choix",
   "New choice {{count}}": "Nouveau choix {{count}}",

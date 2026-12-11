@@ -14,7 +14,8 @@ import type {
 } from "@/model/layers";
 import type { DeepPartial } from "@/model/merge";
 import type { Style } from "@/types";
-import { DEFAULT_STROKE_PX } from "@/layout";
+import { DEFAULT_STROKE_PX, PX } from "@/layout";
+import { roundToStep } from "@/numeric";
 import { DEFAULT_EC_LEVEL } from "@/qr";
 import { strokeLayerOf } from "@/strokes";
 import { minModuleWarning } from "@/model/fields";
@@ -589,12 +590,15 @@ export const StyleSection = memo(function StyleSection(props: Ctx & { layer: Lay
               />
               {badge(["style.strokeLayer"], t("Stroke Plate"))}
             </div>
-            {/* 60px cap: wider strokes swallow the letterforms long before
-                the geometry breaks. */}
-            <ScrubField badge={badge(["style.strokeWidth"], t("Stroke Width"))}
-              id={`${id}-stroke-width`} label={t("Width")} unit="px" unitTitle={t("Stroke width is pixels at 600 DPI")}
-              value={style.strokeWidth ?? DEFAULT_STROKE_PX} min={1} max={60} step={1}
-              onChange={(strokeWidth) => setStyle({ strokeWidth })}
+            {/* Saved in px at 600 DPI (PX, never the Settings DPI); the field
+                works in points so it follows the unit picker. A 0.0001pt step
+                holds every hundredth of a saved px exactly. 1 to 60px: wider
+                strokes swallow the letterforms long before the geometry breaks. */}
+            <DimensionField badge={badge(["style.strokeWidth"], t("Stroke Width"))}
+              id={`${id}-stroke-width`} label={t("Width")} unit={props.unit}
+              value={(style.strokeWidth ?? DEFAULT_STROKE_PX) * PX} min={PX} max={60 * PX}
+              step={0.0001} dragStep={PX}
+              onChange={(points) => setStyle({ strokeWidth: roundToStep(points / PX, 0.01) })}
             />
             {layer.kind === "barcode" && (
               <SwitchRow
