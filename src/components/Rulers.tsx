@@ -315,15 +315,15 @@ export const Rulers = memo(function Rulers(props: {
    *  so a stroke or clipping change lands once. */
   const guideLine = (
     axis: GuideAxis, point: number, key: string, className: string, span: "page" | "pane" = "pane",
-  ) =>
-    axis === "x" ? (
-      <line key={key} x1={xOf(point)} x2={xOf(point)}
-        y1={span === "page" ? yOf(0) : contentStart} y2={span === "page" ? yOf(PAGE.h) : geometry.height}
-        className={className} />
-    ) : (
-      <line key={key} x1={span === "page" ? xOf(0) : contentStart} x2={span === "page" ? xOf(PAGE.w) : geometry.width}
-        y1={yOf(point)} y2={yOf(point)} className={className} />
-    );
+  ) => {
+    const onPage = span === "page";
+    if (axis === "x") {
+      const [top, bottom] = onPage ? [yOf(0), yOf(PAGE.h)] : [contentStart, geometry.height];
+      return <line key={key} x1={xOf(point)} x2={xOf(point)} y1={top} y2={bottom} className={className} />;
+    }
+    const [left, right] = onPage ? [xOf(0), xOf(PAGE.w)] : [contentStart, geometry.width];
+    return <line key={key} x1={left} x2={right} y1={yOf(point)} y2={yOf(point)} className={className} />;
+  };
   // The dragged guide is painted at its live point instead of its stored one;
   // a brand-new one (no id yet) is simply appended.
   const paintedManual = drag

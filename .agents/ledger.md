@@ -1342,3 +1342,12 @@ no status, no attempts, no delta.
 - evidence: Regression red before the fix: newest label restored `art.png` bytes [1,2,3] instead of `replacement.png` bytes [4,5] after the preceding store write was refused. Fixed tree: 52/52 tests in `recovery`, `recovery-open-dom`, `recovery-dialog-dom`, `close-review-sweep-dom`; `npm run build` and `node scripts/check-release.mjs e8955e98` passed. Map's Markdown destinations and table test names resolve.
 - evidence: Production web build in Orca's browser, isolated origin: loaded 32x32.png, replaced it with 64x64.png, named the label “Recovery proof”, reloaded, chose Restore, observed the unsaved named tab and 64x64.png in its texture well. Failed storage write was injected in the regression test, not in the browser. Native desktop not exercised.
 - release: binary-impacting; recovery correction queued under Unreleased, no version bump. Recommend including promptly in a patch because it prevents recovering mismatched artwork.
+
+## 2026-12-10 quiet-canvas
+- finding: [UX/med] src/components/Rulers.tsx guideLine, src/components/PreviewCompare.tsx divider grip — margin and centre guides crossed the grey pasteboard around the label; the white-ink divider's 6px grip was nearly invisible at split 0 (plan docs/plans/ux-round-2026-12-10.md, Tasks 2 and 3, branch docs/ux-round-2026-12-10)
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/ux-quiet-canvas @ ux/quiet-canvas, from origin/main 90eed8e4 (PR #832)
+- delta: guideLine takes span "page" | "pane"; margin and centre lines end at the bleed page (xOf(0)..xOf(PAGE.w), yOf(0)..yOf(PAGE.h)); manual and dragged guides keep the pane run. Divider grip is an h-10 w-3 pill with lucide ChevronsLeftRight; the separator has title "White ink comparison" (existing string, no new locale key).
+- evidence: new cases in tests/rulers-dom.test.tsx and tests/preview-pointercancel-dom.test.tsx red before the code, green after. npm test 2548/2548, tsc, lint, knip, check-release origin/main clean at the commit. Driven in the Vite dev build in Chrome at 1440x900: locked guides span the 900x568 page rect exactly; grip renders 9.75x32.5 px at the label's left edge. CI audit job fails on new RustSec advisories in an unchanged Cargo.lock (inherited; sibling branches fail the same). Not driven in the Tauri desktop app.
+- release: binary-impacting; one bullet queued under Unreleased › Changed, no version bump. Cosmetic only: hold for a batch.
