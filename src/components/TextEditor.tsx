@@ -584,6 +584,11 @@ export interface TextEditorProps {
    *  number box must not be the one that quietly ignores it. The caption is
    *  also every widget's accessible name. */
   title?: string;
+  /** Tab in the field: move to another layer's field. Returns true when it
+   *  did, and the key is then used up; false leaves the key to the browser's
+   *  focus order. Shift+Tab is always the browser's, so it reaches the text
+   *  toolbar (#120). */
+  onTabOut?: () => boolean;
 }
 
 /** The sidebar's field for a text layer: label, the inline toolbar row, and
@@ -593,6 +598,16 @@ export function TextEditor(props: TextEditorProps) {
 }
 
 const LABEL_CLASS = "text-xs text-muted-foreground";
+
+/** A layer field's keydown for `onTabOut` (App's barcode and QR fields use
+ *  it too): a plain Tab, not one that is part of an IME composition. */
+export function tabOutKey(onTabOut: (() => boolean) | undefined) {
+  if (!onTabOut) return undefined;
+  return (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key !== "Tab" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return;
+    if (onTabOut()) e.preventDefault();
+  };
+}
 
 /** THE PICKER: a text box over a fixed vocabulary that still takes anything
  *  typed (docs/plans/choice-input.md). Typing filters on title and value
@@ -677,6 +692,13 @@ export function ChoiceBox(props: {
             e.preventDefault();
             setDraft(null);
             setActive(-1);
+          } else if (e.key === "Tab") {
+            // Tab leaves the box, and may go to another layer's field
+            // (onTabOut), which removes this box with no blur: keep what was
+            // typed and close the list here, as the blur would.
+            if (draft !== null && draft !== value) onCommit(draft.trim());
+            setDraft(null);
+            setActive(-1);
           }
         }} />
       {open && (shown.length > 0 || novel) && (
@@ -716,7 +738,7 @@ export function ChoiceBox(props: {
 /** One plain line, entered directly or through a vocabulary, with the same
  *  validation, caption and suffix in either case. */
 function PlainLineField(props: TextEditorProps) {
-  const { id, label, title, lines, onChange, base, input, min, max, symbology, suffix, choices } = props;
+  const { id, label, title, lines, onChange, base, input, min, max, symbology, suffix, choices, onTabOut } = props;
   const value = lines[0]?.text ?? "";
   // The canvas box's check too (InPlacePlainField), so the two can't drift.
   const check = value === "" ? { ok: true }
@@ -724,7 +746,8 @@ function PlainLineField(props: TextEditorProps) {
   return (
     <div className="space-y-1">
       <Label id={`${id}-label`} htmlFor={id} className={LABEL_CLASS}>{title ?? label}</Label>
-      <div className="flex items-center gap-1.5">
+      {/* The key handler sits on the row so it hears the ChoiceBox's input too. */}
+      <div className="flex items-center gap-1.5" onKeyDown={tabOutKey(onTabOut)}>
         {choices?.length ? <ChoiceBox id={id} value={value} choices={choices}
           invalid={!check.ok} describedBy={check.ok ? undefined : `${id}-error`} onCommit={(text) => onChange([{ ...base, text }])} /> :
           <Input id={id} type={input === "number" ? "number" : "text"}
@@ -742,7 +765,7 @@ function PlainLineField(props: TextEditorProps) {
 }
 
 function RichField(props: TextEditorProps) {
-  const { id, label, title, lines, onChange, base, uppercase } = props;
+  const { id, label, title, lines, onChange, base, uppercase, onTabOut } = props;
   const { focused, setFocused, caret, toggle, toggleHeader, fieldProps } =
     useTextField({ lines, onChange, base, uppercase });
   // Focus starts in the field (fieldProps' onFocus) but only ends when it
@@ -750,6 +773,8 @@ function RichField(props: TextEditorProps) {
   // instead of unmounting them, and the blur reseed doesn't wipe the
   // selection they act on (issue #120). Tabbing into the toolbar from
   // outside the field doesn't count: the toggles would have no selection.
+  // With `onTabOut` set, Tab goes to the next layer instead; Shift+Tab still
+  // reaches the toggles.
   return (
     <div className="space-y-1"
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}>
@@ -767,6 +792,7 @@ function RichField(props: TextEditorProps) {
       <div
         {...fieldProps}
         onBlur={undefined}
+        onKeyDown={tabOutKey(onTabOut)}
         id={id}
         aria-labelledby={`${id}-label`}
         // One input-row tall (h-8) when empty; a contenteditable div is
