@@ -91,7 +91,7 @@ import {
 import { LayerList } from "@/components/LayerList";
 import { useStableCallback } from "@/useStableCallback";
 import { LayerInspector } from "@/components/LayerInspector";
-import { ChoiceBox, TextEditor } from "@/components/TextEditor";
+import { ChoiceBox, TextEditor, tabOutKey } from "@/components/TextEditor";
 import { FileDrop } from "@/components/FileDrop";
 import { MasterPicker, type LibraryEntry } from "@/components/MasterPicker";
 import { AssetDropOverlay } from "@/components/AssetDropOverlay";
@@ -966,14 +966,12 @@ export const DocumentEditor = memo(function DocumentEditor({
     setSelection({ ids: [id], anchor: id });
     focusContentField(id, () => activeRef.current);
   };
-  /** Tab (or Shift+Tab, `back`) in a layer's text field: selects the next
-   *  layer down (up) the Layers list that draws and has a typed value (text,
-   *  barcode, QR) and focuses its field. False when there is none, so the
-   *  key keeps its normal focus order. */
-  const tabToLayer = (from: string, back: boolean) => {
+  /** Tab in a layer's text, barcode or QR field: selects the next layer down
+   *  the Layers list that draws and has one of those fields, and focuses it.
+   *  False when there is none, so the key keeps its normal focus order. */
+  const tabToLayer = (from: string) => {
     const order = listOrder();
-    const step = back ? -1 : 1;
-    for (let i = order.indexOf(from) + step; i >= 0 && i < order.length; i += step) {
+    for (let i = order.indexOf(from) + 1; i < order.length; i++) {
       const row = rowById.get(order[i]);
       if (!row || !rowDraws(row) || row.layer.kind === "image") continue;
       setSelection({ ids: [row.layer.id], anchor: row.layer.id });
@@ -2393,7 +2391,7 @@ export const DocumentEditor = memo(function DocumentEditor({
           uppercase={uppercaseOf(layer)}
           input={layer.input} min={layer.min} max={layer.max} symbology={layer.symbology}
           suffix={layer.suffix} choices={layer.choices} title={layer.title}
-          onTabOut={(back) => tabToLayer(layer.id, back)} />
+          onTabOut={() => tabToLayer(layer.id)} />
       );
     }
     if (layer.kind === "image") {
@@ -2459,7 +2457,9 @@ export const DocumentEditor = memo(function DocumentEditor({
           <div className="flex items-center gap-1.5">
             <span className="text-[11px] text-muted-foreground">{t("followed by")}</span>
             <Select items={sources} value={src || "none"} onValueChange={(v) => write(link.prefix, v === "none" ? "" : (v ?? ""), false)}>
+              {/* Tab from the link box reaches this picker; Tab from here moves on. */}
               <SelectTrigger id={`${id}-src`} size="sm" aria-label={t("Link suffix")}
+                onKeyDown={tabOutKey(() => tabToLayer(layer.id))}
                 className="h-6 w-32 text-xs">
                 <SelectValue />
               </SelectTrigger>
@@ -2475,7 +2475,7 @@ export const DocumentEditor = memo(function DocumentEditor({
       );
     }
     return (
-      <div className="space-y-1">
+      <div className="space-y-1" onKeyDown={tabOutKey(() => tabToLayer(layer.id))}>
         <Label id={`${id}-label`} htmlFor={id} className="text-xs text-muted-foreground">
           {layer.kind === "barcode" ? t("Code") : t("Value")}
         </Label>

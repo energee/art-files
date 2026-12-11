@@ -1,17 +1,19 @@
-// inspector-tab-dom.test.tsx — Tab between layers' text in the inspector.
-// While typing in a layer's text field, Tab selects the next layer down the
-// Layers list that has a text, barcode or QR field and focuses that field;
-// Shift+Tab goes up. Hidden layers, images and page art are passed over. Past
-// the last field (or before the first) the key is left to the browser's own
-// focus order, and a key that is part of an IME composition is left alone.
+// inspector-tab-dom.test.tsx — Tab between layers' fields in the inspector.
+// In a layer's text, barcode or QR field, Tab selects the next layer down the
+// Layers list that has one of those fields and focuses it. Hidden layers,
+// images and page art are passed over. Shift+Tab is left alone (it reaches the
+// text toolbar, #120), and so is Tab past the last field and a key that is
+// part of an IME composition. A choice field's open list does not hold Tab:
+// the list closes, keeping what was typed, and Tab moves on.
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_RENDER } from "../src/settings";
 
-// Written against the Lolev layers. From the front of the list: … Style, Name,
-// Logo (image), Brand, Description, ABV, Volume, then the page art.
+// Written against the Lolev layers. From the front of the list: … Barcode, QR,
+// Store cold, Warning, Info, Style, Name, Logo (image), Brand, Description, ABV,
+// Volume, then the page art.
 vi.mock("../src/model/starterLayers", async () => ({ starterMaster: (await import("./fixtures/lolevMaster")).lolevMaster }));
 vi.mock("../src/components/PreviewCompare", () => ({ PreviewCompare: () => null }));
 vi.mock("../src/components/CanView", () => ({ CanView: () => null }));
@@ -80,10 +82,10 @@ it("Tab moves from Name to the next layer's text, passing over the Logo image", 
   expect(isSelected("name")).toBe(false);
 });
 
-it("Shift+Tab moves from Name back to the layer above it", async () => {
+it("Shift+Tab is left to the browser, so it reaches the text toolbar", async () => {
   await editLayer("name");
-  expect(await tab({ shiftKey: true })).toBe(true);
-  await expectEditing("styleLine");
+  expect(await tab({ shiftKey: true })).toBe(false);
+  expect(isSelected("name")).toBe(true);
 });
 
 it("Tab from a number box moves on too", async () => {
@@ -113,9 +115,32 @@ it("leaves Tab alone during an IME composition", async () => {
   expect(isSelected("name")).toBe(true);
 });
 
-it("leaves Tab alone while a choice list is open", async () => {
+it("Tab from a choice field closes its list, keeps what was typed and moves on", async () => {
   await editLayer("styleLine");
+  const input = field("styleLine") as HTMLInputElement;
   expect(document.querySelectorAll("[data-choice]").length).toBeGreaterThan(0);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Mild Ale");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(await tab()).toBe(true);
+  await expectEditing("name");
+  expect(document.querySelectorAll("[data-choice], [data-novel]")).toHaveLength(0);
+  await act(async () => { rowButton("styleLine").click(); });
+  expect((field("styleLine") as HTMLInputElement).value).toBe("Mild Ale");
+});
+
+it("Tab from a barcode moves on to the QR", async () => {
+  await editLayer("barcode");
+  expect(await tab()).toBe(true);
+  await expectEditing("qr");
+});
+
+it("Tab from the QR's link reaches its picker, and from the picker moves on", async () => {
+  await editLayer("qr");
   expect(await tab()).toBe(false);
-  expect(isSelected("styleLine")).toBe(true);
+  const picker = document.getElementById("qr-content-src")!;
+  await act(async () => { picker.focus(); });
+  expect(await tab()).toBe(true);
+  await expectEditing("storeCold");
 });

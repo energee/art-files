@@ -584,11 +584,11 @@ export interface TextEditorProps {
    *  number box must not be the one that quietly ignores it. The caption is
    *  also every widget's accessible name. */
   title?: string;
-  /** Tab (Shift+Tab: `back` true) in the field: move to another layer's
-   *  field. Returns true when it did, and the key is then used up; false
-   *  leaves the key to the browser's focus order. Absent = Tab is the
-   *  browser's, so Shift+Tab reaches the text toolbar (#120). */
-  onTabOut?: (back: boolean) => boolean;
+  /** Tab in the field: move to another layer's field. Returns true when it
+   *  did, and the key is then used up; false leaves the key to the browser's
+   *  focus order. Shift+Tab is always the browser's, so it reaches the text
+   *  toolbar (#120). */
+  onTabOut?: () => boolean;
 }
 
 /** The sidebar's field for a text layer: label, the inline toolbar row, and
@@ -599,15 +599,13 @@ export function TextEditor(props: TextEditorProps) {
 
 const LABEL_CLASS = "text-xs text-muted-foreground";
 
-/** The field's keydown for `onTabOut`: a plain Tab or Shift+Tab, not one
- *  that is part of an IME composition, and not while the field's choice list
- *  is open (the key is the list's then). */
-function tabOutKey(onTabOut: TextEditorProps["onTabOut"]) {
+/** A layer field's keydown for `onTabOut` (App's barcode and QR fields use
+ *  it too): a plain Tab, not one that is part of an IME composition. */
+export function tabOutKey(onTabOut: (() => boolean) | undefined) {
   if (!onTabOut) return undefined;
   return (e: React.KeyboardEvent<HTMLElement>) => {
-    if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return;
-    if ((e.target as HTMLElement).getAttribute("aria-expanded") === "true") return;
-    if (onTabOut(e.shiftKey)) e.preventDefault();
+    if (e.key !== "Tab" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return;
+    if (onTabOut()) e.preventDefault();
   };
 }
 
@@ -694,6 +692,13 @@ export function ChoiceBox(props: {
             e.preventDefault();
             setDraft(null);
             setActive(-1);
+          } else if (e.key === "Tab") {
+            // Tab leaves the box, and may go to another layer's field
+            // (onTabOut), which removes this box with no blur: keep what was
+            // typed and close the list here, as the blur would.
+            if (draft !== null && draft !== value) onCommit(draft.trim());
+            setDraft(null);
+            setActive(-1);
           }
         }} />
       {open && (shown.length > 0 || novel) && (
@@ -768,8 +773,8 @@ function RichField(props: TextEditorProps) {
   // instead of unmounting them, and the blur reseed doesn't wipe the
   // selection they act on (issue #120). Tabbing into the toolbar from
   // outside the field doesn't count: the toggles would have no selection.
-  // With `onTabOut` set, Tab and Shift+Tab go to another layer instead, so
-  // the toggles are reached by pointer only.
+  // With `onTabOut` set, Tab goes to the next layer instead; Shift+Tab still
+  // reaches the toggles.
   return (
     <div className="space-y-1"
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}>
