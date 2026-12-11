@@ -4,6 +4,11 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Changed
+- **Stroke width follows your unit.** The Stroke **Width** field now shows and takes inches, millimetres, points or pixels, whichever you picked in the ruler corner or View → Units, like the other length fields. The default stroke reads 0.635 mm or 1.8 pt. Saved labels keep the same stroke weight. With pixels picked, the field counts pixels at the PSD resolution, as the rulers do.
+
 ## [0.1.122] - 2026-11-21
 
 ### Added
