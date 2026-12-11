@@ -40,6 +40,8 @@ Sits right under the header, captioned by what it is (Text, Code, Link, Texture�
 - **Barcode.** The code string, plus a choice list if the master offers tiers. A UPC-A can be typed as printed (`0 36000 29145 2` or with hyphens); it is stored as bare digits. A wrong check digit says which digit it should be.
 - **QR.** A **Link** box and a **followed by** picker of text layers (or “nothing”). The selected text is made safe for a link. The Lolev master uses `https://lolev.beer/beer/{name|slug}`; that derived URL is what gets encoded.
 
+While you type in a text layer's box, **Tab** moves to the next layer down the Layers list that has a text, barcode or QR box, selects it and puts the cursor in its box; **Shift+Tab** goes up. Hidden layers and images are passed over. From the last box (or the first, with Shift+Tab) the key moves focus as usual. While a choice list is open, Tab is left alone. The text toolbar (Bold, White ink, Header) is clicked rather than tabbed to.
+
 ## Typography (text)
 
 - Font: a list you can type in to search. It holds the master default, Poppins, Barlow Condensed, fonts imported this session, **Import Font…**, and in the desktop app a **System Fonts** group (see [Fonts](#fonts))

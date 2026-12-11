@@ -4,6 +4,11 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Added
+- **Tab moves to the next layer's text.** While you type in a text layer's box in the inspector, Tab selects the next layer down the Layers list that has a text, barcode or QR box and puts the cursor there; Shift+Tab goes up. Hidden layers and images are passed over, and from the last box Tab moves focus as before. The text toolbar's Bold, White ink and Header buttons are no longer reached by Tab from the text; click them.
+
 ## [0.1.122] - 2026-11-21
 
 ### Added

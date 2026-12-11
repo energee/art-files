@@ -56,7 +56,7 @@ import {
   addLayer, addVariant, adoptMaster, heldAssetIds, referencedAssetIds, masterAssetIds, masterFontIds, referencedFontIds, bindingPatch, unbindPatch, clearLabelOverride, clearOverride, isLabelOnly,
   applyPromotions, pinPromoted, checkLabelBindings, masterChanges, masterDiff, type MasterChange, moveBy, removeVariantIn, renameVariant, showVersion, nearestLine, snapDelta, type SnapTarget, moveLayers, resizeBy, type ResizeHandle, overrideBadges, overriddenPaths, patchLayers, removeLayerIn, setContentIn, learnValueIn, setValue, structureOnlyMaster,
 } from "@/model/edit";
-import { layerRows } from "@/model/rows";
+import { layerRows, rowDraws } from "@/model/rows";
 import { convertConfigV1, convertLabelV2, guideLines } from "@/model/convert";
 import { formatLink, parseLink } from "@/model/format";
 import { rebindLabel } from "@/model/rebindLayers";
@@ -512,7 +512,7 @@ export const DocumentEditor = memo(function DocumentEditor({
   // loaded slots. What the preview (through useSettledQr), the hit boxes, the
   // drag targets and the exports all plan from.
   const drawLayers = useMemo(() => withPageArt(
-    rows.filter((r) => r.layer.enabled && (!r.variant || r.variant.enabled)).map((r) => r.layer),
+    rows.filter(rowDraws).map((r) => r.layer),
     !!texture, !!mask,
   ), [rows, texture, mask]);
   const pageOn = (role: "background" | "mask") =>
@@ -965,6 +965,22 @@ export const DocumentEditor = memo(function DocumentEditor({
     if (!id) return;
     setSelection({ ids: [id], anchor: id });
     focusContentField(id, () => activeRef.current);
+  };
+  /** Tab (or Shift+Tab, `back`) in a layer's text field: selects the next
+   *  layer down (up) the Layers list that draws and has a typed value (text,
+   *  barcode, QR) and focuses its field. False when there is none, so the
+   *  key keeps its normal focus order. */
+  const tabToLayer = (from: string, back: boolean) => {
+    const order = listOrder();
+    const step = back ? -1 : 1;
+    for (let i = order.indexOf(from) + step; i >= 0 && i < order.length; i += step) {
+      const row = rowById.get(order[i]);
+      if (!row || !rowDraws(row) || row.layer.kind === "image") continue;
+      setSelection({ ids: [row.layer.id], anchor: row.layer.id });
+      focusContentField(row.layer.id, () => activeRef.current);
+      return true;
+    }
+    return false;
   };
   // Read by the toast's action, which outlives the render that showed it: the
   // first invalid layer may have changed by the time it is clicked.
@@ -2376,7 +2392,8 @@ export const DocumentEditor = memo(function DocumentEditor({
           onChange={(lines) => setContent(layer, lines, id)}
           uppercase={uppercaseOf(layer)}
           input={layer.input} min={layer.min} max={layer.max} symbology={layer.symbology}
-          suffix={layer.suffix} choices={layer.choices} title={layer.title} />
+          suffix={layer.suffix} choices={layer.choices} title={layer.title}
+          onTabOut={(back) => tabToLayer(layer.id, back)} />
       );
     }
     if (layer.kind === "image") {
