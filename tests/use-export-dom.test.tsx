@@ -10,6 +10,7 @@
 // whatever the tab or the next save does (#698, #699).
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { exportFailures, exportsRunning } from "../src/exportsRunning";
 import { TOAST_MS, notify } from "../src/notify";
 import { advance, mount, setupToastHarness, settleDismissal, show, text, toastCount } from "./toast-harness";
 
@@ -240,15 +241,33 @@ it("a failed write keeps an error toast naming the file", async () => {
   expect(document.querySelectorAll("[data-close-button]")).toHaveLength(1);
 }, 30000);
 
-// The shell reads this to keep the app open after a quit waited on the export (#683).
-it("counts a failed export, but not a cancelled one", async () => {
+// The shell reads these to hold a quit for the export, and to keep the app
+// open after it if the export failed (#683, #765).
+it("counts a failed export, but not a cancelled one, and every run out again", async () => {
+  const before = exportFailures();
   save.next = [async () => null];
   mount(<Probe />);
   await printPdf();
-  expect(api.exportFailures).toBe(0);
+  expect(exportFailures()).toBe(before);
   save.next = [async () => { throw new Error("disk full"); }];
   await printPdf();
-  expect(api.exportFailures).toBe(1);
+  expect(exportFailures()).toBe(before + 1);
+  expect(exportsRunning()).toBe(0);
+}, 30000);
+
+// A closed tab unmounts its editor, but its export goes on writing, so a held
+// quit must still wait for it (#765).
+it("an export stays counted as running after its editor unmounts, until the write ends", async () => {
+  let release!: () => void;
+  save.next = [() => new Promise<Saved>((r) => { release = () => r(null); })];
+  mount(<Probe />);
+  let run!: Promise<void>;
+  await act(async () => { run = api.buildFull(); await untilRequests(1); });
+  expect(exportsRunning()).toBe(1);
+  mount(null); // the tab closes
+  expect(exportsRunning()).toBe(1);
+  await act(async () => { release(); await run; });
+  expect(exportsRunning()).toBe(0);
 }, 30000);
 
 it("a failed write names the file, not its folder, when the label has a path", async () => {

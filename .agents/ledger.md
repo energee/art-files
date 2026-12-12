@@ -1364,6 +1364,14 @@ no status, no attempts, no delta.
 - evidence (follow-up): the tightened grip-class case in tests/preview-pointercancel-dom.test.tsx red first, green after. Chrome 1440x900: grip reads on the white label and on inverted (black) art. After dropping the cut-out: rulers-dom + preview-* green, tsc, lint, knip, check-release clean.
 - release: binary-impacting; one bullet queued under Unreleased › Changed, no version bump. Cosmetic only: hold for a batch.
 
+## 2026-12-12 quit-export-777-765
+- finding: [data-loss/med] #777 src/TabsShell.tsx readyToExit — the unsaved sweep ran once before the export wait, so an edit made during the wait was closed without a Save prompt. [race/low] #765 — exit read exports from tab meta, so closing the exporting tab let a held quit go on mid-write.
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/fix-quit-export @ fix/quit-export-777-765, from origin/main d76891ef
+- delta: new src/exportsRunning.ts holds the app-wide running count and failure count; useExport counts each run in and out (try/finally), and TabsShell reads it for anyExporting, the close handler and exportsFinished. Tab meta loses exporting and exportFailures. readyToExit sweeps, returns at once when no export runs, otherwise waits and sweeps again; it commits a focused field's draft first, so a draft typed during the wait counts. The issue's "repeat while anything is unsaved" loop was not used: it re-prompted forever after Discard All (issue comment). Decision taken: Discard All before a wait asks once more after it; a second Discard All quits.
+- evidence: the #777 and #765 cases in tests/tabs-exit-export-dom.test.tsx were red on main (destroyed 1, expected 0) and green after; draft-during-wait case in tests/tabs-close-draft-dom.test.tsx red then green; new Discard All + wait case in tests/close-review-sweep-dom.test.tsx; use-export-dom failure-count case moved to the module, plus a case that an unmounted editor's export stays counted. 9 related files, tsc, lint, knip 6.38.0, check-release (exit 0) clean; CI green on the first push. Not driven in the Tauri app.
+- release: binary-impacting; Fixed bullet queued under Unreleased, no version bump.
 ## 2026-12-12 perf-3d-reentry-733-735
 - finding: [perf/low] #733 src/components/CanView.tsx — each 2D to 3D entry rebuilt the label textures from scratch: `lastTextures` was a per-mount ref, and App mounts CanView only outside 2D view. #735 src/logo.ts — parseLogo cache unbounded
 - status: done
