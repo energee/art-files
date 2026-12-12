@@ -1,4 +1,4 @@
-# Label Lab state machines
+# Captiva state machines
 
 Source map for the browser editor, Tauri desktop runtime and headless generator, reviewed at `e8955e98` plus the recovery fix below. Use it to find **who decides what happens next**, not as another specification to maintain in parallel with the code. The last column gives the stem of a nearby suite in `tests/` (or a Rust test module); those are navigation pointers, not a claim that every edge has been tested.
 

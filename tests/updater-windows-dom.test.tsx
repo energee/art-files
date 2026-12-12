@@ -9,7 +9,7 @@ const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows")
 const { DesktopUpdater } = await import("../src/components/DesktopUpdater");
 agent.mockRestore();
 
-// The NSIS installer closes Label Lab, so the unsaved tabs are walked (the
+// The NSIS installer closes Captiva, so the unsaved tabs are walked (the
 // shell's beforeRestart, as for a quit) after the download and before it
 // runs; Install and Restart is never greyed out (#292).
 it("Windows walks the unsaved tabs after downloading and before its exiting installer (#292)", async () => {

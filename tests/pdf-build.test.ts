@@ -222,12 +222,12 @@ describe("printer boxes and provenance", () => {
     } finally { setBleed(SHIPPED_BLEED_IN); }
   });
 
-  it("names Label Lab and its version as the Producer, keeping the pinned dates", async () => {
+  it("names Captiva and its version as the Producer, keeping the pinned dates", async () => {
     const items = await lolevPlan();
     const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     for (const bytes of [await buildArtPdf(items, assets), await buildMaskPdf(items, assets)]) {
       const doc = await PDFDocument.load(bytes, { updateMetadata: false });
-      expect(doc.getProducer()).toBe(`Label Lab ${version}`);
+      expect(doc.getProducer()).toBe(`Captiva ${version}`);
       expect(doc.getModificationDate()).toEqual(new Date("2000-01-01T00:00:00Z"));
     }
   });

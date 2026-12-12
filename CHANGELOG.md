@@ -6,6 +6,9 @@ that section to the new version (see .agents/release-steward.md).
 
 ## [Unreleased]
 
+### Changed
+- **Label Lab is now Captiva.** The new name shows in the window title, menus, messages, the installed app, the PDF Producer and the guide. Your files, masters library, recent files and settings carry over unchanged. On Windows the update installs Captiva beside the old copy: afterwards, uninstall **Label Lab** in Settings › Apps and leave "Delete the application data" unticked, because Captiva shares that data.
+
 ### Fixed
 - **A layer you add is saved with the label.** Add layer now puts the new layer in the `.label`, so Save keeps it. Before, it went into the master, and reopening the label showed "Label overrides unknown layer …; skipped." and "1 value benched", without the layer. While you're switched to a variant, Add layer still adds to that variant.
 ## [0.1.123] - 2026-12-10

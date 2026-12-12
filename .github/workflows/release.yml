@@ -1,4 +1,4 @@
-name: Release Label Lab
+name: Release Captiva
 
 on:
   push:
@@ -192,7 +192,7 @@ jobs:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
         with:
           tagName: label-lab-v__VERSION__
-          releaseName: Label Lab v__VERSION__
+          releaseName: Captiva v__VERSION__
           releaseBody: ${{ steps.release-notes.outputs.body }}
           generateReleaseNotes: false
           releaseDraft: false

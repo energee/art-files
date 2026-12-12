@@ -16,7 +16,7 @@ export const DialogLoading = () => <div data-slot="dialog-content" hidden />;
 /** React.lazy keeps a failed load for the rest of the session, so the
  *  message names the way out. */
 export const loadFailedMessage = (what: string, err: unknown) =>
-  t("{{what}} failed to load: {{error}}. Save your work and reload Label Lab to try again.", { what, error: errMsg(err) });
+  t("{{what}} failed to load: {{error}}. Save your work and reload Captiva to try again.", { what, error: errMsg(err) });
 
 /** Stands in for a dialog whose chunk failed to load, instead of
  *  unmounting the editor and its unsaved edits. */
@@ -28,7 +28,7 @@ export function DialogLoadFailed({ title, what, err, open, onOpenChange }: {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{t("{{what}} failed to load: {{error}}. Save your work and reload Label Lab to try again.", { what, error: errMsg(err) })}</DialogDescription>
+        <DialogDescription>{t("{{what}} failed to load: {{error}}. Save your work and reload Captiva to try again.", { what, error: errMsg(err) })}</DialogDescription>
       </DialogContent>
     </Dialog>
   );

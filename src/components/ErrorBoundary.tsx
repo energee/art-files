@@ -18,7 +18,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error("Label Lab crashed while rendering", error, info.componentStack);
+    console.error("Captiva crashed while rendering", error, info.componentStack);
   }
 
   render() {
@@ -27,7 +27,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
     return (
       <div className="mx-auto mt-16 max-w-xl p-4">
         <Alert variant="destructive">
-          <AlertTitle>{t("Label Lab hit an error it could not recover from")}</AlertTitle>
+          <AlertTitle>{t("Captiva hit an error it could not recover from")}</AlertTitle>
           <AlertDescription>
             <p className="break-words font-mono text-xs">{error.message}</p>
             <p>
@@ -35,7 +35,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
             </p>
           </AlertDescription>
         </Alert>
-        <Button className="mt-4" onClick={() => location.reload()}>{t("Reload Label Lab")}</Button>
+        <Button className="mt-4" onClick={() => location.reload()}>{t("Reload Captiva")}</Button>
       </div>
     );
   }

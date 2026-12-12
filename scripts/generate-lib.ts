@@ -748,7 +748,7 @@ async function runGenerateJob(io: GenerateIo, args: GenerateArgs): Promise<numbe
   if (args.source.kind === "label") {
     const unpacked = unpackLabel(io.readFile(resolve(io.cwd, args.source.path)));
     if (!unpacked.label)
-      throw new Error("this CLI opens v3 .label files; open and re-save in Label Lab first");
+      throw new Error("this CLI opens v3 .label files; open and re-save in Captiva first");
     const lab = unpacked.label;
     if (lab.masterId !== master.id)
       throw new Error(`label masterId "${lab.masterId}" does not match master "${master.id}"`);
