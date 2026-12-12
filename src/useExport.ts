@@ -5,7 +5,8 @@
 // (saved, left half-saved, failed, or saved beside a stale mask — a cancel
 // reports nothing), and where this tab's desktop exports were last written (so
 // a repeat export needs no dialog).
-import { useEffect, useId, useReducer, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { exportBegan, exportEnded } from "@/exportsRunning";
 import { nativeExists, saveThrough, type FileTarget } from "@/files";
 import { baseName, errMsg } from "@/lib/utils";
 import { notify } from "@/notify";
@@ -114,7 +115,6 @@ export function useExport({
   // the files being built (#401), and blocks a second export.
   /** What is building, for the overlay: one file ("pdf") or a pair ("pdfs"). */
   const [exporting, setExporting] = useState<"pdf" | "psd" | "pdfs" | "psds" | null>(null);
-  const [exportFailures, countFailure] = useReducer((n: number) => n + 1, 0);
   // Each export run reports under its own toast id (runToastId), and a new run
   // dismisses only the previous run's. Sonner keeps a dismissed id for ~250 ms
   // and folds a toast shown under it into the dying one (useOwnedToast.ts makes
@@ -243,6 +243,8 @@ export function useExport({
     const defaultName = labelPath != null ? withSuffix(labelPath, `.${extension}`) : `${exportBase}.${extension}`;
     const saved: string[] = [];
     let pending = defaultName;
+    exportBegan(); // a quit waits for it, even once this tab is closed (#765)
+    let failed = false;
     try {
       const pair = await build(geometry);
       // The art file: the remembered one, written with no dialog unless
@@ -288,7 +290,7 @@ export function useExport({
         id: toastId, action: revealAction(artPath),
       });
     } catch (error) {
-      countFailure();
+      failed = true;
       notify.error(t("Couldn't save {{file}}", { file: baseName(pending) }), {
         id: toastId,
         description: saved.length ? `${t("Saved {{files}}.", { files: saved.join(", ") })} ${errMsg(error)}` : errMsg(error),
@@ -296,6 +298,7 @@ export function useExport({
     } finally {
       exportRunning.current = false;
       setExporting(null);
+      exportEnded(failed);
     }
   }
 
@@ -338,6 +341,8 @@ export function useExport({
     const suffix = `${mode === "mask" ? "-mask" : ""}.${format}`;
     const type = format === "pdf" ? "application/pdf" : "image/vnd.adobe.photoshop";
     const name = remembered ?? (labelPath != null ? withSuffix(labelPath, suffix) : `${exportBase}${suffix}`);
+    exportBegan(); // a quit waits for it, even once this tab is closed (#765)
+    let failed = false;
     try {
       const target = !request.ask && remembered ? { path: remembered } : undefined;
       const result = await saveVia(await build(geometry), name, type, target);
@@ -351,11 +356,12 @@ export function useExport({
         if (format === "pdf") void warnIfStaleMask(path, result.name);
       }
     } catch (error) {
-      countFailure();
+      failed = true;
       notify.error(t("Couldn't save {{file}}", { file: baseName(name) }), { id: toastId, description: errMsg(error) });
     } finally {
       exportRunning.current = false;
       setExporting(null);
+      exportEnded(failed);
     }
   }
 
@@ -457,7 +463,7 @@ export function useExport({
   }
 
   return {
-    exporting, exportFailures, exportStale, forgetExportPaths,
+    exporting, exportStale, forgetExportPaths,
     buildFull, exportPdfPlate, exportPsd,
   };
 }

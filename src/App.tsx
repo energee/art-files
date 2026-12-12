@@ -1173,7 +1173,7 @@ export const DocumentEditor = memo(function DocumentEditor({
   // exportStale runs from markDirty and edit above, which only fire from
   // handlers, after this render has declared it.
   const {
-    exporting, exportFailures, exportStale, forgetExportPaths,
+    exporting, exportStale, forgetExportPaths,
     buildFull, exportPdfPlate, exportPsd,
   } = useExport({
     drawLayers, family, liveImages, planAssets: planAssetsOf, pageArt, title, exportBase,
@@ -1543,9 +1543,9 @@ export const DocumentEditor = memo(function DocumentEditor({
   // masterUnsaved is templateMoved, NOT the Save Master `masterDirty` above:
   // label overrides ride in the .label, so ⌘S already saves them.
   useEffect(() => {
-    onMeta({ title, dirty, edited, masterUnsaved: templateMoved, filePath, exporting: exportBusy, exportFailures });
+    onMeta({ title, dirty, edited, masterUnsaved: templateMoved, filePath });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [title, dirty, edited, templateMoved, filePath, exportBusy, exportFailures]);
+  }, [title, dirty, edited, templateMoved, filePath]);
   saveSlot.current = () => saveProject();
   if (fileHandleSlot) fileHandleSlot.current = boundHandle;
   if (masterSaveSlot) masterSaveSlot.current = () => new Promise<boolean>((done) => {

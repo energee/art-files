@@ -4,6 +4,11 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Fixed
+- **Quitting during an export no longer loses your edits or the file.** If you quit while a PDF or PSD is exporting and then change the label, Captiva now asks you to save when the export ends instead of closing without asking. Closing the tab that started the export no longer lets the quit go ahead before the file is fully written.
+
 ## [0.1.124] - 2026-12-11
 
 ### Changed
