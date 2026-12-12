@@ -1,7 +1,9 @@
 // TabsShell.tsx — the workspace: a tab strip over one mounted DocumentEditor
 // per open .label project, inactive ones hidden (display:none), their state
 // intact but their rendered previews dropped: empty plates, and decoded
-// bitmaps only on the last tab shown (see App.tsx's active gating).
+// bitmaps only on the last few tabs shown (TabsState.recent; see App.tsx's
+// active gating), plus the 3D view's last label textures, one set app-wide
+// (CanView's lastBuilt).
 // The shell owns everything that outlives or spans documents: the tab list
 // (src/tabs.ts), OS file-open and dropped-.label routing, the File → Open
 // picker (an open must be able to target a new tab), File → Open Recent
@@ -761,7 +763,7 @@ export default function TabsShell() {
                 tabStripHost={tabStripHost}
                 updateStatusHost={setUpdateStatusHost}
                 active={isActive}
-                keepSource={t.id === state.previous}
+                keepSource={state.recent.includes(t.id)}
                 fileToOpen={pending[t.id] ?? null}
                 onOpenSettled={e.onOpenSettled}
                 onMeta={e.onMeta}
