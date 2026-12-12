@@ -1374,3 +1374,11 @@ no status, no attempts, no delta.
 - open: #733 GPU side remains: each entry still creates a WebGL context, links the programs and uploads the textures, geometry and environment again. Only a kept-alive renderer removes that, which delays #125's `forceContextLoss` and needs CanScene to re-attach to a new container; not attempted.
 - evidence: tests/canview-reentry-dom.test.tsx red first (drawPlates 2 calls across two entries), green after (1). CanView/CanScene/logo suites green, tsc, lint, knip@6.38.0 clean.
 - release: binary-impacting; one Changed bullet queued under Unreleased, no version bump. Hold for a batch.
+## 2026-12-12 tab-switch-724
+- finding: [perf/med] src/useRenderSource.ts, src/tabs.ts — #762 kept only the last tab shown (TabsState.previous); any other hidden tab decoded again and showed "rendering label…" on activation, and even the kept tab re-ran assembly (font load + plan) on return (#724)
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/perf-tab-switch-724 @ perf/tab-switch-724, from origin/main d76891ef
+- delta: TabsState.previous became `recent` (hidden tabs shown most recently, newest first, capped at KEPT_SOURCES = 2; closeTab drops the closed and the incoming id). useRenderSource records the asset inputs a committed generation came from and skips assembly when a held tab comes forward with the same inputs. The hidden-tab canvasRender null gate in App.tsx (ends in-place edit sessions) is unchanged.
+- evidence: red first: tabs.test.ts "recent holds the last two hidden tabs shown" and "closing a tab frees its recent slot"; render-source-dom "a kept tab coming back with unchanged inputs doesn't assemble again" (loadLabelFaces 2 calls, expected 1). Green after, plus the guard "inputs changed while hidden assembles at once". tsc, eslint on touched files clean; render-source, tabs*, tabsshell-drop, tabstrip-a11y, app-v3, preview-pointercancel: 14 files, 117 tests. Full suite not run. Not driven in the app; no memory figures measured.
+- release: binary-impacting; Changed bullet queued under Unreleased, no version bump.
