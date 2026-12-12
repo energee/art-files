@@ -1990,7 +1990,7 @@ dependencies = [
 
 [[package]]
 name = "label-lab"
-version = "0.1.123"
+version = "0.1.124"
 dependencies = [
  "dunce",
  "fontdb",
