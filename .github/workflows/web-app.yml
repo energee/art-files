@@ -1,4 +1,4 @@
-# Build the Label Lab web app from ONE NAMED release tag for GitHub Pages at
+# Build the Captiva web app from ONE NAMED release tag for GitHub Pages at
 # /art-files/app/, and upload dist/ as the `web-app` artifact. The tag is
 # explicit (blank = label-lab-v<package.json version> on the calling ref), so
 # the web app always matches a published desktop release.

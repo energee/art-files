@@ -825,7 +825,7 @@ export default function TabsShell() {
           <DialogHeader>
             <DialogTitle>{t("Recover unsaved work?")}</DialogTitle>
             <DialogDescription>
-              {t("Label Lab closed with unsaved changes in {{count}} tab: {{names}}. Restore opens each in a tab; save it to keep it.", { count: recoverable.length, names: recoverable.map((r) => r.name).join(", ") })}
+              {t("Captiva closed with unsaved changes in {{count}} tab: {{names}}. Restore opens each in a tab; save it to keep it.", { count: recoverable.length, names: recoverable.map((r) => r.name).join(", ") })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

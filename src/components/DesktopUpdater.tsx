@@ -106,7 +106,7 @@ function releaseUpdate(update: Update) {
   });
 }
 
-// Windows hands the download to the NSIS installer, which closes Label Lab
+// Windows hands the download to the NSIS installer, which closes Captiva
 // itself, so "install now, restart later" only exists on macOS and Linux.
 const INSTALL_EXITS_APP = /Windows/.test(navigator.userAgent);
 
@@ -203,7 +203,7 @@ export function DesktopUpdater(props: {
     };
   }, [desktop, performCheck, present]);
 
-  // macOS Label Lab menu → Check for Updates… requests a visible result even
+  // macOS Captiva menu → Check for Updates… requests a visible result even
   // when the current version is already latest or this is a local build.
   // Once an update is installed the same item reads "Restart to Update" and
   // opens the restart confirmation instead (updateRef stays set until then).
@@ -251,7 +251,7 @@ export function DesktopUpdater(props: {
           await update.download(showProgress, { timeout: DOWNLOAD_TIMEOUT_MS });
           downloadedRef.current = update;
         }
-        // The installer closes Label Lab. Editing stays available during
+        // The installer closes Captiva. Editing stays available during
         // the download, so the unsaved tabs are walked only now; a cancel
         // leaves the downloaded update to install from the status bar.
         if (!await (props.beforeRestart?.() ?? true)) {
@@ -328,15 +328,15 @@ export function DesktopUpdater(props: {
           <DialogTitle>
             {status.kind === "available" && t("Update available")}
             {status.kind === "installed" && t("Restart to finish updating")}
-            {status.kind === "downloading" && t("Installing Label Lab {{version}}", { version: status.version })}
+            {status.kind === "downloading" && t("Installing Captiva {{version}}", { version: status.version })}
             {status.kind === "checking" && t("Checking for updates")}
-            {status.kind === "current" && t("Label Lab is up to date")}
+            {status.kind === "current" && t("Captiva is up to date")}
             {status.kind === "disabled" && t("Updates are not configured")}
             {status.kind === "error" && t("Update failed")}
           </DialogTitle>
           <DialogDescription className={status.kind === "error" ? "text-destructive-text" : undefined}>
             {status.kind === "available" && t("{{currentVersion}} → {{version}}{{releasedOn}}", { currentVersion: status.currentVersion, version: status.version, releasedOn })}
-            {status.kind === "installed" && t("Label Lab {{version}} is ready. Restart when you're ready to use it.", { version: status.version })}
+            {status.kind === "installed" && t("Captiva {{version}} is ready. Restart when you're ready to use it.", { version: status.version })}
             {status.kind === "downloading" && t("Downloading your update. Follow along in the status bar.")}
             {status.kind === "checking" && (
               <span className="flex items-center gap-2">

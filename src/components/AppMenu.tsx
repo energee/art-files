@@ -343,13 +343,13 @@ type NativeMenuLabels = {
   update: { check: string; restart: string };
 };
 const DEFAULT_NATIVE_MENU_LABELS: NativeMenuLabels = {
-  about: "About Label Lab",
+  about: "About Captiva",
   services: "Services",
-  hide: "Hide Label Lab",
+  hide: "Hide Captiva",
   hideOthers: "Hide Others",
   showAll: "Show All",
   clearMenu: "Clear Menu",
-  quit: "Quit Label Lab",
+  quit: "Quit Captiva",
   help: "Help",
   update: { check: "Check for Updates…", restart: "Restart to Update" },
 };
@@ -407,7 +407,7 @@ export async function macApplicationMenu(
   });
   resources.push(quitItem);
   items.push(quitItem);
-  const menu = await api.Submenu.new({ id: "application-menu", text: "Label Lab", items });
+  const menu = await api.Submenu.new({ id: "application-menu", text: "Captiva", items });
   resources.push(menu);
   return menu;
 }
@@ -759,13 +759,13 @@ export const AppMenu = memo(function AppMenu(props: {
 }) {
   const { t } = useTranslation();
   const labels = useMemo<NativeMenuLabels>(() => ({
-    about: t("About Label Lab"),
+    about: t("About Captiva"),
     services: t("Services"),
-    hide: t("Hide Label Lab"),
+    hide: t("Hide Captiva"),
     hideOthers: t("Hide Others"),
     showAll: t("Show All"),
     clearMenu: t("Clear Menu"),
-    quit: t("Quit Label Lab"),
+    quit: t("Quit Captiva"),
     help: t("Help"),
     update: { check: t(UPDATE_ITEM_TEXT.check), restart: t(UPDATE_ITEM_TEXT.restart) },
   }), [t]);

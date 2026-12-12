@@ -135,7 +135,7 @@ it("Locate without a file picker says so instead of quietly asking again", async
 }, 30_000);
 
 // The located master is parsed like any Open Master: a v1 file is refused,
-// and the toast says which Label Lab release can still update it.
+// and the toast says which Captiva release can still update it.
 it("a located v1 master is refused with the release that updates it", async () => {
   const old = { formatVersion: 1, id: "master-gone", name: "Old" };
   const located = { getFile: async () => new File([JSON.stringify(old)], "located.master") };

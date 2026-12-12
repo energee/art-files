@@ -24,7 +24,7 @@ it("renders the alert, the message and a Reload button when a child throws", () 
   vi.spyOn(console, "error").mockImplementation(() => {});
   const { host, done } = mount(createElement(Boom));
   expect(host.querySelector("[role=alert]")?.textContent).toContain("layer 7 has no font");
-  expect(host.querySelector("button")?.textContent).toBe("Reload Label Lab");
+  expect(host.querySelector("button")?.textContent).toBe("Reload Captiva");
   done();
 });
 

@@ -27,11 +27,11 @@ export const MASTER_EXT = ".master";
 /** The newest file format this build reads and writes. */
 const FORMAT_VERSION = 3;
 
-/** A file saved by a later Label Lab must not be read as an older format:
+/** A file saved by a later Captiva must not be read as an older format:
  *  converting it as legacy, then saving, would silently downgrade it (#429). */
 function rejectNewerFormat(version: unknown, kind: string): void {
   if (typeof version === "number" && version > FORMAT_VERSION)
-    throw new Error(t("This {{kind}} was made by a newer version of Label Lab (format {{version}}). Update Label Lab to open it.", { kind, version }));
+    throw new Error(t("This {{kind}} was made by a newer version of Captiva (format {{version}}). Update Captiva to open it.", { kind, version }));
 }
 
 // --- .master --------------------------------------------------------------

@@ -14,5 +14,5 @@ it("errMsg shows an Error's message, a string as-is, and anything else stringifi
 
 it("a failed lazy load names the reason without the Error: prefix", () => {
   expect(loadFailedMessage("Settings", new Error("chunk missing")))
-    .toBe("Settings failed to load: chunk missing. Save your work and reload Label Lab to try again.");
+    .toBe("Settings failed to load: chunk missing. Save your work and reload Captiva to try again.");
 });

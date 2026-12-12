@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.123",
   "type": "module",
-  "description": "Label Lab: create print-ready label artwork and white-ink plates",
+  "description": "Captiva: create print-ready label artwork and white-ink plates",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

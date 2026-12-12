@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Label Lab",
+  "productName": "Captiva",
   "version": "0.1.123",
   "identifier": "com.labellab.desktop",
   "build": {
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Label Lab",
+        "title": "Captiva",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,
@@ -42,8 +42,8 @@
     "fileAssociations": [
       {
         "ext": ["label"],
-        "name": "Label Lab Label",
-        "description": "Label Lab label file",
+        "name": "Captiva Label",
+        "description": "Captiva label file",
         "role": "Editor"
       }
     ],
