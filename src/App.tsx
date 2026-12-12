@@ -741,15 +741,20 @@ export const DocumentEditor = memo(function DocumentEditor({
     edit((d) => ({ ...d, master: d.master === master ? next : addLayer(d.master, kind, { variant: version }).master }));
     setSelection({ ids: [id], anchor: id });
   }
+  /** Just after a tab switch the render source is still assembling, so there
+   *  are no layer boxes yet, and a layer others bind to can't be removed
+   *  without them (#708). A failed assembly never brings them, so it doesn't
+   *  count: the edit's own refusal then says why. */
+  const assembling = () => !canvasAssets && !assetsFailed;
+  /** A removal refused while `assembling`: says so instead of going quiet (#766). */
+  const waitForBoxes = () =>
+    notify.info(t("Still loading."), { id: toastId("still-loading") });
   function onRemoveLayer(id: string) {
     // The selection can hold an id that no longer exists (an undone add, a
     // deleted variant's layer); removing it would throw and delete nothing.
     const ids = gestureIds(selected, id).filter((k) => rows.some((r) => r.layer.id === k));
-    // Just after a tab switch the render source is still assembling, and a
-    // layer others bind to can't go without their boxes: wait it out (#708).
-    // A failed assembly never brings them, so the edit's refusal says why.
     const bound = rows.some(({ layer }) => layer.binding && ids.includes(layer.binding.to));
-    if (bound && !canvasAssets && !assetsFailed) return;
+    if (bound && assembling()) { waitForBoxes(); return; }
     const boxes = rowBoxes();
     if (edit((d) => ids.reduce((next, key) => removeLayerIn(next, key, boxes), d)))
       setSelection((s) => ({ ids: s.ids.filter((x) => !ids.includes(x)),
@@ -786,6 +791,17 @@ export const DocumentEditor = memo(function DocumentEditor({
   /** Delete a variant and stop showing it. One undoable edit, so it needs no
    *  confirm of its own. */
   function onRemoveVersion(id: string) {
+    // Like onRemoveLayer: a layer the variant adds may have dependants that
+    // need boxes. A dry run without boxes finds out (#766).
+    const needsBoxes = () => {
+      try {
+        removeVariantIn(doc, id);
+        return false;
+      } catch {
+        return true;
+      }
+    };
+    if (assembling() && needsBoxes()) { waitForBoxes(); return; }
     // Its own undo step, never folded into a quick edit before it: the
     // picker's note promises one ⌘Z brings the variant back (#426).
     edit((d) => removeVariantIn(d, id, rowBoxes()), false);
