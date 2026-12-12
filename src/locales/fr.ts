@@ -608,7 +608,7 @@ const fr: Record<keyof typeof en, string> = {
   "added layer \"{{id}}\" has a mismatched id": "la couche ajoutée « {{id}} » a un id différent",
   "override \"{{id}}\" has invalid {{key}}": "la substitution « {{id}} » a {{key}} non valide",
   "override \"{{id}}\" has invalid y": "la substitution « {{id}} » a y non valide",
-  "Still loading. Try again in a moment.": "Chargement en cours. Réessayez dans un instant."
+  "Still loading.": "Chargement en cours."
 };
 
 export default fr;

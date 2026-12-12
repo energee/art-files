@@ -607,7 +607,7 @@ const en = {
   "added layer \"{{id}}\" has a mismatched id": "added layer \"{{id}}\" has a mismatched id",
   "override \"{{id}}\" has invalid {{key}}": "override \"{{id}}\" has invalid {{key}}",
   "override \"{{id}}\" has invalid y": "override \"{{id}}\" has invalid y",
-  "Still loading. Try again in a moment.": "Still loading. Try again in a moment."
+  "Still loading.": "Still loading."
 };
 
 export default en;

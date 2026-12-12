@@ -7,7 +7,7 @@ that section to the new version (see .agents/release-steward.md).
 ## [Unreleased]
 
 ### Fixed
-- **Delete says why it waits just after a tab switch.** For a moment after you switch tabs, deleting a layer another layer is bound to, or deleting a variant whose layers others are bound to, now shows "Still loading. Try again in a moment." Before, deleting the layer did nothing with no message, and Delete Variant showed a raw "Cannot remove … without the position of bound layer …" error.
+- **Delete says why it waits just after a tab switch.** For a moment after you switch tabs, deleting a layer another layer is bound to, or deleting a variant whose layers others are bound to, now shows "Still loading." Before, deleting the layer did nothing with no message, and Delete Variant showed a raw "Cannot remove … without the position of bound layer …" error.
 
 ## [0.1.124] - 2026-12-11
 

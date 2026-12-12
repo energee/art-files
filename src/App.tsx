@@ -748,7 +748,7 @@ export const DocumentEditor = memo(function DocumentEditor({
   const assembling = () => !canvasAssets && !assetsFailed;
   /** A removal refused while `assembling`: says so instead of going quiet (#766). */
   const waitForBoxes = () =>
-    notify.info(t("Still loading. Try again in a moment."), { id: toastId("still-loading") });
+    notify.info(t("Still loading."), { id: toastId("still-loading") });
   function onRemoveLayer(id: string) {
     // The selection can hold an id that no longer exists (an undone add, a
     // deleted variant's layer); removing it would throw and delete nothing.

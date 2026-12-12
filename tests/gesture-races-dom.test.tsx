@@ -295,7 +295,7 @@ it("Remove of a bound layer waits for the render source after a tab switch, and 
   expect(held.preview!.canvasRender).toBeNull();
   const remove = () => act(async () => held.actions.find((c) => c.id === "layer-remove")!.run());
   await remove();
-  await shown("Still loading. Try again in a moment.");
+  await shown("Still loading.");
   expect(toastTitles().some((t) => t?.startsWith("Cannot remove"))).toBe(false);
   expect(row("volume")).not.toBeNull();
   faces.open();
@@ -319,7 +319,7 @@ it("Delete Variant waits for the render source after a tab switch, and says so (
   expect(held.preview!.canvasRender).toBeNull();
   const removeVersion = () => act(async () => held.picker!.onRemoveVersion("collab"));
   await removeVersion();
-  await shown("Still loading. Try again in a moment.");
+  await shown("Still loading.");
   expect(toastTitles().some((t) => t?.startsWith("Cannot remove"))).toBe(false);
   expect(held.picker!.master.variants.some((v) => v.id === "collab")).toBe(true);
   faces.open();

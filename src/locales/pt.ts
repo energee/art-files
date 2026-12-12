@@ -608,7 +608,7 @@ const pt: Record<keyof typeof en, string> = {
   "added layer \"{{id}}\" has a mismatched id": "camada adicionada \"{{id}}\" tem um id diferente",
   "override \"{{id}}\" has invalid {{key}}": "substituição \"{{id}}\" tem {{key}} inválido",
   "override \"{{id}}\" has invalid y": "substituição \"{{id}}\" tem y inválido",
-  "Still loading. Try again in a moment.": "Ainda carregando. Tente de novo em instantes."
+  "Still loading.": "Ainda carregando."
 };
 
 export default pt;

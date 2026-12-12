@@ -608,7 +608,7 @@ const de: Record<keyof typeof en, string> = {
   "added layer \"{{id}}\" has a mismatched id": "hinzugefügte Ebene „{{id}}“ hat eine abweichende id",
   "override \"{{id}}\" has invalid {{key}}": "Überschreibung „{{id}}“ hat ungültiges {{key}}",
   "override \"{{id}}\" has invalid y": "Überschreibung „{{id}}“ hat ungültiges y",
-  "Still loading. Try again in a moment.": "Wird noch geladen. Versuchen Sie es gleich noch einmal."
+  "Still loading.": "Wird noch geladen."
 };
 
 export default de;
