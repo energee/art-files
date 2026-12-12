@@ -297,7 +297,7 @@ export type DocumentMeta = TabMeta;
 
 type DocumentEditorProps = {
   active: boolean;
-  /** Hidden, but the last tab shown: see useRenderSource's keepSource. */
+  /** Hidden, but among the last tabs shown: see useRenderSource's keepSource. */
   keepSource?: boolean;
   fileToOpen: FileToOpen | null;
   /** Reports fileToOpen's attempt finished (success or failure), so the
