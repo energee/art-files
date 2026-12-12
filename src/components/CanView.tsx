@@ -22,6 +22,15 @@ export interface CanViewHandle {
   setZoom: (zoom: number) => void;
 }
 
+/** The last textures built, and the inputs they were built from. Module-level
+ *  because App mounts CanView afresh on every 2D to 3D entry: coming back to
+ *  an unchanged label applies these at once instead of redrawing both plates
+ *  and re-classifying the mask (#733). Also how a rebuild tells an unchanged
+ *  mask. One slot, so 2D view holds one label's art and mask canvases. */
+let lastBuilt: {
+  source: CanvasRenderSource; layers: Layer[]; bleedIn: number; textures: LabelTextures;
+} | null = null;
+
 export const CanView = forwardRef<CanViewHandle, {
   /** Die-cut corner radius, % of the label's short edge (Settings layer). */
   cornerRadiusPct: number;
@@ -108,26 +117,30 @@ export const CanView = forwardRef<CanViewHandle, {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // The last textures applied, so a rebuild can tell an unchanged mask.
-  const lastTextures = useRef<LabelTextures | null>(null);
-
   // Texture rebuilds are debounced: each one is a synchronous two-plate draw
   // plus a per-pixel mask pass over ~3.4M px (run in a worker — see
   // metalnessMask.ts) — fine per pause, too heavy per keystroke. A superseded
   // rebuild never fires (clearTimeout), and one already awaiting the worker
   // is dropped (`stale`), so stale textures can't overwrite newer ones.
+  // Inputs the last build already used (a re-entry with no edit since) skip
+  // the rebuild and the debounce; see lastBuilt.
   useEffect(() => {
     if (!source) return;
+    if (lastBuilt?.source === source && lastBuilt.layers === layers && lastBuilt.bleedIn === bleedIn) {
+      sceneRef.current?.applyTextures(lastBuilt.textures);
+      onRenderError("");
+      return;
+    }
     setLoading(true);
     let stale = false;
     const timer = setTimeout(async () => {
       try {
         const plan = planLayers(layers, source.m, source.planAssets, { skip: source.skip });
         const textures = await buildLabelTextures(
-          drawPlates(plan, source.drawAssets, source.fontCss), lastTextures.current,
+          drawPlates(plan, source.drawAssets, source.fontCss), lastBuilt?.textures ?? null,
         );
         if (stale) return;
-        lastTextures.current = textures;
+        lastBuilt = { source, layers, bleedIn, textures };
         sceneRef.current?.applyTextures(textures);
         onRenderError("");
       } catch (err) {

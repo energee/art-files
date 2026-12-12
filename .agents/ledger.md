@@ -1363,3 +1363,14 @@ no status, no attempts, no delta.
 - delta (follow-up, coordinator review of the screenshot): the grip was pale on a white label (bg-foreground follows the dark app theme) and the dashed centre guide crossed it. Grip is now a fixed bg-neutral-900 pill with a white border and glyph, h-10 w-4, icon size-3. A guide crossing it was then cut out (Rulers measured the grip and clipped the guides with a hole), but the coordinator dropped that: once the pill is solid dark a guide crossing it doesn't matter, and the hole cost a DOM measure, a required split prop, a re-measure per split change and a clip path. Rulers is back to the commit-2 shape. The sheet's zoom layer is transformed, so a z-index can't lift the grip above the Rulers overlay; drawing the margin and centre guides inside the sheet is the alternative if it ever matters.
 - evidence (follow-up): the tightened grip-class case in tests/preview-pointercancel-dom.test.tsx red first, green after. Chrome 1440x900: grip reads on the white label and on inverted (black) art. After dropping the cut-out: rulers-dom + preview-* green, tsc, lint, knip, check-release clean.
 - release: binary-impacting; one bullet queued under Unreleased › Changed, no version bump. Cosmetic only: hold for a batch.
+
+## 2026-12-12 perf-3d-reentry-733-735
+- finding: [perf/low] #733 src/components/CanView.tsx — each 2D to 3D entry rebuilt the label textures from scratch: `lastTextures` was a per-mount ref, and App mounts CanView only outside 2D view. #735 src/logo.ts — parseLogo cache unbounded
+- status: done
+- attempts: 1/3
+- observed-at: d76891ef
+- attempted-in: .agents/worktrees/perf-3d-svg @ perf/3d-svg-733-735
+- delta: #733 safe part: a module-level one-slot `lastBuilt` (inputs + LabelTextures) in CanView. A re-entry with the same `source`, `layers` and `bleedIn` objects applies the cached textures at once: no 150ms debounce, plan, plate draw, mask readback or worker pass. Cost: one label's art and mask canvases plus mask pixels stay held while in 2D view. #735: no code; #762 already bounded it (32 SVGs x 4 sizes, `src/lib/lru.ts`).
+- open: #733 GPU side remains: each entry still creates a WebGL context, links the programs and uploads the textures, geometry and environment again. Only a kept-alive renderer removes that, which delays #125's `forceContextLoss` and needs CanScene to re-attach to a new container; not attempted.
+- evidence: tests/canview-reentry-dom.test.tsx red first (drawPlates 2 calls across two entries), green after (1). CanView/CanScene/logo suites green, tsc, lint, knip@6.38.0 clean.
+- release: binary-impacting; one Changed bullet queued under Unreleased, no version bump. Hold for a batch.

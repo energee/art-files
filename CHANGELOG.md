@@ -4,6 +4,11 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Changed
+- **Opening the 3D view again is faster.** Going back to the 3D view with no edits since you left it shows the label at once, without the "rendering…" wait to redraw the art and the white-ink mask.
+
 ## [0.1.124] - 2026-12-11
 
 ### Changed
