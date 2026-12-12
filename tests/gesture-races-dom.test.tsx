@@ -1,22 +1,28 @@
 // gesture-races-dom.test.tsx — what happens when something else reaches the
 // document during a canvas drag or resize (#689, #703), when a late async
 // change lands next to the user's own edit (#702), and when a layer is removed
-// before a tab's render source is back (#708). PreviewCompare is a prop-capturing
-// stub, so a test calls onDrag/onResize as the pointer would, and the image
-// decode and the font load are held open with controlled promises to fix each
-// interleaving. The document model, history and App wiring are real.
+// or a variant is deleted before a tab's render source is back (#708, #766).
+// PreviewCompare is a prop-capturing stub, so a test calls onDrag/onResize as
+// the pointer would; MasterPicker and LayerInspector render for real but hand
+// their props over too. The image decode and the font load are held open with
+// controlled promises to fix each interleaving. The document model, history
+// and App wiring are real.
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_RENDER } from "../src/settings";
-import { mountToaster, settle, shown, toastTitles, unmountToaster } from "./real-timer-toaster";
+import { mountToaster, shown, toastTitles, unmountToaster } from "./real-timer-toaster";
 import type { Command } from "../src/components/CommandMenu";
 
 type PreviewProps = import("react").ComponentProps<typeof import("../src/components/PreviewCompare").PreviewCompare>;
+type PickerProps = import("react").ComponentProps<typeof import("../src/components/MasterPicker").MasterPicker>;
+type InspectorProps = import("react").ComponentProps<typeof import("../src/components/LayerInspector").LayerInspector>;
 type DropProps = { label: string; fileName?: string; onFile: (f: File) => unknown };
 const held = vi.hoisted(() => ({
   preview: null as PreviewProps | null,
+  picker: null as PickerProps | null,
+  inspector: null as InspectorProps | null,
   well: null as DropProps | null,
   actions: [] as Command[],
   /** While set, an image decode waits on it. */
@@ -36,6 +42,14 @@ vi.mock("../src/model/starterLayers", async () => {
       };
     },
   };
+});
+vi.mock("../src/components/MasterPicker", async (original) => {
+  const { MasterPicker } = await original<typeof import("../src/components/MasterPicker")>();
+  return { MasterPicker: (p: PickerProps) => { held.picker = p; return createElement(MasterPicker, p); } };
+});
+vi.mock("../src/components/LayerInspector", async (original) => {
+  const { LayerInspector } = await original<typeof import("../src/components/LayerInspector")>();
+  return { LayerInspector: (p: InspectorProps) => { held.inspector = p; return createElement(LayerInspector, p); } };
 });
 vi.mock("../src/components/PreviewCompare", () => ({
   SNAP_PT: 6, PreviewCompare: (p: PreviewProps) => { held.preview = p; return null; },
@@ -116,7 +130,7 @@ async function rename(name: string) {
 }
 
 beforeEach(async () => {
-  held.preview = null; held.well = null; held.decode = null; held.faces = null;
+  held.preview = null; held.picker = null; held.inspector = null; held.well = null; held.decode = null; held.faces = null;
   onMeta.mockClear();
   await mountToaster();
   container = document.body.appendChild(document.createElement("div"));
@@ -272,7 +286,7 @@ it("the next edit after a drag never folds into the drag's step", async () => {
   expect(xOf("barcode")).toBeCloseTo(startX + dx);
 }, 60_000);
 
-it("Remove of a bound layer waits for the render source after a tab switch (#708)", async () => {
+it("Remove of a bound layer waits for the render source after a tab switch, and says so (#708, #766)", async () => {
   await pick("volume");
   const faces = gate();
   held.faces = faces.opened;
@@ -281,14 +295,37 @@ it("Remove of a bound layer waits for the render source after a tab switch (#708
   expect(held.preview!.canvasRender).toBeNull();
   const remove = () => act(async () => held.actions.find((c) => c.id === "layer-remove")!.run());
   await remove();
-  await settle();
-  expect(toastTitles()).toEqual([]);
+  await shown("Still loading. Try again in a moment.");
+  expect(toastTitles().some((t) => t?.startsWith("Cannot remove"))).toBe(false);
   expect(row("volume")).not.toBeNull();
   faces.open();
   await vi.waitFor(() => expect(held.preview!.canvasRender).toBeTruthy(), { timeout: 30_000 });
   await remove();
   expect(row("volume")).toBeNull();
   expect(row("abv")).not.toBeNull();
+}, 60_000);
+
+it("Delete Variant waits for the render source after a tab switch, and says so (#766)", async () => {
+  // On Collab, bind the barcode below the variant's own Lead-in: deleting the
+  // variant then has to detach the barcode, which needs its box.
+  await act(async () => held.picker!.onVersion("collab"));
+  await pick("barcode");
+  await act(async () => held.inspector!.onBind!("collabLead", "bottom"));
+  expect(layerOf("barcode").binding?.to).toBe("collabLead");
+  const faces = gate();
+  held.faces = faces.opened;
+  await act(async () => root.render(editor(false)));
+  await act(async () => root.render(editor(true)));
+  expect(held.preview!.canvasRender).toBeNull();
+  const removeVersion = () => act(async () => held.picker!.onRemoveVersion("collab"));
+  await removeVersion();
+  await shown("Still loading. Try again in a moment.");
+  expect(toastTitles().some((t) => t?.startsWith("Cannot remove"))).toBe(false);
+  expect(held.picker!.master.variants.some((v) => v.id === "collab")).toBe(true);
+  faces.open();
+  await vi.waitFor(() => expect(held.preview!.canvasRender).toBeTruthy(), { timeout: 30_000 });
+  await removeVersion();
+  expect(held.picker!.master.variants.some((v) => v.id === "collab")).toBe(false);
 }, 60_000);
 
 it("a failed render source refuses a bound layer's Remove out loud, and removes the rest", async () => {
