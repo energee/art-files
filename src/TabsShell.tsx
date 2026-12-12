@@ -2,7 +2,8 @@
 // per open .label project, inactive ones hidden (display:none), their state
 // intact but their rendered previews dropped: empty plates, and decoded
 // bitmaps only on the last few tabs shown (TabsState.recent; see App.tsx's
-// active gating).
+// active gating), plus the 3D view's last label textures, one set app-wide
+// (CanView's lastBuilt).
 // The shell owns everything that outlives or spans documents: the tab list
 // (src/tabs.ts), OS file-open and dropped-.label routing, the File → Open
 // picker (an open must be able to target a new tab), File → Open Recent

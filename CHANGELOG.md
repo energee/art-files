@@ -7,7 +7,9 @@ that section to the new version (see .agents/release-steward.md).
 ## [Unreleased]
 
 ### Changed
+- **Opening the 3D view again is faster.** Going back to the 3D view with no edits since you left it shows the label at once, without the "rendering…" wait to redraw the art and the white-ink mask.
 - **Switching back to a tab is instant.** The two tabs you were on most recently keep their label preview ready, so going back to either shows it straight away, without the "rendering label…" spinner. A tab you left longer ago still redraws when you return to it.
+
 ### Fixed
 - **Delete says why it waits just after a tab switch.** For a moment after you switch tabs, deleting a layer another layer is bound to, or deleting a variant whose layers others are bound to, now shows "Still loading." Before, deleting the layer did nothing with no message, and Delete Variant showed a raw "Cannot remove … without the position of bound layer …" error.
 
