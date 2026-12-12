@@ -4,6 +4,11 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Changed
+- **Switching back to a tab is instant.** The two tabs you were on most recently keep their label preview ready, so going back to either shows it straight away, without the "rendering label…" spinner. A tab you left longer ago still redraws when you return to it.
+
 ## [0.1.124] - 2026-12-11
 
 ### Changed

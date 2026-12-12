@@ -1,6 +1,7 @@
 // useRenderSource.ts — the render source for BOTH preview views: fonts plus
 // decoded bitmaps for drawPlate, assembled off the asset inputs alone
-// (debounced 150ms, or at once for a tab coming to the front).
+// (debounced 150ms, or at once for a tab coming to the front; not at all for
+// a kept tab coming back with the inputs it last assembled from).
 //
 // Layer edits, a raster's tint included, deliberately DON'T re-run the
 // assembly: the layers flow into the views as a prop and repaint with these
@@ -23,10 +24,10 @@ export function useRenderSource(p: {
    *  source (the ImageBitmaps are the heavy, cheaply rebuilt part) unless
    *  keepSource says otherwise. */
   active: boolean;
-  /** This hidden tab is the last one shown (TabsState.previous): it alone
-   *  keeps its source, so switching back decodes nothing and shows no
-   *  spinner. The cost is one tab's bitmaps and their page layers, however
-   *  many tabs are open. */
+  /** This hidden tab is among the last shown (TabsState.recent): it keeps
+   *  its source, so switching back decodes nothing and shows no spinner. The
+   *  cost is each kept tab's bitmaps and their page layers; the shell bounds
+   *  how many tabs that is (KEPT_SOURCES in tabs.ts). */
   keepSource?: boolean;
   family: FontFamilyId; fontOverrides: FontFamilyId[];
   /** The image assets the document references. */
@@ -58,12 +59,18 @@ export function useRenderSource(p: {
     ...decodedAssets, planAssets: { ...decodedAssets.planAssets, guides: p.guides },
   } : null, [decodedAssets, p.guides]);
   const wasActive = useRef(active);
+  // The asset inputs the held generation was assembled from; null while
+  // none is held. A tab coming back with the same ones has nothing to redo.
+  const assembledFrom = useRef<unknown[] | null>(null);
+  const inputs = [p.texture, p.mask, p.liveImages, p.family, p.fontOverrides, p.bgOn, p.maskOn];
   useEffect(() => {
     const cameForward = active && !wasActive.current;
     wasActive.current = active;
     // Not gated on `blocked`: this only decodes fonts and art, and a rejected
     // value already falls back to the master's, so the preview keeps drawing (#127).
     if (!active) return;
+    const held = assembledFrom.current;
+    if (cameForward && held && inputs.every((v, i) => Object.is(v, held[i]))) return;
     let cancelled = false;
     const assemble = () => {
       (async () => {
@@ -96,6 +103,7 @@ export function useRenderSource(p: {
         setDecodedAssets({
           m, planAssets: p.planAssets(), drawAssets: { images: customBitmaps }, fontCss: labelFontCss(p.family), sources,
         });
+        assembledFrom.current = inputs;
         assetError.clear();
         setAssetsFailed(false);
       })().catch((err) => {
@@ -113,7 +121,7 @@ export function useRenderSource(p: {
     // page-art switches (see the file header); fontOverrides is the set of
     // layer font families, so picking a new one reloads its faces.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.texture, p.mask, p.liveImages, p.family, p.fontOverrides, p.bgOn, p.maskOn, active]);
+  }, [...inputs, active]);
   // Once a generation is live, close the cached bitmaps it no longer draws
   // (bitmaps aren't GC'd on their own); unchanged assets keep theirs. No
   // generation (a background tab past keepSource) or unmount closes them all.
@@ -131,7 +139,9 @@ export function useRenderSource(p: {
   );
 
   useEffect(() => {
-    if (!active && !keepSource) setDecodedAssets(null);
+    if (active || keepSource) return;
+    assembledFrom.current = null;
+    setDecodedAssets(null);
   }, [active, keepSource]);
 
   return { canvasAssets, canvasSource, previewReady: !!canvasAssets, assetsFailed };

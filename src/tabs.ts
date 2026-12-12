@@ -14,9 +14,19 @@ export type TabMeta = {
   exportFailures: number;   // failed exports so far, so a held quit can tell its export failed
 };
 export type Tab = TabMeta & { id: number };
-/** `previous`: the tab shown before `active`, which alone among the hidden
- *  tabs keeps its decoded preview source (useRenderSource's keepSource). */
-export type TabsState = { tabs: Tab[]; active: number; previous?: number; nextId: number };
+/** `recent`: the hidden tabs shown most recently, newest first, which alone
+ *  keep their decoded preview source (useRenderSource's keepSource). */
+export type TabsState = { tabs: Tab[]; active: number; recent: number[]; nextId: number };
+
+// ponytail: a count bound, not a byte bound. Each kept tab holds its preview
+// art plus custom rasters at natural size (4876x3076 is ~60 MB decoded, #738),
+// so 2 hidden + the front tab is the ceiling; measure memory before raising it.
+const KEPT_SOURCES = 2;
+
+/** `recent` once `next` comes forward: the outgoing front tab first, then the
+ *  rest, minus the newcomer, capped at KEPT_SOURCES. */
+const shown = (s: TabsState, next: number): number[] =>
+  [s.active, ...s.recent].filter((id) => id !== next).slice(0, KEPT_SOURCES);
 
 // dirty starts true, edited false: a fresh default document has Save enabled
 // and counts as pristine (isPristine), but closing it must not prompt.
@@ -27,15 +37,15 @@ const fresh = (id: number, untitled: string): Tab => ({
 });
 
 export function initialTabs(untitled = "Untitled"): TabsState {
-  return { tabs: [fresh(1, untitled)], active: 1, nextId: 2 };
+  return { tabs: [fresh(1, untitled)], active: 1, recent: [], nextId: 2 };
 }
 
 export function addTab(s: TabsState, untitled = "Untitled"): TabsState {
-  return { tabs: [...s.tabs, fresh(s.nextId, untitled)], active: s.nextId, previous: s.active, nextId: s.nextId + 1 };
+  return { tabs: [...s.tabs, fresh(s.nextId, untitled)], active: s.nextId, recent: shown(s, s.nextId), nextId: s.nextId + 1 };
 }
 
 export function activateTab(s: TabsState, id: number): TabsState {
-  return id !== s.active && s.tabs.some((t) => t.id === id) ? { ...s, active: id, previous: s.active } : s;
+  return id !== s.active && s.tabs.some((t) => t.id === id) ? { ...s, active: id, recent: shown(s, id) } : s;
 }
 
 export function updateTabMeta(s: TabsState, id: number, meta: Partial<TabMeta>): TabsState {
@@ -55,9 +65,9 @@ export function closeTab(s: TabsState, id: number, untitled = "Untitled"): TabsS
   if (i < 0) return s;
   const tabs = s.tabs.filter((t) => t.id !== id);
   if (tabs.length === 0)
-    return { tabs: [fresh(s.nextId, untitled)], active: s.nextId, nextId: s.nextId + 1 };
+    return { tabs: [fresh(s.nextId, untitled)], active: s.nextId, recent: [], nextId: s.nextId + 1 };
   const active = s.active === id ? tabs[Math.min(i, tabs.length - 1)].id : s.active;
-  return { ...s, tabs, active };
+  return { ...s, tabs, active, recent: s.recent.filter((r) => r !== id && r !== active) };
 }
 
 /** Unsaved work worth prompting about (close dialog, window title dot,
