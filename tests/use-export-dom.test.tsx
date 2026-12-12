@@ -255,6 +255,21 @@ it("counts a failed export, but not a cancelled one, and every run out again", a
   expect(exportsRunning()).toBe(0);
 }, 30000);
 
+// A closed tab unmounts its editor, but its export goes on writing, so a held
+// quit must still wait for it (#765).
+it("an export stays counted as running after its editor unmounts, until the write ends", async () => {
+  let release!: () => void;
+  save.next = [() => new Promise<Saved>((r) => { release = () => r(null); })];
+  mount(<Probe />);
+  let run!: Promise<void>;
+  await act(async () => { run = api.buildFull(); await untilRequests(1); });
+  expect(exportsRunning()).toBe(1);
+  mount(null); // the tab closes
+  expect(exportsRunning()).toBe(1);
+  await act(async () => { release(); await run; });
+  expect(exportsRunning()).toBe(0);
+}, 30000);
+
 it("a failed write names the file, not its folder, when the label has a path", async () => {
   save.next = [async () => { throw new Error("disk full"); }];
   mount(<Probe />);

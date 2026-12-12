@@ -454,8 +454,10 @@ export default function TabsShell() {
    *  then any export still running. A close arriving during that wait is
    *  held too: a repeated ⌘Q must not cut a print file off mid-write. The
    *  editor stays live through the wait, so after it the sweep runs again:
-   *  an edit made meanwhile still gets its Save prompt (#777). */
+   *  an edit made meanwhile still gets its Save prompt (#777), a draft still
+   *  in a focused field included. */
   const readyToExit = async (): Promise<boolean> => {
+    commitFieldDraft();
     if (!await sweepUnsaved()) return false;
     if (!exportsRunning()) return true;
     exiting.current = true;
