@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:render": "vite build --config vite.render.config.ts --configLoader bundle",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
     "desktop:release-config": "node scripts/configure-updater.mjs",
