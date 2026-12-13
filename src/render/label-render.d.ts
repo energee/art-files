@@ -9,13 +9,15 @@ export type FontBytes = Record<"poppins" | "barlow-condensed" | `imported:${stri
 /** The master a .label names, for the caller to pick a .master by; undefined
  *  for a v1 label, which names none. Throws on bytes that are not a .label. */
 export declare function labelMasterId(label: Uint8Array): string | undefined;
-/** The art plate, and the mask plate when the label or master carries mask
- *  art (null otherwise), each at most `maxArea` pixels and 300 dpi. Throws on a
- *  v1/v2 label, a layer that does not resolve, an image or font family no file
- *  or `fonts` supplies. */
+/** The art plate and the white-ink mask plate, each at most `maxArea` pixels
+ *  and 300 dpi. With no mask art in the label or master, the mask plate floods
+ *  white ink and knocks the metallic elements back out, as Label Lab prints
+ *  it. Throws on a v1/v2 label, a v3 label still carrying the legacy collab
+ *  folders, a layer that does not resolve, an image or font family no file or
+ *  `fonts` supplies. */
 export declare function renderLabelPlates(input: {
   label: Uint8Array;
   master: Uint8Array;
   fonts: FontBytes;
   maxArea: number;
-}): Promise<{ art: OffscreenCanvas; mask: OffscreenCanvas | null }>;
+}): Promise<{ art: OffscreenCanvas; mask: OffscreenCanvas }>;

@@ -12,7 +12,7 @@ import { packLabel, packMaster, unpackMaster } from "../src/model/files";
 import type { LabelFile } from "../src/model/layers";
 import type { LabelAssets } from "../src/labelfile";
 import { labelFontCss } from "../src/fontCatalog";
-import { liveGeometry, setBleed } from "../src/layout";
+import { liveGeometry, MASK_BLUE_HEX, setBleed, WHITE_HEX } from "../src/layout";
 
 const root = join(import.meta.dirname, "..");
 const lolevBytes = new Uint8Array(readFileSync(join(root, "masters", "lolev.master")));
@@ -40,6 +40,7 @@ function lolevWith(edit: (m: ReturnType<typeof unpackMaster>["master"]) => void)
 let events: string[];
 let faces: { family: string; weight: string; loaded: boolean }[];
 let added: Set<unknown>;
+let paints: { canvas: unknown; op: string; style: string }[];
 
 function fakeCtx(canvas: { width: number; height: number }) {
   return new Proxy({ canvas } as Record<string, unknown>, {
@@ -50,6 +51,9 @@ function fakeCtx(canvas: { width: number; height: number }) {
         return { width: s.length * 3 };
       };
       if (p === "drawImage") return (src: { tag?: string }) => { if (src.tag) events.push(`draw:${src.tag}`); };
+      // A plate's fills, by canvas, in the colour they paint.
+      if (p === "fillRect" || p === "fillText")
+        return () => { paints.push({ canvas, op: p, style: String(t.fillStyle) }); };
       return () => {};
     },
     set(t, p: string, v) { t[p] = v; return true; },
@@ -65,6 +69,7 @@ beforeEach(() => {
   events = [];
   faces = [];
   added = new Set();
+  paints = [];
   vi.stubGlobal("Path2D", class { constructor(public d?: string) {} });
   vi.stubGlobal("OffscreenCanvas", FakeCanvas);
   vi.stubGlobal("FontFace", class {
@@ -98,7 +103,19 @@ describe("renderLabelPlates", () => {
     expect(art.width / art.height).toBeCloseTo(pageRatio(lolevBleed), 2);
     expect(art.width * art.height).toBeLessThanOrEqual(1_000_000);
     expect(art.width * art.height).toBeGreaterThan(990_000);
-    expect(mask).toBeNull(); // the Lolev master and this label carry no mask art
+    expect([mask.width, mask.height]).toEqual([art.width, art.height]);
+  });
+
+  it("with no mask art floods the mask plate with white ink and knocks the metallic elements out", async () => {
+    // The Lolev master and this label carry no mask art; the master's text is
+    // on the metallic layer.
+    const { mask } = await renderLabelPlates({ label: labelOf(), master: lolevBytes, fonts, maxArea: 500_000 });
+    const onMask = paints.filter((p) => p.canvas === mask);
+    const rects = onMask.filter((p) => p.op === "fillRect").map((p) => p.style);
+    expect(rects.slice(0, 2)).toEqual([WHITE_HEX, MASK_BLUE_HEX]); // page, then the white-ink flood
+    const text = onMask.filter((p) => p.op === "fillText");
+    expect(text.length).toBeGreaterThan(0);
+    expect(text.some((p) => p.style === WHITE_HEX)).toBe(true); // metallic knockout
   });
 
   it("caps the scale at 300 dpi however large the budget", async () => {
@@ -118,8 +135,7 @@ describe("renderLabelPlates", () => {
     const { art, mask } = await renderLabelPlates({
       label: labelOf({}, { texture, mask: maskArt }), master: lolevBytes, fonts, maxArea: 500_000,
     });
-    expect(mask).not.toBeNull();
-    expect([mask!.width, mask!.height]).toEqual([art.width, art.height]);
+    expect([mask.width, mask.height]).toEqual([art.width, art.height]);
     // The art plate paints first: the texture, then (mask plate) the mask.
     expect(events.filter((e) => e.startsWith("draw:"))).toEqual(["draw:3B", "draw:4B"]);
   });

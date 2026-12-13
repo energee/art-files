@@ -43,17 +43,20 @@ export function labelMasterId(label: Uint8Array): string | undefined {
   return (u.label ?? u.v2)?.masterId;
 }
 
-/** The art plate, and the mask plate when the label or master carries mask
- *  art (null otherwise), each at most `maxArea` pixels and 300 dpi. The
- *  label renders against `master` whatever id it names. Throws on a v1/v2
- *  label, a layer that does not resolve, an image or font family no file or
- *  `fonts` supplies. The live page geometry (layout.ts) is untouched after. */
+/** The art plate and the white-ink mask plate, each at most `maxArea`
+ *  pixels and 300 dpi. With no mask art in the label or master, the mask
+ *  plate floods white ink and knocks the metallic elements back out, as
+ *  Label Lab prints it. The label renders against `master` whatever id it
+ *  names. Throws on a v1/v2 label, a v3 label still carrying the legacy
+ *  collab folders, a layer that does not resolve, an image or font family no
+ *  file or `fonts` supplies. The live page geometry (layout.ts) is untouched
+ *  after. */
 export async function renderLabelPlates(input: {
   label: Uint8Array;
   master: Uint8Array;
   fonts: FontBytes;
   maxArea: number;
-}): Promise<{ art: OffscreenCanvas; mask: OffscreenCanvas | null }> {
+}): Promise<{ art: OffscreenCanvas; mask: OffscreenCanvas }> {
   const unpacked = unpackLabel(input.label);
   // A v3 label can still carry the legacy collab roles, which only App's
   // open adopts (as image values); a re-save in Label Lab writes them anew.
@@ -123,7 +126,7 @@ export async function renderLabelPlates(input: {
         drawPlate(canvas.getContext("2d")!, plan, drawAssets, mode, labelFontCss(family));
         return canvas;
       };
-      return { art: plate("art"), mask: maskArt ? plate("mask") : null };
+      return { art: plate("art"), mask: plate("mask") };
     });
   } finally {
     // The faces live in the host page: none outlasts this render.
