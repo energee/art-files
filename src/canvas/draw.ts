@@ -15,7 +15,7 @@ import { digitStartX, type Mode, type MeasureFace, type PlacedBarcode, type Plac
 import { pageDrawsOn, type PlacedLayer, type PlacedPage } from "../planLayers";
 import type { Fill, Style } from "../types";
 import { bridgeOffsets } from "../strokes";
-import { FACE_WEIGHT, labelFontCss } from "../fonts";
+import { FACE_WEIGHT, labelFontCss } from "../fontCatalog";
 import * as L from "../layout";
 
 // TypeScript note: some lib.dom versions lack `letterSpacing` on the 2D

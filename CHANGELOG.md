@@ -4,6 +4,11 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Changed
+- **Label text names its font from a shared, lighter module.** Behind the scenes, drawing the label preview no longer pulls in the font file loader, so the preview looks and prints exactly as before.
+
 ## [0.1.125] - 2026-12-12
 
 ### Changed
