@@ -13,7 +13,19 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import { beforeAll, describe, expect, it } from "vitest";
-import { FONT_FAMILIES } from "../src/fontCatalog";
+import type * as Declared from "../src/render/label-render";
+import type * as Source from "../src/render/plates";
+
+// Compile-time check (tsc --noEmit): the hand-kept declarations in
+// src/render/label-render.d.ts and plates.ts's real exports must be assignable
+// both ways, so a changed input field, return type, or font id on one side
+// alone fails the type check. Assigning `true` to `never` is the error.
+type Mutual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
+export const _declaredMatchesSource: [
+  Mutual<typeof Declared.renderLabelPlates, typeof Source.renderLabelPlates>,
+  Mutual<typeof Declared.labelMasterId, typeof Source.labelMasterId>,
+  Mutual<Declared.FontBytes, Source.FontBytes>,
+] = [true, true, true];
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const outDir = `${root}dist-render`;
@@ -61,10 +73,10 @@ describe("dist-render/label-render.js", () => {
 });
 
 describe("dist-render/label-render.d.ts", () => {
-  it("declares both functions and FontBytes, with every bundled family", () => {
+  it("is the file copied from src/render/label-render.d.ts, declaring both functions and FontBytes", () => {
     expect(dts).toMatch(/export declare function renderLabelPlates\(/);
     expect(dts).toMatch(/export declare function labelMasterId\(/);
     expect(dts).toMatch(/export type FontBytes\b/);
-    for (const id of Object.keys(FONT_FAMILIES)) expect(dts).toContain(`"${id}"`);
+    expect(dts).toBe(readFileSync(`${root}src/render/label-render.d.ts`, "utf8"));
   });
 });
