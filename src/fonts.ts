@@ -22,14 +22,15 @@ import {
   FACE_WEIGHT, isImportedFontId, labelFontCss,
   type BundledFontId, type FontFamily, type FontFamilyId, type ImportedFontId,
 } from "./fontCatalog";
-// Re-exported so the app's callers keep one import; canvas/draw reads them
-// from fontCatalog directly, since this module's ?url imports are not Node-safe.
-export { FACE_WEIGHT, labelFontCss };
 import { importedFamily, importedFontId } from "./fontImport";
 import type { ImportedFont } from "./labelfile";
 import type { MeasureFace } from "./plan";
 import type { Assets } from "./pdf/build";
 import { t } from "@/i18n";
+
+// Re-exported so the app's callers keep one import; canvas/draw reads them
+// from fontCatalog directly, since this module's ?url imports are not Node-safe.
+export { FACE_WEIGHT, labelFontCss };
 
 type Face = "regular" | "semibold" | "bold";
 

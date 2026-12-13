@@ -5,8 +5,9 @@
 // — but no y-flip (canvas and the plan are both top-left origin). Text
 // strokes DO carry the same cavity bridge the PDF backend uses; Skia
 // underpaints a wide stroke's interior just as pdf.js does (see
-// bridgeOffsets in strokes.ts). Fonts arrive through the fonts.ts
-// gate: callers must have awaited loadLabelFaces() for the
+// bridgeOffsets in strokes.ts). Font names (labelFontCss, FACE_WEIGHT) come
+// from fontCatalog.ts, which is Node-safe; the faces themselves still arrive
+// through the fonts.ts gate: callers must have awaited loadLabelFaces() for the
 // same family as the `fontCss` passed in, plus every family a text layer
 // overrides with (only those load, #411), so each CSS family resolves — a
 // missing face would silently measure wrong, which is exactly what the gate

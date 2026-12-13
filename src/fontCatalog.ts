@@ -42,7 +42,7 @@ export const FACE_WEIGHT = { regular: 400, semibold: 600, bold: 700 } as const s
  *  identifier whatever id a file carries. */
 export const labelFontCss = (id: FontFamilyId) => "LabelFont-" + id.replace(/[^\w-]/g, "-");
 
-export const isImportedFontId =(id: string): id is ImportedFontId => id.startsWith("imported:");
+export const isImportedFontId = (id: string): id is ImportedFontId => id.startsWith("imported:");
 
 /** The family behind an id. An imported id missing from `imported` (a file
  *  that lost its font) reads as Poppins, the same fallback as fontFamilyOf. */
