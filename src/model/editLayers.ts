@@ -289,7 +289,7 @@ export function unsetLayerKeys(master: Master, id: string, keys: readonly string
  *  allowed: the ones `before` already names (checked when they came in) plus
  *  `importedFonts`, the tab's own, for an edit that can bring one in (a
  *  promotion of a label's font). */
-function reparse(next: Master, before: Master, importedFonts?: ReadonlySet<string>): Master {
+export function reparse(next: Master, before: Master, importedFonts?: ReadonlySet<string>): Master {
   return parseMaster(next, new Set([...masterFontIds(before), ...importedFonts ?? []]));
 }
 

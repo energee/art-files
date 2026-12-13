@@ -608,7 +608,8 @@ const es: Record<keyof typeof en, string> = {
   "added layer \"{{id}}\" has a mismatched id": "la capa añadida \"{{id}}\" tiene un id diferente",
   "override \"{{id}}\" has invalid {{key}}": "la anulación \"{{id}}\" tiene {{key}} no válido",
   "override \"{{id}}\" has invalid y": "la anulación \"{{id}}\" tiene y no válido",
-  "Still loading.": "Todavía se está cargando."
+  "Still loading.": "Todavía se está cargando.",
+  "Open cancelled because this label changed. Open the file again to retry.": "Se canceló la apertura porque esta etiqueta cambió. Vuelve a abrir el archivo para intentarlo de nuevo."
 };
 
 export default es;

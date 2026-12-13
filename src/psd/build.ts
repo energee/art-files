@@ -446,7 +446,10 @@ function typeLayer(
         style: {
           font: { name: ps[r.face] },
           fillColor: color255(paint(mode, r.fill, r.layer)),
-          ...(r.size !== size ? { fontSize: px(r.size) } : {}),
+          ...(r.size !== size ? {
+            fontSize: px(r.size),
+            ...(r.tracking ? { tracking: Math.round((r.tracking / r.size) * 1000) } : {}),
+          } : {}),
         },
       }))))
     : undefined;

@@ -66,8 +66,8 @@ vi.mock("../src/fonts", () => ({
   labelFontCss: () => "sans-serif",
   loadFonts: async () => (await import("./fixtures")).assets.fonts,
 }));
-// No promotion a user can tick fails parseMaster's validation, so the throw
-// stands in for it (and for a boot restore that cannot read the library).
+// Exercise the save error path independently of the model's validation cases
+// (and the boot restore path independently of library availability).
 vi.mock("../src/model/editSave", async (importOriginal) => {
   const editSave = await importOriginal<typeof import("../src/model/editSave")>();
   return {
@@ -392,6 +392,36 @@ it("Save Master names the file by its base name when the desktop returns a path"
   await shown("Saved Lolev.master");
   expect(toastTitles()).toEqual(["Saved Lolev.master"]);
 }, 30_000);
+
+it("rebases dependent promotions together when a master edit lands during the write", async () => {
+  await mount();
+  const master = lolevMaster();
+  master.layers = master.layers.map((l) => {
+    if (l.id === "styleLine") return { ...l, y: { below: "name", gap: 4 } };
+    if (l.id === "logo") return { ...l, asset: "" };
+    return l;
+  });
+  const handle = openMasterFile(master);
+  await run("master-open");
+  const name = document.querySelector('[data-layer-id="name"] [data-slot="sidebar-menu-button"]') as HTMLElement;
+  const style = document.querySelector('[data-layer-id="styleLine"] [data-slot="sidebar-menu-button"]') as HTMLElement;
+  await act(async () => name.click());
+  await act(async () => style.dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })));
+  await toggle("name");
+  expect(document.querySelector('[data-layer-id="styleLine"] button[aria-label$=": enabled"]')?.getAttribute("aria-pressed")).toBe("false");
+
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => { finish = resolve; });
+  const write = vi.fn(() => gate);
+  handle.createWritable.mockResolvedValue({ write, close: async () => {} });
+  await saveMasterPromoting("promote-name-enabled", "promote-styleLine-enabled");
+  expect(write).toHaveBeenCalledOnce();
+  await reorderName();
+  await act(async () => { finish(); });
+  await shown("Saved other.master");
+  expect(document.querySelector('[data-layer-id="name"] button[aria-label$=": enabled"]')?.getAttribute("aria-pressed")).toBe("false");
+  expect(document.querySelector('[data-layer-id="styleLine"] button[aria-label$=": enabled"]')?.getAttribute("aria-pressed")).toBe("false");
+});
 
 it("Save Master keeps a promotion when the master is edited during the write", async () => {
   let finish!: () => void;

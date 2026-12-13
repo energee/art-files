@@ -12,7 +12,7 @@ import { baseName, errMsg } from "@/lib/utils";
 import { notify } from "@/notify";
 import { revealAction } from "@/reveal";
 import { t } from "@/i18n";
-import type { Fill } from "@/types";
+import { prepareRasterTints, type RasterTint } from "@/exportRasters";
 import { PAGE_ART_ID, type Layer } from "@/model/layers";
 import { planLayers, type PlacedLayer } from "@/planLayers";
 import type { PlanAssets } from "@/plan";
@@ -192,20 +192,16 @@ export function useExport({
     }, saveBytes);
   }
 
-  /** Every image asset's embed bytes, tinted where a layer asks
-   *  (`tintRaster`): what the exports embed. Async because a tinted raster
-   *  has to be decoded and re-encoded; SVG and untinted rasters pass through.
-   *  The preview decodes liveImages as-is and tints at draw time instead
-   *  (the plan's image items carry `tint`), so it never calls this (#414). */
-  async function imageAssets(): Promise<Record<string, CollabImage>> {
-    const tints = new Map<string, Fill>(drawLayers.flatMap((l) =>
-      l.kind === "image" && l.tintRaster && l.asset ? [[l.asset, l.style.fill] as const] : []));
+  /** Original images plus each placed source/fill pair's embed bytes.
+   *  Tinting belongs to a layer, never to its shared upload. The preview
+   *  instead tints the original bitmap at draw time (#414). */
+  async function imageAssets(tints: RasterTint[]): Promise<Record<string, CollabImage>> {
     const out: Record<string, CollabImage> = {};
-    for (const [id, c] of Object.entries(liveImages)) {
-      const fill = tints.get(id);
-      out[id] = c.image.kind !== "svg" && fill
-        ? { kind: "png", bytes: await tintedPng(c.image.bytes, fill) }
-        : c.image;
+    for (const [id, c] of Object.entries(liveImages)) out[id] = c.image;
+    for (const { source, target, fill } of tints) {
+      const image = liveImages[source]?.image;
+      if (image && image.kind !== "svg")
+        out[target] = { kind: "png", bytes: await tintedPng(image.bytes, fill) };
     }
     return out;
   }
@@ -223,10 +219,12 @@ export function useExport({
     ]);
     const packs = Object.fromEntries(loaded) as Record<FontFamilyId, Assets["fonts"]>;
     const measure = await pdfMeasureFace(packs, family);
-    const plan = withGeometry(geometry, () => planLayers(drawLayers, measure, planAssets(), { output: true }));
+    const { plan, tints } = prepareRasterTints(
+      withGeometry(geometry, () => planLayers(drawLayers, measure, planAssets(), { output: true })),
+    );
     const families = new Set(plan.flatMap((run) => run.kind === "text" && run.fontFamily ? [run.fontFamily] : []));
     const fontFamilies = Object.fromEntries([...families].map((id) => [id, packs[id]]));
-    return { plan, images: await imageAssets(), fontFamilies };
+    return { plan, images: await imageAssets(tints), fontFamilies };
   }
 
   const exportRunning = useRef(false);

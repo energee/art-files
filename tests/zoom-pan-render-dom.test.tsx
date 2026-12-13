@@ -123,6 +123,26 @@ it("a zoom not yet published survives a trip through the 3D views", async () => 
   expect(probe.preview!.zoom).toBeCloseTo(z, 10);
 });
 
+it("Escape discards typed zoom before blur, while Enter still applies it", async () => {
+  const { layer, field } = await mountEditor();
+  const type = (value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  act(() => { field.focus(); });
+  type("250");
+  act(() => {
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  expect(scaleOf(layer)).toBe(1);
+  expect(field.value).toBe("100");
+  act(() => { field.focus(); });
+  type("200");
+  act(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  expect(scaleOf(layer)).toBe(2);
+  expect(field.value).toBe("200");
+});
+
 it("a gesture that moves nothing reaches no listener (#726)", async () => {
   const { pane, layer } = await mountEditor();
   let notified = 0;

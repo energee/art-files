@@ -274,7 +274,7 @@ export const PreviewCompare = forwardRef<
 
   // Presses on the sheet and its ticks: move, resize, tap, double-tap.
   const press = useSheetPress({
-    pageElement, boxesById, editing, hitOf, startEditing, onPick, onDrag, onResize, onDragCancel,
+    pageElement, boxesById, editing, hitOf, startEditing, selected, onPick, onDrag, onResize, onDragCancel,
   });
   const { snap, readout, cancelLayerGesture } = press;
 

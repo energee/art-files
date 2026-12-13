@@ -121,6 +121,22 @@ describe("psd build", () => {
     expect(desc.text.styleRuns.reduce((n: number, r: any) => n + r.length, 0)).toBe(desc.text.text.length);
   });
 
+  it("keeps tracking in physical points when a header uses a different type size", async () => {
+    const psd = await build({ overrides: { description: {
+      size: 10, headerScale: 2, style: { letterSpacing: 1 },
+      lines: [
+        { text: "HOPS", fill: "#F3CD80", layer: "metallic", header: true },
+        { text: "Citra", fill: "#F3CD80", layer: "metallic" },
+      ],
+    } } });
+    const desc = layer(psd.children, "Description").text;
+    for (const run of desc.styleRuns) {
+      const size = run.style.fontSize ?? desc.style.fontSize;
+      const tracking = run.style.tracking ?? desc.style.tracking;
+      expect(size * tracking / 1000).toBeCloseTo(L.OUTPUT_DPI / 72, 5);
+    }
+  });
+
   it("preserves every justified run's exported position and text", async () => {
     const items = (await lolevPlan()).filter((r) => r.id === "warning" && r.kind === "text");
     const warning = doc.children!.find((l) => l.name === "Warning")!.children!;
