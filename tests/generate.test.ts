@@ -2,7 +2,10 @@
 // master+values builds. Pure against scripts/generate-lib.ts; no process spawn.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PDFDict, PDFDocument, PDFName } from "pdf-lib";
+import { inflateSync } from "node:zlib";
+import { PDFDict, PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
+import { initializeCanvas, readPsd } from "ag-psd";
+import jpeg from "jpeg-js";
 import { describe, expect, it } from "vitest";
 import {
   parseGenerateArgs, coerceValues, parseJobs, inspectMaster, assertVariants, buildLabel,
@@ -372,6 +375,31 @@ describe("runGenerate", () => {
     expect(io.stderr.join("")).toMatch(/nope/);
   });
 
+  it("rejects an asset targeting text before it can change the batch's output names", async () => {
+    const io = memIo();
+    io.files.set("/logo.png", whitePng());
+    io.files.set("/jobs.json", json([{ name: "One" }, { name: "Two" }]));
+    expect(await io.runLolev(["/jobs.json", "/out", "--asset", "name=/logo.png"])).toBe(1);
+    expect(io.stderr.join("")).toMatch(/name: expected an image layer/);
+    expect(io.files.size).toBe(3);
+  });
+
+  it("--check rejects missing image references unless an attached file replaces them", async () => {
+    const io = memIo();
+    const args = ["--variant", "collab", "--set", "collabLeft=missing", "--check"];
+    expect(await io.runLolev(args)).toBe(1);
+    expect(io.stderr.join("")).toContain('collabLeft: missing image asset "missing"');
+    io.files.set("/logo.png", whitePng());
+    expect(await io.runLolev([...args, "--asset", "collabLeft=/logo.png"])).toBe(0);
+  });
+
+  it("does not silently export an empty background for a vector file", async () => {
+    const io = memIo();
+    io.files.set("/a.svg", new TextEncoder().encode('<svg viewBox="0 0 10 10"/>'));
+    expect(await io.runLolev(["--asset", "background=/a.svg", "--out", "/out"])).toBe(1);
+    expect(io.stderr.join("")).toMatch(/background must be a PNG or JPEG/);
+  });
+
   it("rejects a .label aimed at a different master", async () => {
     const io = memIo();
     io.files.set("/x.label", packLabel({
@@ -582,6 +610,42 @@ describe("buildLabel SVG aspect (#91)", () => {
 });
 
 describe("buildLabel tint", () => {
+  it("keeps the original and tinted copies of one JPEG in the PDF and PSD", async () => {
+    const bytes = new Uint8Array(jpeg.encode({ data: Buffer.alloc(16, 255), width: 2, height: 2 }).data);
+    const result = await buildLabel({
+      master: lolevMaster(), masterAssets: { customImages: {
+        ...lolevAssets().customImages, shared: { name: "logo.jpg", bytes },
+      } },
+      values: { ...labradorite(), collabLeft: "shared", collabCenter: "shared" },
+      enabledVariants: ["collab"], extraImages: {}, format: "all", assetRoot,
+      overrides: { collabLeft: { tintRaster: true, style: { fill: "#ff0000" } } },
+    });
+    const pdf = await PDFDocument.load(result.files[0].bytes);
+    const rasters = pdf.context.enumerateIndirectObjects().map(([, obj]) => obj)
+      .filter((obj): obj is PDFRawStream => obj instanceof PDFRawStream
+        && obj.dict.get(PDFName.of("ColorSpace")) === PDFName.of("DeviceRGB"));
+    expect(rasters.some((r) => Buffer.from(bytes).equals(r.getContents()))).toBe(true);
+    const tinted = rasters.find((r) => r.dict.get(PDFName.of("Filter")) === PDFName.of("FlateDecode"))!;
+    expect([...inflateSync(tinted.getContents()).subarray(0, 3)]).toEqual([255, 0, 0]);
+    const none = () => { throw new Error("Canvas not initialized"); };
+    initializeCanvas(none, (width, height) =>
+      ({ width, height, data: new Uint8ClampedArray(width * height * 4) }) as ImageData);
+    try {
+      const psd = readPsd(result.files[1].bytes, {
+        skipCompositeImageData: true, useImageData: true, skipThumbnail: true,
+      });
+      for (const [name, expected] of [
+        ["Text logo", [255, 0, 0, 255]],
+        ["Graphic logo", [255, 255, 255, 255]],
+      ] as const) {
+        const layer = psd.children!.find((l) => l.name === name)!.children![0];
+        expect([...layer.imageData!.data.slice(0, 4)]).toEqual(expected);
+      }
+    } finally {
+      initializeCanvas(none, none);
+    }
+  });
+
   const build = (tint: boolean) => buildLabel({
     master: lolevMaster(),
     masterAssets: lolevAssets(),

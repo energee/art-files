@@ -34,6 +34,7 @@ import { Redo2, Undo2 } from "lucide-react";
 import { DialogLoadFailed, DialogLoading, loadFailedMessage } from "@/components/LazyDialog";
 import { SettingsNav } from "@/components/SettingsNav";
 import { Suspense, lazy, memo, type ComponentPropsWithRef, type ComponentType, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { t as translate, useCachedT } from "@/i18n";
 import { commitFieldDraft, dialogOpen, isTypingTarget, keyOwner, shortcutLabel } from "@/keys";
 import { useTheme } from "@/theme";
@@ -256,6 +257,12 @@ export const viewState = (mode: ViewMode, split: number) =>
  *  border so they read as controls, not as text like the readouts beside them.
  *  Zoom puts it on a wrapping label so the "%" sits inside the border. */
 const STATUS_CONTROL = "touch:min-h-tap rounded border border-border/60 bg-transparent text-xs text-muted-foreground outline-none hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+
+/** Focus once when the lazy settings fields mount, not on each settings edit. */
+function focusSettings(el: HTMLDivElement | null): void {
+  el?.querySelector<HTMLElement>("button, input, [tabindex]")?.focus();
+}
+
 /** One segment of a status-bar segmented control (the view and the 1|4 can count). */
 const segmentClass = (on: boolean) =>
   `px-2 py-0.5 text-xs touch:min-h-tap touch:min-w-tap outline-none focus-visible:ring-2 focus-visible:ring-ring ${
@@ -1725,9 +1732,14 @@ export const DocumentEditor = memo(function DocumentEditor({
     const commit = async (m: Master, where: string, ours: boolean, bytes?: Uint8Array) => {
       if (ours) edit((d) => {
         if (d.master.id !== master.id) return d;
-        const rebased = d.master === master ? m : promote.reduce((acc, c) => {
-          try { return applyPromotions(acc, label, [c], version ?? undefined, new Set(importedFamilies().keys())).master; } catch { return acc; }
-        }, d.master);
+        let rebased = m;
+        if (d.master !== master) {
+          const target = version === null ? undefined : d.master.variants.find((v) => v.id === version);
+          const surviving = promote.filter((c) =>
+            (version === null || target) && (d.master.layers.some((l) => l.id === c.layerId)
+              || target && Object.hasOwn(target.layers, c.layerId)));
+          rebased = applyPromotions(d.master, label, surviving, version ?? undefined, new Set(importedFamilies().keys())).master;
+        }
         const liveMaster = as ? { ...rebased, id: m.id, name: m.name } : rebased;
         // Keep newer label edits, including a newly changed promoted field.
         // Redundant overrides can be promoted again on the next master save.
@@ -2037,12 +2049,20 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  first read of a freshly saved, cloud-synced, or large just-downloaded
    *  file can fail while the OS materializes the bytes. */
   async function openWithRetry(getFile: () => Promise<LabelSource>): Promise<boolean> {
+    const start = docRef.current;
+    const assets = savedAssetsRef.current;
+    // Changing a layer image edits its asset id in the document. The image
+    // store alone can also change as the boot restore finishes decoding.
+    const unchanged = () => docRef.current === start
+      && savedAssetsRef.current.texture === assets.texture
+      && savedAssetsRef.current.mask === assets.mask
+      && !(activeRef.current && document.activeElement?.matches("[data-draft]"));
     const delays = [0, 300, 1200];
     for (let i = 0; i < delays.length; i++) {
       if (delays[i]) await new Promise((r) => setTimeout(r, delays[i]));
       const quiet = i < delays.length - 1;
       try {
-        const r = await openProject(await getFile(), { quiet });
+        const r = await openProject(await getFile(), { quiet, unchanged });
         if (r !== false) return r === true; // "cancelled": the operator said no — don't ask again
       } catch (err) {
         if (!quiet) reportOpenError(err);
@@ -2055,7 +2075,7 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  — v3 label.json direct, v2 through convertLabelV2 against the resolved
    *  master, a v1 config.json through convertConfigV1), then feed each
    *  embedded image through the exact handler a manual drop uses. */
-  async function openProject(f: LabelSource, opts?: { quiet?: boolean }): Promise<boolean | "cancelled"> {
+  async function openProject(f: LabelSource, opts: { quiet: boolean; unchanged: () => boolean }): Promise<boolean | "cancelled"> {
     try {
       const unpacked = unpackLabel(f.bytes);
       const recoveredEdited = f.master && unpackMaster(f.master.edited);
@@ -2181,6 +2201,14 @@ export const DocumentEditor = memo(function DocumentEditor({
         Promise.all(Object.entries(ci).map(async ([id, a]) => [id, await readPacked(a, readCustomImage)] as const)),
       ]);
       if (!alive.current) return "cancelled"; // the tab closed: no retry
+      // Open leaves the editor live while reading and decoding. Never replace
+      // work done during those awaits, nor clear its history or bind its file.
+      if (!opts.unchanged()) {
+        openCancelled.current = true;
+        notify.warning(translate("Open cancelled because this label changed. Open the file again to retry."),
+          { id: toastId("load-error") });
+        return "cancelled";
+      }
       docRun.current++;
       resetDocument(next, masterPath);
       if (recovered) pristineMaster.current = recovered.base; // the edits stay unsaved
@@ -2196,7 +2224,7 @@ export const DocumentEditor = memo(function DocumentEditor({
         { id: toastId("label-warning"), description: notes.join(" · ") });
       return true;
     } catch (err) {
-      if (!opts?.quiet) reportLoadError(t("Could not open {{name}}: {{error}}", { name: f.name, error: errMsg(err) }));
+      if (!opts.quiet) reportLoadError(t("Could not open {{name}}: {{error}}", { name: f.name, error: errMsg(err) }));
       return false;
     }
   }
@@ -2215,8 +2243,7 @@ export const DocumentEditor = memo(function DocumentEditor({
       openCancelled.current = false;
       try {
         if (path) {
-          const name = await basename(path);
-          if (await openWithRetry(async () => ({ name, bytes: await readNativeFile(path), path })))
+          if (await openWithRetry(async () => ({ name: await basename(path), bytes: await readNativeFile(path), path })))
             bindPath(path);
         } else if (handle) {
           if (await openWithRetry(async () => fileSource(await handle.getFile())))
@@ -2728,7 +2755,7 @@ export const DocumentEditor = memo(function DocumentEditor({
             {/* Inside the Suspense so it mounts with the fields: the page
                 opens focused on its first field. */}
             <div className="mx-auto flex w-full max-w-md flex-col gap-6 p-6"
-              ref={(el) => { el?.querySelector<HTMLElement>("button, input, [tabindex]")?.focus(); }}>
+              ref={focusSettings}>
               <h1 className="text-sm font-medium">{t("Settings")}</h1>
               <RenderSettingsFields value={render} onChange={onRenderChange} />
             </div>
@@ -2889,7 +2916,12 @@ export const DocumentEditor = memo(function DocumentEditor({
               onBlur={() => applyTypedZoom()}
               onKeyDown={(e) => {
                 if (e.key === "Enter") e.currentTarget.blur();
-                else if (e.key === "Escape") { setZoomDraft(null); e.currentTarget.blur(); }
+                else if (e.key === "Escape") {
+                  e.preventDefault();
+                  // Blur commits the draft, so clear it before that handler runs.
+                  flushSync(() => setZoomDraft(null));
+                  e.currentTarget.blur();
+                }
               }}
               title={t("Type a zoom percentage. 100 fits the view.")}
               aria-label={t("Zoom percentage")}
