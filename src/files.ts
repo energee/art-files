@@ -150,9 +150,9 @@ export async function saveThrough(
   options: FileOptions & { name: string; type: string; target?: FileTarget | null },
   download: (bytes: Uint8Array, name: string, type: string) => void,
 ): Promise<{ name: string; bytes: Uint8Array; target?: FileTarget } | null> {
+  let target: FileTarget | undefined;
+  let name = options.name;
   try {
-    let target: FileTarget | undefined;
-    let name = options.name;
     if (isTauri()) {
       const path = options.target && "path" in options.target ? options.target.path
         : await (await import("@tauri-apps/plugin-dialog")).save({ defaultPath: name, filters: [options.filter] });
@@ -168,15 +168,17 @@ export async function saveThrough(
         .catch((error: unknown) => { if (isAbort(error)) throw error; });
       if (handle) { target = { handle }; name = handle.name; }
     }
-    const bytes = typeof content === "function" ? content(name) : content;
-    if (target && "path" in target) await writeNative(target.path, bytes);
-    else if (target && "handle" in target) await writeHandle(target.handle, bytes);
-    else download(bytes, name, options.type);
-    return { name, bytes, target };
   } catch (error) {
     if (isAbort(error)) return null;
     throw error;
   }
+  // AbortError means cancellation only while choosing a destination. A
+  // browser can also reject createWritable or the write with AbortError.
+  const bytes = typeof content === "function" ? content(name) : content;
+  if (target && "path" in target) await writeNative(target.path, bytes);
+  else if (target && "handle" in target) await writeHandle(target.handle, bytes);
+  else download(bytes, name, options.type);
+  return { name, bytes, target };
 }
 
 /** Write a desktop save. .label/.master paths go through the atomic temp +

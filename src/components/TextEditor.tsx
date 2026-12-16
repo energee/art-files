@@ -684,7 +684,10 @@ export function ChoiceBox(props: {
             e.preventDefault();
             const n = shown.length + (novel ? 1 : 0);
             if (!n) return;
-            setActive((i) => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+            setActive((i) => {
+              if (i < 0) return e.key === "ArrowDown" ? 0 : n - 1;
+              return (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+            });
           } else if (e.key === "Enter") {
             e.preventDefault();
             commit(active >= 0 && active < shown.length ? shown[active].value : typed.trim());

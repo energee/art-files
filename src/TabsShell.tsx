@@ -346,8 +346,10 @@ export default function TabsShell() {
    *  changed-on-disk check, so two tabs on one file would overwrite each other
    *  unasked (#695). */
   async function tabHolding(handle: FileSystemFileHandle) {
-    for (const [id, e] of extras.current)
-      if (await e.fileHandleSlot.current?.()?.isSameEntry(handle)) return id;
+    for (const [id, e] of extras.current) {
+      const held = pendingRef.current[id]?.handle ?? e.fileHandleSlot.current?.();
+      if (await held?.isSameEntry(handle)) return id;
+    }
   }
 
   /** File → Open Label…: native dialog on desktop (a real path, routed
