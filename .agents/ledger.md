@@ -1395,3 +1395,8 @@ no status, no attempts, no delta.
 - scope: file opens and saves, master promotions, editor selection and focus, validation, raster tints, PSD spacing and headless image handling. Kept main's export shutdown behavior (#845). Low-impact findings filed separately as #847, #848 and #849.
 - evidence: reconciled against 2439fce32f. Build, lint and release metadata passed. Targeted Vitest: 892 of 893 passed across 43 files, including serial reruns after timeouts. #767 still failed in isolation (`mine.png` plus an unnamed decode). Orca: Escape restored zoom from 175 to 100; Settings retained focus through a PSD resolution edit. No native desktop run.
 - release: binary-impacting; Fixed bullets queued under Unreleased, no version bump.
+
+## 2026-12-16 open-master-art-767
+- finding: #767 counted unrelated preview bitmap decodes as file opens. The regression now waits for the dropped texture and master switch, then checks the saved master ID, original filename and bytes.
+- evidence: fix/editor-output-audit — focused Vitest run with `--repeats=15` passed, all 103 save-races-dom tests passed, scoped ESLint and `tsc --noEmit` clean.
+- release: tests only; no binary change.
