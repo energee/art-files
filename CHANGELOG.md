@@ -4,6 +4,11 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Fixed
+- **The red dot on a layer with a problem is round.** In the Layers list the dot could draw one pixel taller than it was wide. It is now the same width and height on standard and Retina displays.
+
 ## [0.1.125] - 2026-12-12
 
 ### Changed
