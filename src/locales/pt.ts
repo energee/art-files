@@ -607,7 +607,9 @@ const pt: Record<keyof typeof en, string> = {
   "override \"{{id}}\" {{problem}}": "substituição \"{{id}}\" {{problem}}",
   "added layer \"{{id}}\" has a mismatched id": "camada adicionada \"{{id}}\" tem um id diferente",
   "override \"{{id}}\" has invalid {{key}}": "substituição \"{{id}}\" tem {{key}} inválido",
-  "override \"{{id}}\" has invalid y": "substituição \"{{id}}\" tem y inválido"
+  "override \"{{id}}\" has invalid y": "substituição \"{{id}}\" tem y inválido",
+  "Still loading.": "Ainda carregando.",
+  "Open cancelled because this label changed. Open the file again to retry.": "A abertura foi cancelada porque este rótulo mudou. Abra o arquivo novamente para tentar de novo."
 };
 
 export default pt;

@@ -1,7 +1,9 @@
 // TabsShell.tsx — the workspace: a tab strip over one mounted DocumentEditor
 // per open .label project, inactive ones hidden (display:none), their state
 // intact but their rendered previews dropped: empty plates, and decoded
-// bitmaps only on the last tab shown (see App.tsx's active gating).
+// bitmaps only on the last few tabs shown (TabsState.recent; see App.tsx's
+// active gating), plus the 3D view's last label textures, one set app-wide
+// (CanView's lastBuilt).
 // The shell owns everything that outlives or spans documents: the tab list
 // (src/tabs.ts), OS file-open and dropped-.label routing, the File → Open
 // picker (an open must be able to target a new tab), File → Open Recent
@@ -14,6 +16,7 @@ import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { X } from "lucide-react";
 import { DocumentEditor, type DocumentMeta, type FileToOpen } from "@/App";
+import { exportFailures, exportsRunning, useAnyExporting } from "@/exportsRunning";
 import { labelFilter, labelTypes, isAbort } from "@/filePickers";
 import { nativeExists, nativeModifiedAt, openThrough } from "@/files";
 import {
@@ -171,7 +174,7 @@ export default function TabsShell() {
   const coarse = useMedia(COARSE);
 
   const anyUnsaved = state.tabs.some(unsaved);
-  const anyExporting = state.tabs.some((t) => t.exporting);
+  const anyExporting = useAnyExporting();
   const activeTab = state.tabs.find((t) => t.id === state.active)!;
 
   // ---- shared, formerly per-document surfaces (moved from App.tsx) ----
@@ -343,8 +346,10 @@ export default function TabsShell() {
    *  changed-on-disk check, so two tabs on one file would overwrite each other
    *  unasked (#695). */
   async function tabHolding(handle: FileSystemFileHandle) {
-    for (const [id, e] of extras.current)
-      if (await e.fileHandleSlot.current?.()?.isSameEntry(handle)) return id;
+    for (const [id, e] of extras.current) {
+      const held = pendingRef.current[id]?.handle ?? e.fileHandleSlot.current?.();
+      if (await held?.isSameEntry(handle)) return id;
+    }
   }
 
   /** File → Open Label…: native dialog on desktop (a real path, routed
@@ -436,29 +441,33 @@ export default function TabsShell() {
     } else promptNext(dirty);
   });
 
-  /** Resolves when no export is running: true, unless one failed meanwhile.
-   *  The app then stays open, because its error is the only sign the print
-   *  file wasn't written, and it would quit along with the toast (#683). */
+  /** Resolves when the running exports end, a closed tab's too (#765): true,
+   *  unless one failed meanwhile. The app then stays open, because its error
+   *  is the only sign the print file wasn't written, and it would quit along
+   *  with the toast (#683). */
   const exportsFinished = () => new Promise<boolean>((done) => {
-    if (!stateRef.current.tabs.some((t) => t.exporting)) { done(true); return; }
-    const failures = () => stateRef.current.tabs.reduce((n, t) => n + t.exportFailures, 0);
-    const before = failures();
+    const before = exportFailures();
     notify.warning(translate("Closing when the export finishes"), { id: EXIT_WAIT_TOAST });
     exportsIdle.current.push(() => {
       notify.dismiss(EXIT_WAIT_TOAST);
-      done(failures() === before);
+      done(exportFailures() === before);
     });
   });
 
   /** Everything between "quit" and the app going away: unsaved tabs first,
    *  then any export still running. A close arriving during that wait is
-   *  held too: a repeated ⌘Q must not cut a print file off mid-write. */
-  const readyToExit = async () => {
+   *  held too: a repeated ⌘Q must not cut a print file off mid-write. The
+   *  editor stays live through the wait, so after it the sweep runs again:
+   *  an edit made meanwhile still gets its Save prompt (#777), a draft still
+   *  in a focused field included. */
+  const readyToExit = async (): Promise<boolean> => {
+    commitFieldDraft();
     if (!await sweepUnsaved()) return false;
+    if (!exportsRunning()) return true;
     exiting.current = true;
     const ready = await exportsFinished();
     exiting.current = false;
-    return ready;
+    return ready && readyToExit();
   };
 
   /** The one-time prompt's Discard All: nothing to recover from any tab,
@@ -534,7 +543,7 @@ export default function TabsShell() {
       w.onCloseRequested((event) => {
         commitFieldDraft(); // a draft in a focused field counts as unsaved work
         const { tabs } = stateRef.current;
-        if (!tabs.some(unsaved) && !tabs.some((t) => t.exporting)) return; // the close proceeds
+        if (!tabs.some(unsaved) && !exportsRunning()) return; // the close proceeds
         event.preventDefault();
         if (exiting.current) return;
         void exitRef.current().then((ready) => { if (ready) void w.destroy(); });
@@ -756,7 +765,7 @@ export default function TabsShell() {
                 tabStripHost={tabStripHost}
                 updateStatusHost={setUpdateStatusHost}
                 active={isActive}
-                keepSource={t.id === state.previous}
+                keepSource={state.recent.includes(t.id)}
                 fileToOpen={pending[t.id] ?? null}
                 onOpenSettled={e.onOpenSettled}
                 onMeta={e.onMeta}

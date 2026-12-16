@@ -66,8 +66,8 @@ vi.mock("../src/fonts", () => ({
   labelFontCss: () => "sans-serif",
   loadFonts: async () => (await import("./fixtures")).assets.fonts,
 }));
-// No promotion a user can tick fails parseMaster's validation, so the throw
-// stands in for it (and for a boot restore that cannot read the library).
+// Exercise the save error path independently of the model's validation cases
+// (and the boot restore path independently of library availability).
 vi.mock("../src/model/editSave", async (importOriginal) => {
   const editSave = await importOriginal<typeof import("../src/model/editSave")>();
   return {
@@ -392,6 +392,36 @@ it("Save Master names the file by its base name when the desktop returns a path"
   await shown("Saved Lolev.master");
   expect(toastTitles()).toEqual(["Saved Lolev.master"]);
 }, 30_000);
+
+it("rebases dependent promotions together when a master edit lands during the write", async () => {
+  await mount();
+  const master = lolevMaster();
+  master.layers = master.layers.map((l) => {
+    if (l.id === "styleLine") return { ...l, y: { below: "name", gap: 4 } };
+    if (l.id === "logo") return { ...l, asset: "" };
+    return l;
+  });
+  const handle = openMasterFile(master);
+  await run("master-open");
+  const name = document.querySelector('[data-layer-id="name"] [data-slot="sidebar-menu-button"]') as HTMLElement;
+  const style = document.querySelector('[data-layer-id="styleLine"] [data-slot="sidebar-menu-button"]') as HTMLElement;
+  await act(async () => name.click());
+  await act(async () => style.dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })));
+  await toggle("name");
+  expect(document.querySelector('[data-layer-id="styleLine"] button[aria-label$=": enabled"]')?.getAttribute("aria-pressed")).toBe("false");
+
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => { finish = resolve; });
+  const write = vi.fn(() => gate);
+  handle.createWritable.mockResolvedValue({ write, close: async () => {} });
+  await saveMasterPromoting("promote-name-enabled", "promote-styleLine-enabled");
+  expect(write).toHaveBeenCalledOnce();
+  await reorderName();
+  await act(async () => { finish(); });
+  await shown("Saved other.master");
+  expect(document.querySelector('[data-layer-id="name"] button[aria-label$=": enabled"]')?.getAttribute("aria-pressed")).toBe("false");
+  expect(document.querySelector('[data-layer-id="styleLine"] button[aria-label$=": enabled"]')?.getAttribute("aria-pressed")).toBe("false");
+});
 
 it("Save Master keeps a promotion when the master is edited during the write", async () => {
   let finish!: () => void;
@@ -1344,28 +1374,24 @@ it("Save As from the alert forks the master through the dialog (#682)", async ()
 // The master's art only fills slots the label left empty, so art the label
 // already has wins over the opened master's texture.
 it("Open Master keeps art the label already has", async () => {
-  class FakeBitmap { width = 10; height = 10; close() {} }
-  vi.stubGlobal("ImageBitmap", FakeBitmap);
-  const decoded: string[] = [];
-  vi.stubGlobal("createImageBitmap", async (f: Blob) => { decoded.push((f as File).name); return new FakeBitmap(); });
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage() {} } as never);
-  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) => cb(new Blob(["png"])));
+  stubDecoding([]);
   const label = packLabel({ formatVersion: 3, masterId: "lolev", enabledVariants: [], values: { volume: "16 FL OZ" } }, {});
-  await mount({ seq: 1, file: new File([label as unknown as BlobPart], "beer.label") });
-  await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
-  const art = new File(["ok"], "mine.png", { type: "image/png" });
-  const e = new Event("drop", { bubbles: true, cancelable: true });
-  Object.defineProperty(e, "dataTransfer", { value: { types: ["Files"], items: [{ kind: "file", type: art.type }], files: [art] } });
-  Object.defineProperty(e, "clientX", { value: 10 });
-  await act(async () => { document.body.dispatchEvent(e); await new Promise((r) => setTimeout(r, 10)); });
-  expect(decoded).toEqual(["mine.png"]);
+  const { props, saveSlot } = await mount({ seq: 1, file: new File([label as unknown as BlobPart], "beer.label") });
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1, false));
+  const art = textureFile("mine.png");
+  await dropArt(art);
+  await textureShown(art.name);
+
   const base = lolevMaster();
   openMasterFile({ ...base, id: "master-other", name: "Other", layers: base.layers.filter((l) => l.id !== "volume") },
-    { texture: { name: "master-art.png", bytes: new Uint8Array([137, 80, 78, 71]) } });
+    templateArt("master-art.png"));
   await run("master-open");
-  await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-  expect(document.querySelector("#master-picker")?.textContent).toContain("Other");
-  expect(decoded).toEqual(["mine.png"]);
+  await vi.waitFor(() => expect(document.querySelector("#master-picker")?.textContent).toContain("Other"));
+
+  // Preview decodes also use createImageBitmap. Check the artwork Save actually keeps (#767).
+  const saved = await savedAssets(saveSlot);
+  expect(saved.label?.masterId).toBe("master-other");
+  expect(saved.assets.texture).toMatchObject({ name: art.name, bytes: new Uint8Array(await art.arrayBuffer()) });
 });
 
 it("a promotion whose layer is deleted during the write doesn't cost the others", async () => {

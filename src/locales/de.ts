@@ -607,7 +607,9 @@ const de: Record<keyof typeof en, string> = {
   "override \"{{id}}\" {{problem}}": "Überschreibung „{{id}}“ {{problem}}",
   "added layer \"{{id}}\" has a mismatched id": "hinzugefügte Ebene „{{id}}“ hat eine abweichende id",
   "override \"{{id}}\" has invalid {{key}}": "Überschreibung „{{id}}“ hat ungültiges {{key}}",
-  "override \"{{id}}\" has invalid y": "Überschreibung „{{id}}“ hat ungültiges y"
+  "override \"{{id}}\" has invalid y": "Überschreibung „{{id}}“ hat ungültiges y",
+  "Still loading.": "Wird noch geladen.",
+  "Open cancelled because this label changed. Open the file again to retry.": "Öffnen abgebrochen, weil dieses Etikett geändert wurde. Öffnen Sie die Datei erneut."
 };
 
 export default de;

@@ -10,7 +10,8 @@
 // the window. The editor and the updater are stubbed so the test drives
 // masterSaveSlot, saveSlot and beforeRestart directly. A quit waits for a
 // discarded tab's snapshot to go (#697), and Escape can't cancel a Save the
-// prompt already started (#705).
+// prompt already started (#705). After a quit waits on an export the sweep
+// runs again, so Discard All before the wait asks once more after it (#777).
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -63,6 +64,7 @@ vi.mock("../src/App", async () => {
 const { emit } = await import("@tauri-apps/api/event");
 const { default: TabsShell } = await import("../src/TabsShell");
 const { discardCount } = await import("../src/recovery");
+const { exportBegan, exportEnded } = await import("../src/exportsRunning");
 
 let root: ReturnType<typeof createRoot>;
 afterEach(async () => {
@@ -75,7 +77,7 @@ afterEach(async () => {
 
 /** A touched tab (edited); `dirty` = unsaved .label, `masterUnsaved` = master edits. */
 const meta = (title: string, dirty: boolean, masterUnsaved: boolean): DocumentMeta =>
-  ({ title, dirty, edited: true, masterUnsaved, filePath: null, exporting: false, exportFailures: 0 });
+  ({ title, dirty, edited: true, masterUnsaved, filePath: null });
 
 const openDialogs = () =>
   Array.from(document.querySelectorAll('[data-slot="dialog-content"]:not([data-closed])'));
@@ -215,6 +217,24 @@ it("Discard All quits without a prompt per tab", async () => {
   await vi.waitFor(() => expect(destroyed()).toBe(true));
   expect(prompt()).toBeNull();
   expect(discardCount()).toBe(discards + 1); // armed snapshot timers stand down (#697)
+});
+
+// Discarded tabs stay open and unsaved, so the sweep after the wait can't
+// tell them from an edit made during it: it asks again, and a second
+// Discard All quits (#777).
+it("Discard All before an export wait asks once more when the export ends, then quits", async () => {
+  await twoUnsavedTabs();
+  await act(async () => { exportBegan(); });
+  await act(async () => { await emit("tauri://close-requested"); });
+  await vi.waitFor(() => expect(summary()).not.toBeNull());
+  await act(async () => { button("Discard All", summary()).click(); });
+  await new Promise((r) => setTimeout(r, 20));
+  expect(destroyed()).toBe(false); // held for the export
+  await act(async () => { exportEnded(false); });
+  await vi.waitFor(() => expect(summary()).not.toBeNull());
+  expect(destroyed()).toBe(false);
+  await act(async () => { button("Discard All", summary()).click(); });
+  await vi.waitFor(() => expect(destroyed()).toBe(true));
 });
 
 it("Cancel on the one-time prompt keeps the window and every tab", async () => {

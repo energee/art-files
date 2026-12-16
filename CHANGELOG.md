@@ -6,11 +6,33 @@ that section to the new version (see .agents/release-steward.md).
 
 ## [Unreleased]
 
+### Fixed
+- **Opening a label protects edits made while it loads.** Open stops rather than replacing new work. In the browser, picking the same file again while it loads focuses the first tab.
+- **Safer saves.** Desktop Save Master checks for changes to remembered files. Browser write failures now show an error instead of looking like a cancelled picker.
+- **Save Master accepts related changes together.** You can promote changes to a layer and a layer bound to it in one save.
+- Hidden number and code fields no longer block export. Their values are checked again when you show them.
+- Text fields added by a variant now remember new suggestions.
+- **Exported colours and spacing match the preview.** Tinting one copy of an image leaves other copies alone. Enlarged PSD headers keep their intended letter spacing.
+- **Editing controls keep the right selection.** Dragging a layer selects it, Settings keeps focus while you type, Escape cancels a zoom edit, and Up Arrow starts at the last suggestion.
+
+## [0.1.125] - 2026-12-12
+
+### Changed
+- **Opening the 3D view again is faster.** Going back to the 3D view with no edits since you left it shows the label at once, without the "rendering…" wait to redraw the art and the white-ink mask.
+- **Switching back to a tab is instant.** The two tabs you were on most recently keep their label preview ready, so going back to either shows it straight away, without the "rendering label…" spinner. A tab you left longer ago still redraws when you return to it.
+
+### Fixed
+- **Quitting during an export no longer loses your edits or the file.** If you quit while a PDF or PSD is exporting and then change the label, Captiva now asks you to save when the export ends instead of closing without asking. Closing the tab that started the export no longer lets the quit go ahead before the file is fully written.
+- **Delete says why it waits just after a tab switch.** For a moment after you switch tabs, deleting a layer another layer is bound to, or deleting a variant whose layers others are bound to, now shows "Still loading." Before, deleting the layer did nothing with no message, and Delete Variant showed a raw "Cannot remove … without the position of bound layer …" error.
+
+## [0.1.124] - 2026-12-11
+
 ### Changed
 - **Label Lab is now Captiva.** The new name shows in the window title, menus, messages, the installed app, the PDF Producer and the guide. Your files, masters library, recent files and settings carry over unchanged. On Windows the update installs Captiva beside the old copy: afterwards, uninstall **Label Lab** in Settings › Apps and leave "Delete the application data" unticked, because Captiva shares that data.
 
 ### Fixed
 - **A layer you add is saved with the label.** Add layer now puts the new layer in the `.label`, so Save keeps it. Before, it went into the master, and reopening the label showed "Label overrides unknown layer …; skipped." and "1 value benched", without the layer. While you're switched to a variant, Add layer still adds to that variant.
+
 ## [0.1.123] - 2026-12-10
 
 ### Added

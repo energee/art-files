@@ -1363,3 +1363,40 @@ no status, no attempts, no delta.
 - delta (follow-up, coordinator review of the screenshot): the grip was pale on a white label (bg-foreground follows the dark app theme) and the dashed centre guide crossed it. Grip is now a fixed bg-neutral-900 pill with a white border and glyph, h-10 w-4, icon size-3. A guide crossing it was then cut out (Rulers measured the grip and clipped the guides with a hole), but the coordinator dropped that: once the pill is solid dark a guide crossing it doesn't matter, and the hole cost a DOM measure, a required split prop, a re-measure per split change and a clip path. Rulers is back to the commit-2 shape. The sheet's zoom layer is transformed, so a z-index can't lift the grip above the Rulers overlay; drawing the margin and centre guides inside the sheet is the alternative if it ever matters.
 - evidence (follow-up): the tightened grip-class case in tests/preview-pointercancel-dom.test.tsx red first, green after. Chrome 1440x900: grip reads on the white label and on inverted (black) art. After dropping the cut-out: rulers-dom + preview-* green, tsc, lint, knip, check-release clean.
 - release: binary-impacting; one bullet queued under Unreleased › Changed, no version bump. Cosmetic only: hold for a batch.
+
+## 2026-12-12 quit-export-777-765
+- finding: [data-loss/med] #777 src/TabsShell.tsx readyToExit — the unsaved sweep ran once before the export wait, so an edit made during the wait was closed without a Save prompt. [race/low] #765 — exit read exports from tab meta, so closing the exporting tab let a held quit go on mid-write.
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/fix-quit-export @ fix/quit-export-777-765, from origin/main d76891ef
+- delta: new src/exportsRunning.ts holds the app-wide running count and failure count; useExport counts each run in and out (try/finally), and TabsShell reads it for anyExporting, the close handler and exportsFinished. Tab meta loses exporting and exportFailures. readyToExit sweeps, returns at once when no export runs, otherwise waits and sweeps again; it commits a focused field's draft first, so a draft typed during the wait counts. The issue's "repeat while anything is unsaved" loop was not used: it re-prompted forever after Discard All (issue comment). Decision taken: Discard All before a wait asks once more after it; a second Discard All quits.
+- evidence: the #777 and #765 cases in tests/tabs-exit-export-dom.test.tsx were red on main (destroyed 1, expected 0) and green after; draft-during-wait case in tests/tabs-close-draft-dom.test.tsx red then green; new Discard All + wait case in tests/close-review-sweep-dom.test.tsx; use-export-dom failure-count case moved to the module, plus a case that an unmounted editor's export stays counted. 9 related files, tsc, lint, knip 6.38.0, check-release (exit 0) clean; CI green on the first push. Not driven in the Tauri app.
+- release: binary-impacting; Fixed bullet queued under Unreleased, no version bump.
+## 2026-12-12 perf-3d-reentry-733-735
+- finding: [perf/low] #733 src/components/CanView.tsx — each 2D to 3D entry rebuilt the label textures from scratch: `lastTextures` was a per-mount ref, and App mounts CanView only outside 2D view. #735 src/logo.ts — parseLogo cache unbounded
+- status: done
+- attempts: 1/3
+- observed-at: d76891ef
+- attempted-in: .agents/worktrees/perf-3d-svg @ perf/3d-svg-733-735
+- delta: #733 safe part: a module-level one-slot `lastBuilt` (inputs + LabelTextures) in CanView. A re-entry with the same `source`, `layers` and `bleedIn` objects applies the cached textures at once: no 150ms debounce, plan, plate draw, mask readback or worker pass. Cost: one label's art and mask canvases plus mask pixels stay held while in 2D view. #735: no code; #762 already bounded it (32 SVGs x 4 sizes, `src/lib/lru.ts`).
+- open: #733 GPU side remains: each entry still creates a WebGL context, links the programs and uploads the textures, geometry and environment again. Only a kept-alive renderer removes that, which delays #125's `forceContextLoss` and needs CanScene to re-attach to a new container; not attempted.
+- evidence: tests/canview-reentry-dom.test.tsx red first (drawPlates 2 calls across two entries), green after (1). CanView/CanScene/logo suites green, tsc, lint, knip@6.38.0 clean.
+- release: binary-impacting; one Changed bullet queued under Unreleased, no version bump. Hold for a batch.
+## 2026-12-12 tab-switch-724
+- finding: [perf/med] src/useRenderSource.ts, src/tabs.ts — #762 kept only the last tab shown (TabsState.previous); any other hidden tab decoded again and showed "rendering label…" on activation, and even the kept tab re-ran assembly (font load + plan) on return (#724)
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/perf-tab-switch-724 @ perf/tab-switch-724, from origin/main d76891ef
+- delta: TabsState.previous became `recent` (hidden tabs shown most recently, newest first, capped at KEPT_SOURCES = 2; closeTab drops the closed and the incoming id). useRenderSource records the asset inputs a committed generation came from and skips assembly when a held tab comes forward with the same inputs. The hidden-tab canvasRender null gate in App.tsx (ends in-place edit sessions) is unchanged.
+- evidence: red first: tabs.test.ts "recent holds the last two hidden tabs shown" and "closing a tab frees its recent slot"; render-source-dom "a kept tab coming back with unchanged inputs doesn't assemble again" (loadLabelFaces 2 calls, expected 1). Green after, plus the guard "inputs changed while hidden assembles at once". tsc, eslint on touched files clean; render-source, tabs*, tabsshell-drop, tabstrip-a11y, app-v3, preview-pointercancel: 14 files, 117 tests. Full suite not run. Not driven in the app; no memory figures measured.
+- release: binary-impacting; Changed bullet queued under Unreleased, no version bump.
+
+### Editor and output bug audit — fixed on fix/editor-output-audit
+- scope: file opens and saves, master promotions, editor selection and focus, validation, raster tints, PSD spacing and headless image handling. Kept main's export shutdown behavior (#845). Low-impact findings filed separately as #847, #848 and #849.
+- evidence: reconciled against 2439fce32f. Build, lint and release metadata passed. Targeted Vitest: 892 of 893 passed across 43 files, including serial reruns after timeouts. #767 still failed in isolation (`mine.png` plus an unnamed decode). Orca: Escape restored zoom from 175 to 100; Settings retained focus through a PSD resolution edit. No native desktop run.
+- release: binary-impacting; Fixed bullets queued under Unreleased, no version bump.
+
+## 2026-12-16 open-master-art-767
+- finding: #767 counted unrelated preview bitmap decodes as file opens. The regression now waits for the dropped texture and master switch, then checks the saved master ID, original filename and bytes.
+- evidence: fix/editor-output-audit — focused Vitest run with `--repeats=15` passed, all 103 save-races-dom tests passed, scoped ESLint and `tsc --noEmit` clean.
+- release: tests only; no binary change.

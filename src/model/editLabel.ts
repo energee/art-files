@@ -177,6 +177,12 @@ export function checkLabelBindings(doc: Doc, prev?: Doc): Doc {
 const drawnText = (value: LayerValue): string =>
   typeof value === "string" ? value : value.map((r) => r.text).join("");
 
+/** The layer's own fill contract, including a layer a variant adds. */
+function ownLayer(master: Master, id: string): Layer | undefined {
+  return master.layers.find((l) => l.id === id)
+    ?? master.variants.find((v) => Object.hasOwn(v.layers, id))?.layers[id] as Layer | undefined;
+}
+
 /** Teaches a layer's fill vocabulary a value it does not already offer
  *  (docs/plans/choice-input.md). Returns the master UNCHANGED — by identity,
  *  so callers make no history entry — when the value is blank, already
@@ -188,7 +194,7 @@ const drawnText = (value: LayerValue): string =>
  *  one that title stands for. */
 export function learnChoice(master: Master, id: string, text: string): Master {
   const value = text.trim();
-  const layer = master.layers.find((l) => l.id === id);
+  const layer = ownLayer(master, id);
   if (!value || !layer || layer.choices?.some((c) => c.value === value)) return master;
   // Never learn a literal barcode that cannot encode (#94); templates are
   // judged after expansion, by resolveLayers.
@@ -214,7 +220,7 @@ export function learnChoice(master: Master, id: string, text: string): Master {
 export function setContentIn(doc: Doc, id: string, value: LayerValue, learn = true): Doc {
   // A UPC typed as printed ("0 36000 29145 2") is stored as its bare digits,
   // the form the encoder draws; a {ref} template is left for expansion.
-  const layer = doc.master.layers.find((l) => l.id === id);
+  const layer = ownLayer(doc.master, id);
   if (layer?.kind === "barcode" && layer.symbology === "upc-a"
     && typeof value === "string" && !fieldRefs(value).length) value = upcDigits(value);
   return {
@@ -226,7 +232,7 @@ export function setContentIn(doc: Doc, id: string, value: LayerValue, learn = tr
 /** learnChoice for a layer that HAS a vocabulary; a layer without one never
  *  starts a list from its content (filling the beer name must not). */
 const learnVocabulary = (master: Master, id: string, value: LayerValue): Master =>
-  master.layers.some((l) => l.id === id && l.choices) ? learnChoice(master, id, drawnText(value)) : master;
+  ownLayer(master, id)?.choices ? learnChoice(master, id, drawnText(value)) : master;
 
 /** The COMMIT half of a value typed live — an in-place canvas session, whose
  *  keystrokes call setContentIn with `learn` off because every prefix would
