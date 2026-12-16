@@ -127,6 +127,27 @@ describe("applyPromotions", () => {
     expect(r.label.overrides).toBeUndefined();
   });
 
+  it.each([undefined, "collab"])("promotes a target and its hidden dependent together into %s", (target) => {
+    const base = patchLayer(lolevMaster(), "styleLine", { y: { below: "name", gap: 4 } });
+    const label = setLabelOverride(
+      setLabelOverride({ ...newLabel(base), enabledVariants: target ? [target] : [] }, "name", { enabled: false }),
+      "styleLine", { enabled: false },
+    );
+    const result = applyPromotions(base, label, masterChanges(base, base, label, target), target);
+    const resolved = resolveLayers(result.master, label.enabledVariants, {}, result.label.overrides);
+    expect(resolved.layers.some((l) => l.id === "name" || l.id === "styleLine")).toBe(false);
+    expect(result.label.overrides).toBeUndefined();
+    expect(base.layers.find((l) => l.id === "name")!.enabled).toBe(true);
+  });
+
+  it("still refuses a promotion that leaves an enabled dependent without its target", () => {
+    const base = patchLayer(lolevMaster(), "styleLine", { y: { below: "name", gap: 4 } });
+    const label = setLabelOverride(newLabel(base), "name", { enabled: false });
+    expect(() => applyPromotions(base, label, masterChanges(base, base, label))).toThrow(/disabled layer/);
+    expect(base.layers.find((l) => l.id === "name")!.enabled).toBe(true);
+    expect(label.overrides?.name).toEqual({ enabled: false });
+  });
+
   it("promoting nothing changes nothing", () => {
     const base = lolevMaster();
     const label = setLabelOverride(newLabel(base), "name", { x: 300 });
@@ -303,6 +324,18 @@ describe("promoting a layer binding", () => {
     const r = applyPromotions(base, label, rows);
     expect(styleLine(r.master).binding).toEqual({ to: "name", side: "bottom", gap: 4 });
     expect(r.label.overrides).toBeUndefined();
+  });
+
+  it.each([undefined, "collab"])("promotes a legacy binding's axis switch into %s", (target) => {
+    const base = patchLayer(lolevMaster(), "styleLine", { y: { below: "name", gap: 3 } });
+    const patch = bindingPatch(styleLine(base), "name", "right", { x: 100, y: 200, w: 50, h: 12 });
+    const label = setLabelOverride(
+      { ...newLabel(base), enabledVariants: target ? [target] : [] }, "styleLine", patch,
+    );
+    const result = applyPromotions(base, label, masterChanges(base, base, label, target), target);
+    const layer = resolveLayers(result.master, label.enabledVariants, {}).layers.find((l) => l.id === "styleLine")!;
+    expect(layer).toMatchObject({ y: 200, x: 100, binding: { to: "name", side: "right", gap: 3 } });
+    expect(result.label.overrides).toBeUndefined();
   });
 
   it("treats a legacy `{below, gap}` y the same way", () => {

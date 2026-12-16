@@ -5,10 +5,12 @@ import { readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PDFDocument } from "pdf-lib";
+import jpeg from "jpeg-js";
 import { PNG } from "pngjs";
 import { EMBEDDABLE_RASTER, rasterKind, tintRgba } from "../src/collab";
 import { defaultConfig, parseConfigFile } from "../src/defaults";
 import { parseDescription } from "../src/description";
+import { prepareRasterTints } from "../src/exportRasters";
 import { FONT_FAMILIES, fontFamily, isImportedFontId, type FontFamily, type FontFamilyId, type ImportedFontId } from "../src/fontCatalog";
 import { importedFamily } from "../src/fontImport";
 import { setBleed } from "../src/layout";
@@ -21,7 +23,7 @@ import { applyDiff, exportBase, foldLabelScale, resolveLayers, titleOf, widenVal
 import type { PlanAssets } from "../src/plan";
 import { planLayers } from "../src/planLayers";
 import { buildArtPdf, buildMaskPdf, buildPrintPdf, pdfMeasureFace, type Assets, type CollabImage } from "../src/pdf/build";
-import { buildPsd, type PsdAssets } from "../src/psd/build";
+import { buildPsd, type PsdAssets, type Rgba } from "../src/psd/build";
 import { createMissingGlyphCheck, describeCodepoints } from "../src/textheight";
 import type { Style } from "../src/types";
 
@@ -484,40 +486,38 @@ function roleLayerId(master: Master, role: "background" | "mask"): string | unde
   return master.layers.find((l) => l.kind === "image" && l.role === role)?.id;
 }
 
-function pageFile(
-  assets: MasterAssets, extra: GenerateInput["extraImages"], role: "background" | "mask",
-  roleId?: string,
-): { name: string; bytes: Uint8Array } | undefined {
-  if (roleId && extra[roleId]) return extra[roleId];
-  if (extra[role]) return extra[role];
-  return role === "background" ? assets.texture : assets.mask;
+/** Resolve the same image assignments for --check and the build. Page art
+ *  belongs to a slot, not a stored image value, just as in the editor. */
+function resolveJob(input: GenerateInput) {
+  const { master, masterAssets, enabledVariants, values, overrides, extraImages } = input;
+  const resolved = resolveLayers(master, enabledVariants, values, overrides);
+  const files = new Map(Object.entries(masterAssets.customImages ?? {}));
+  for (const layer of resolved.layers) {
+    if (layer.kind !== "image") continue;
+    const { id, role } = layer;
+    if (role === "background" || role === "mask") {
+      const file = extraImages[id] ?? extraImages[role] ?? masterAssets[role === "background" ? "texture" : "mask"];
+      layer.asset = file ? PAGE_ART_ID[role] : "";
+      if (file) files.set(layer.asset, file);
+    } else if (extraImages[id]) {
+      layer.asset = `cli-${id}`;
+      while (files.has(layer.asset)) layer.asset += "-";
+      files.set(layer.asset, extraImages[id]);
+    }
+  }
+  for (const layer of resolved.layers) {
+    if (layer.kind === "image" && layer.asset && !files.has(layer.asset))
+      resolved.errors[layer.id] = `missing image asset "${layer.asset}"`;
+  }
+  return { ...resolved, files };
 }
 
 /** Resolve a master + values into print bytes (PDF and/or PSD). */
 export async function buildLabel(input: GenerateInput): Promise<GenerateResult> {
   assertVariants(input.master, input.enabledVariants);
-  // Process-local PAGE/BLEED_SHIFT. This Node process is one generate run.
   setBleed(input.master.physical.bleedIn);
-  const warnings: string[] = [];
-  const overrides: NonNullable<LabelFile["overrides"]> = { ...input.overrides };
-  const bgId = roleLayerId(input.master, "background");
-  const maskId = roleLayerId(input.master, "mask");
-  const tex = pageFile(input.masterAssets, input.extraImages, "background", bgId);
-  const mask = pageFile(input.masterAssets, input.extraImages, "mask", maskId);
-  if (bgId) overrides[bgId] = { ...overrides[bgId], asset: tex ? PAGE_ART_ID.background : "" };
-  if (maskId) overrides[maskId] = { ...overrides[maskId], asset: mask ? PAGE_ART_ID.mask : "" };
-  const pageIds = new Set([bgId, maskId, "background", "mask"].filter((id): id is string => !!id));
-
-  const values = { ...input.values };
-  for (const layerId of Object.keys(input.extraImages)) {
-    if (pageIds.has(layerId)) continue;
-    const assetId = `cli-${layerId}`;
-    overrides[layerId] = { ...overrides[layerId], asset: assetId };
-    values[layerId] = assetId;
-  }
-
-  const resolved = resolveLayers(input.master, input.enabledVariants, values, overrides);
-  warnings.push(...resolved.warnings);
+  const resolved = resolveJob(input);
+  const { warnings } = resolved;
   if (Object.keys(resolved.errors).length) throw new Error(errorText(resolved.errors));
 
   const title = titleOf(resolved.layers);
@@ -537,67 +537,47 @@ export async function buildLabel(input: GenerateInput): Promise<GenerateResult> 
 
   const images: Record<string, CollabImage> = {};
   const planCustom: NonNullable<PlanAssets["custom"]> = {};
-  const psdImages: NonNullable<PsdAssets["images"]> = {};
-  const decoded: Record<string, PNG> = {};
-
-  const put = async (id: string, img: CollabImage, imageDoc: PDFDocument) => {
+  const psdImages: Record<string, Rgba> = {};
+  let imageDoc: PDFDocument | undefined;
+  for (const [id, file] of resolved.files) {
+    const img = asImage(file.name, file.bytes);
+    if (id === PAGE_ART_ID.mask && img.kind !== "png") throw new Error("mask: mask must be a PNG");
+    if (id === PAGE_ART_ID.background && img.kind === "svg")
+      throw new Error("background: background must be a PNG or JPEG");
     images[id] = img;
     if (img.kind === "svg") {
-      // The SVG's ink-box aspect, as the editor's readCustomImage (assets/io.ts) takes it (#91).
       planCustom[id] = { aspect: svgAspect(img.svg), art: img };
-      return;
-    }
-    const embedded = img.kind === "png" ? await imageDoc.embedPng(img.bytes) : await imageDoc.embedJpg(img.bytes);
-    planCustom[id] = { aspect: embedded.width / embedded.height };
-    if (img.kind === "png") {
-      const png = PNG.sync.read(Buffer.from(img.bytes));
-      decoded[id] = png;
-      psdImages[id] = { data: new Uint8Array(png.data), width: png.width, height: png.height };
+    } else if (img.kind === "jpg" && !wantsPsd(input.format)) {
+      imageDoc ??= await PDFDocument.create();
+      const jpg = await imageDoc.embedJpg(img.bytes);
+      planCustom[id] = { aspect: jpg.width / jpg.height };
     } else {
-      warnings.push(`warning: ${id} is JPEG — PSD will omit this raster layer`);
+      const pixels = img.kind === "png"
+        ? PNG.sync.read(Buffer.from(img.bytes.buffer, img.bytes.byteOffset, img.bytes.byteLength))
+        : jpeg.decode(img.bytes);
+      psdImages[id] = pixels;
+      planCustom[id] = { aspect: pixels.width / pixels.height };
     }
-  };
-
-  const imageDoc = await PDFDocument.create();
-  if (tex) await put(PAGE_ART_ID.background, asImage(tex.name, tex.bytes), imageDoc);
-  if (mask) {
-    const img = asImage(mask.name, mask.bytes);
-    if (img.kind !== "png") throw new Error("mask: mask must be a PNG");
-    await put(PAGE_ART_ID.mask, img, imageDoc);
-  }
-  for (const [id, a] of Object.entries(input.masterAssets.customImages ?? {}))
-    await put(id, asImage(a.name, a.bytes), imageDoc);
-  for (const [layerId, file] of Object.entries(input.extraImages)) {
-    if (pageIds.has(layerId)) continue;
-    await put(`cli-${layerId}`, asImage(file.name, file.bytes), imageDoc);
-  }
-
-  for (const l of resolved.layers) {
-    if (l.kind !== "image" || !l.asset) continue;
-    if (!images[l.asset]) throw new Error(`${l.id}: missing image asset "${l.asset}"`);
-  }
-
-  for (const l of resolved.layers) {
-    if (l.kind !== "image" || !l.tintRaster || !l.asset) continue;
-    const img = images[l.asset];
-    if (!img || img.kind === "svg") continue;
-    if (img.kind !== "png") {
-      warnings.push(`warning: ${l.asset} — tint is PNG-only here, embedding untinted`);
-      continue;
-    }
-    const png = decoded[l.asset];
-    tintRgba(new Uint8Array(png.data.buffer, png.data.byteOffset, png.data.length), l.style.fill);
-    images[l.asset] = { kind: "png", bytes: PNG.sync.write(png) };
-    psdImages[l.asset] = { data: new Uint8Array(png.data), width: png.width, height: png.height };
   }
 
   const measure = await pdfMeasureFace(fontFamilies, defaultFamily);
-
-  const plan = planLayers(resolved.layers, measure, {
+  const { plan, tints } = prepareRasterTints(planLayers(resolved.layers, measure, {
     guides: guideLines(input.master), custom: planCustom,
-  }, { output: true });
+  }, { output: true }));
+  for (const { source, target, fill } of tints) {
+    const img = images[source];
+    if (img.kind === "svg") continue;
+    // Only a PDF-only JPEG can still be encoded. Keep the source intact
+    // for untinted placements and for layers with another fill.
+    const original = psdImages[source] ??= jpeg.decode(img.bytes);
+    const png = new PNG({ width: original.width, height: original.height });
+    png.data.set(original.data);
+    tintRgba(png.data, fill);
+    if (wantsPdf(input.format)) images[target] = { kind: "png", bytes: PNG.sync.write(png) };
+    psdImages[target] = png;
+  }
   const pdfAssets: Assets = { fonts, fontFamilies, title, images };
-  const maskPng = decoded[PAGE_ART_ID.mask];
+  const maskPng = psdImages[PAGE_ART_ID.mask];
   const printAssets: Assets = maskPng ? {
     ...pdfAssets,
     maskPixels: {
@@ -809,12 +789,14 @@ async function runGenerateJob(io: GenerateIo, args: GenerateArgs): Promise<numbe
       if (id === "background" || id === "mask") {
         if (!roleLayerId(master, id)) { errors.push(`master "${master.id}" has no ${id} layer to take "${path}"`); continue; }
       } else if (!fillable.has(id)) { errors.push(`Unknown layer "${id}".`); continue; }
+      else if (fillable.get(id)?.kind !== "image") { errors.push(`${id}: expected an image layer.`); continue; }
       try { extraImages[id] = readImage(io, path); } catch (e) { fail(e); }
     }
-    // ponytail: resolves once here for the name and again inside buildLabel;
-    // resolution is a pure data walk, so cheap. Pass resolved layers into
-    // buildLabel if it ever shows up in a profile.
-    const resolved = resolveLayers(master, variants, coerced.values, overrides);
+    const input = {
+      master, masterAssets, values: coerced.values, enabledVariants: variants,
+      overrides, extraImages, format: args.format, twoFile: args.twoFile, assetRoot,
+    };
+    const resolved = resolveJob(input);
     if (Object.keys(resolved.errors).length) errors.push(errorText(resolved.errors));
     // Without --check, buildLabel reports these warnings as it builds.
     if (args.check) for (const w of resolved.warnings) warn(w);
@@ -834,7 +816,7 @@ async function runGenerateJob(io: GenerateIo, args: GenerateArgs): Promise<numbe
       if (dests.has(name)) errors.push(`duplicate output file "${name}"`);
       dests.add(name);
     }
-    return { variants, values: coerced.values, extraImages, overrides };
+    return input;
   });
   if (errors.length) throw new Error(errors.join("\n"));
   if (args.check) {
@@ -848,11 +830,7 @@ async function runGenerateJob(io: GenerateIo, args: GenerateArgs): Promise<numbe
   const results: GenerateResult[] = [];
   for (const p of prepared) {
     if (!p) continue;
-    results.push(await buildLabel({
-      master, masterAssets, values: p.values, enabledVariants: p.variants,
-      overrides: p.overrides, extraImages: p.extraImages, format: args.format,
-      twoFile: args.twoFile, assetRoot,
-    }));
+    results.push(await buildLabel(p));
   }
   // parseGenerateArgs guarantees an outDir whenever check is off.
   const outDir = resolve(io.cwd, args.outDir!);

@@ -73,10 +73,10 @@ describe("desktop master-file access", () => {
     expect(scopedPaths("fs:allow-exists")).toEqual(expect.arrayContaining(documentReads()));
   });
 
-  // Crash recovery reads a .label's modified time before handing a restored
-  // tab its file back (recovery.ts canRebind).
-  it("can read when a .label was last written", () => {
-    expect(scopedPaths("fs:allow-stat")).toContain("**/*.[lL][aA][bB][eE][lL]");
+  // Recovery checks .label mtimes; Save Label and Save Master also compare
+  // their bound files against the baseline before overwriting another edit.
+  it("can read modification times for every readable .label/.master", () => {
+    expect(scopedPaths("fs:allow-stat")).toEqual(expect.arrayContaining(documentReads()));
   });
 
   // #112: on unix `**` skips dot-directories unless this is false, so a

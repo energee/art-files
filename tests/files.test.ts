@@ -199,6 +199,27 @@ describe("browser saveThrough", () => {
     await expect(saveThrough(new Uint8Array([1]), options, download)).resolves.toBeNull();
     expect(download).not.toHaveBeenCalled();
   });
+
+  it.each(["createWritable", "write", "close"] as const)(
+    "reports an AbortError from %s as a failed save, not a cancelled picker",
+    async (step) => {
+      const error = new DOMException("Browser blocked the file write", "AbortError");
+      const writable = { write: vi.fn().mockResolvedValue(undefined), close: vi.fn().mockResolvedValue(undefined) };
+      const createWritable = vi.fn().mockResolvedValue(writable);
+      if (step === "createWritable") createWritable.mockRejectedValue(error);
+      else writable[step].mockRejectedValue(error);
+      const handle = { name: "label.pdf", createWritable } as unknown as FileSystemFileHandle;
+      const picker = vi.fn().mockResolvedValue(handle);
+      vi.stubGlobal("window", { showSaveFilePicker: picker });
+      const download = vi.fn();
+
+      await expect(saveThrough(new Uint8Array([1]), options, download)).rejects.toBe(error);
+      // A bound Save must report the same write failure without a new picker.
+      await expect(saveThrough(new Uint8Array([1]), { ...options, target: { handle } }, download)).rejects.toBe(error);
+      expect(picker).toHaveBeenCalledOnce();
+      expect(download).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("browser openThrough", () => {

@@ -8,7 +8,7 @@
 // edit.ts) rather than an exception to routing, and the Save Master review is
 // what stands between it and the .master file.
 import { describe, expect, it } from "vitest";
-import { learnChoice, learnValueIn, setContentIn, type Doc } from "../src/model/edit";
+import { learnChoice, learnValueIn, patchLayers, setContentIn, type Doc } from "../src/model/edit";
 import { lolevMaster } from "./fixtures/lolevMaster";
 import type { Choice, LabelFile, Master } from "../src/model/layers";
 import { GOLD } from "../src/layout";
@@ -103,6 +103,20 @@ describe("filling a layer that has a vocabulary", () => {
     expect(d.master).toBe(before.master);
   });
 
+  it("learns a variant-added layer's vocabulary without changing the base layers", () => {
+    const master = lolevMaster();
+    const before = doc(master);
+    before.label.enabledVariants = ["collab"];
+    const configured = patchLayers(before, [["collabLead", { choices: STYLES }]]);
+    const filled = setContentIn(configured, "collabLead", [line("Saison")]);
+    expect(filled.label.values.collabLead).toEqual([line("Saison")]);
+    expect(filled.master.variants.find((v) => v.id === "collab")!.layers.collabLead.choices)
+      .toEqual([...STYLES, { value: "Saison" }]);
+    expect(filled.master.layers).toEqual(configured.master.layers);
+    expect(configured.master.variants.find((v) => v.id === "collab")!.layers.collabLead.choices).toEqual(STYLES);
+    expect(setContentIn(filled, "collabLead", [line("Saison")]).master).toBe(filled.master);
+  });
+
   it("learns a barcode's plain-string value", () => {
     const before = doc(withChoices([{ title: "Tier 1", value: "850051366040" }], "barcode"));
     const d = setContentIn(before, "barcode", "860009737631");
@@ -126,6 +140,18 @@ describe("an in-place session learns once, on commit", () => {
     expect(choicesOf(typed.master)).toEqual(STYLES);
     expect(typed.label.values.styleLine).toEqual([line("Lager")]);
     expect(choicesOf(learnValueIn(typed, "styleLine").master)).toEqual([...STYLES, { value: "Lager" }]);
+  });
+
+  it("learns only the final value typed into a variant-added layer", () => {
+    const initial = doc(lolevMaster());
+    initial.label.enabledVariants = ["collab"];
+    const configured = patchLayers(initial, [["collabLead", { choices: STYLES }]]);
+    const typed = typeLive(configured, "collabLead", "Lager");
+    expect(typed.master).toBe(configured.master);
+    const committed = learnValueIn(typed, "collabLead");
+    expect(committed.master.variants.find((v) => v.id === "collab")!.layers.collabLead.choices)
+      .toEqual([...STYLES, { value: "Lager" }]);
+    expect(learnValueIn(committed, "collabLead")).toBe(committed);
   });
 
   it("commit is a no-op by identity when there is nothing to learn", () => {

@@ -8,6 +8,17 @@ that section to the new version (see .agents/release-steward.md).
 
 ### Fixed
 - **The red dot on a layer with a problem is round.** In the Layers list the dot could draw one pixel taller than it was wide. It is now the same width and height on standard and Retina displays.
+### Changed
+- Updated the libraries that handle file dialogs, drag and drop, and translations. Label files and export formats are unchanged.
+- **No visible change to labels.** Font handling was reorganized so labels can later be rendered outside the app.
+
+- **Opening a label protects edits made while it loads.** Open stops rather than replacing new work. In the browser, picking the same file again while it loads focuses the first tab.
+- **Safer saves.** Desktop Save Master checks for changes to remembered files. Browser write failures now show an error instead of looking like a cancelled picker.
+- **Save Master accepts related changes together.** You can promote changes to a layer and a layer bound to it in one save.
+- Hidden number and code fields no longer block export. Their values are checked again when you show them.
+- Text fields added by a variant now remember new suggestions.
+- **Exported colours and spacing match the preview.** Tinting one copy of an image leaves other copies alone. Enlarged PSD headers keep their intended letter spacing.
+- **Editing controls keep the right selection.** Dragging a layer selects it, Settings keeps focus while you type, Escape cancels a zoom edit, and Up Arrow starts at the last suggestion.
 
 ## [0.1.125] - 2026-12-12
 

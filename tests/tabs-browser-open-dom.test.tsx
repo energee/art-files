@@ -70,6 +70,14 @@ it("picking a file a tab already holds focuses that tab", async () => {
   expect(mocks.editors.map((e) => e.fileToOpen)).toEqual([null, null]);
 });
 
+it("picking a file again while it loads focuses the pending tab", async () => {
+  await pick("b.label");
+  await act(async () => { mocks.editors[1].onNewTab(); });
+  await pick("b.label");
+  expect(mocks.editors.map((e) => e.active)).toEqual([false, true, false]);
+  expect(mocks.editors[2].fileToOpen).toBeNull();
+});
+
 it("picking any other file opens it", async () => {
   await pick("b.label");
   expect(mocks.editors[1].fileToOpen).toMatchObject({ handle: { name: "b.label" } });

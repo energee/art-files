@@ -14,7 +14,7 @@ import type { SnapLines } from "./previewOverlay";
 import { extraFinger, foldTap, isTap, stillPress, type Point, type Tap } from "./touchPress";
 
 export function useSheetPress({
-  pageElement, boxesById, editing, hitOf, startEditing, onPick, onDrag, onResize, onDragCancel,
+  pageElement, boxesById, editing, hitOf, startEditing, selected, onPick, onDrag, onResize, onDragCancel,
 }: {
   /** The sheet: its box turns client pixels into label points. */
   pageElement: RefObject<HTMLDivElement | null>;
@@ -25,6 +25,7 @@ export function useSheetPress({
   hitOf: (e: React.MouseEvent) => string | null | undefined;
   /** Opens a text layer in place (a double-tap or a double-click). */
   startEditing: (e: React.MouseEvent<HTMLDivElement>, id: string) => void;
+  selected: readonly string[];
   onPick: (id: string | null, mods: SelectMods) => void;
   onDrag: (id: string, dx: number, dy: number, first: boolean) => SnapLines;
   onResize: (id: string, handle: ResizeHandle, dx: number, dy: number, uniform: boolean, first: boolean) => SnapLines;
@@ -156,6 +157,8 @@ export function useSheetPress({
     d.started = true;
     const dx = dxPx / d.pxPerPtX;
     const dy = dyPx / d.pxPerPtY;
+    // The drag swallows its click. Select on movement, keeping a grabbed group intact.
+    if (first && !selected.includes(d.id)) onPick(d.id, {});
     const snapped = onDrag(d.id, dx, dy, first);
     setSnap(snapped);
     setReadout({ id: d.id, moved: { dx: snapped.dx, dy: snapped.dy } });

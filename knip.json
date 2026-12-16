@@ -2,6 +2,8 @@
   "$schema": "https://unpkg.com/knip@6.38.0/schema.json",
   "entry": [
     "src/dev/*.ts",
+    "src/render/plates.ts",
+    "src/render/i18n-stub.ts",
     "scripts/*.{ts,mts,mjs}"
   ],
   "project": [

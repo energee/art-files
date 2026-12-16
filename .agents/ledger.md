@@ -1400,3 +1400,26 @@ no status, no attempts, no delta.
 - evidence: tests/layerlist-dom.test.tsx and tests/app-ux-commands-dom.test.tsx green, tsc, lint, check-release against origin/main clean. Captured in Chrome only; not re-measured in the Tauri app's WebKit.
 - open: 5px is whole at 1x and 2x only; at 125% or 150% scaling it is 6.25 or 7.5 device px and can snap unevenly again (4px is whole at every quarter step, about a fifth smaller; user's call). The `size-3` spinners (App.tsx, DesktopUpdater.tsx, CanView.tsx) are also 9.75px; left alone, a spinning ring hides it.
 - release: binary-impacting; Fixed bullet queued under Unreleased, no version bump.
+## 2026-12-12 render-export
+- finding: [feature] src/render/plates.ts renderLabelPlates, build:render (vite.render.config.ts) — the site (lolev.beer) renders a beer's label texture, metallic map, beer image and menu sprite from a .label with no PDF; it needs Label Lab's plate drawing as one browser bundle (PR #850, site plan docs/superpowers/plans/2026-12-12-label-render.md)
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/render-export @ feat/render-export, from origin/main 2439fce3
+- delta: fontCatalog.ts holds the font ids, face weights and CSS names free of fonts.ts's ?url imports. render/plates.ts draws the art and white-ink mask plates from a .label against a chosen .master (v3 only; v1/v2 labels and v3 labels with legacy collab folders are refused with "Open and save this label in Label Lab first"). The mask plate is always drawn: with no mask art it floods white ink and knocks metallic elements back out, as Label Lab prints. build:render writes dist-render/label-render.js (122 KB, 37 KB gz) and copies label-render.d.ts beside it; tests/render-bundle.test.ts type-checks the .d.ts against plates.ts.
+- evidence: tests/render-plates.test.ts "with no mask art floods the mask plate…" red on 9a4f6b4c (mask null), green after. npm test 2599/2599, tsc, lint, knip@6.38.0, check-release origin/main clean. Site parity run (headless Chromium, Amethyst label vs the PDF route): base 0.47% px >8, metalness 0.06%. Not driven in the Tauri app (no app change).
+- release: binary-impacting; Unreleased bullet "No visible change to labels…" queued, no version bump.
+
+### Editor and output bug audit — fixed on fix/editor-output-audit
+- scope: file opens and saves, master promotions, editor selection and focus, validation, raster tints, PSD spacing and headless image handling. Kept main's export shutdown behavior (#845). Low-impact findings filed separately as #847, #848 and #849.
+- evidence: reconciled against 2439fce32f. Build, lint and release metadata passed. Targeted Vitest: 892 of 893 passed across 43 files, including serial reruns after timeouts. #767 still failed in isolation (`mine.png` plus an unnamed decode). Orca: Escape restored zoom from 175 to 100; Settings retained focus through a PSD resolution edit. No native desktop run.
+- release: binary-impacting; Fixed bullets queued under Unreleased, no version bump.
+
+## 2026-12-16 open-master-art-767
+- finding: #767 counted unrelated preview bitmap decodes as file opens. The regression now waits for the dropped texture and master switch, then checks the saved master ID, original filename and bytes.
+- evidence: fix/editor-output-audit — focused Vitest run with `--repeats=15` passed, all 103 save-races-dom tests passed, scoped ESLint and `tsc --noEmit` clean.
+- release: tests only; no binary change.
+
+## 2026-12-16 zxing-852
+- finding: #852's ZXing reader now takes its local WASM as an ArrayBuffer, not a Node Buffer. Read the file as a Blob and pass its exact bytes.
+- evidence: integrate/deps-852 — `tsc --noEmit`, lint and all five qr-print-decode tests passed with zxing-wasm 3.1.9.
+- release: runtime dependencies changed; Changed bullet queued under Unreleased, no version bump.
