@@ -342,7 +342,11 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
             )}
             {invalid && (
               <span role="img" aria-label={t("Invalid value")} title={invalid}
-                className="size-1.5 shrink-0 rounded-full bg-destructive" />
+                // In px, not rem: on the 13px root size-1.5 is 4.875px, which
+                // snaps to 9 device px on one axis and 10 on the other (an oval).
+                // ponytail: 5px is whole at 1x and 2x only; 4px if a 125% or
+                // 150% display shows the oval again.
+                className="size-[5px] shrink-0 rounded-full bg-destructive" />
             )}
           </SidebarMenuButton>
           {/* Beside the name button, not in it, so the reason and hint describe

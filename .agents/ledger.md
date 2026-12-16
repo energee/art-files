@@ -1390,6 +1390,16 @@ no status, no attempts, no delta.
 - delta: TabsState.previous became `recent` (hidden tabs shown most recently, newest first, capped at KEPT_SOURCES = 2; closeTab drops the closed and the incoming id). useRenderSource records the asset inputs a committed generation came from and skips assembly when a held tab comes forward with the same inputs. The hidden-tab canvasRender null gate in App.tsx (ends in-place edit sessions) is unchanged.
 - evidence: red first: tabs.test.ts "recent holds the last two hidden tabs shown" and "closing a tab frees its recent slot"; render-source-dom "a kept tab coming back with unchanged inputs doesn't assemble again" (loadLabelFaces 2 calls, expected 1). Green after, plus the guard "inputs changed while hidden assembles at once". tsc, eslint on touched files clean; render-source, tabs*, tabsshell-drop, tabstrip-a11y, app-v3, preview-pointercancel: 14 files, 117 tests. Full suite not run. Not driven in the app; no memory figures measured.
 - release: binary-impacting; Changed bullet queued under Unreleased, no version bump.
+## 2026-12-16 layer-dot-oval
+- finding: [visual/low] src/components/LayerList.tsx:345 — the invalid-row dot was `size-1.5`, which on the 13px root is 4.875 CSS px = 9.75 device px at 2x, so each axis snapped to 9 or 10 device px on its own and the dot drew as an oval
+- status: done
+- attempts: 1/3
+- observed-at: 2439fce3
+- attempted-in: .agents/worktrees/hamlet @ energee/fix-dot-indicator-symmetry
+- delta: `size-1.5` → `size-[5px]` (same visual size, a whole number of device px at 1x and 2x). User's screenshot: 9 wide x 10 tall. Chrome at 2x before: 9x9 unshifted, 9x10 with the row shifted 0.125px. After: 10x10 at four sub-pixel phases on both axes (0, 0.125, 0.25, 0.375px).
+- evidence: tests/layerlist-dom.test.tsx and tests/app-ux-commands-dom.test.tsx green, tsc, lint, check-release against origin/main clean. Captured in Chrome only; not re-measured in the Tauri app's WebKit.
+- open: 5px is whole at 1x and 2x only; at 125% or 150% scaling it is 6.25 or 7.5 device px and can snap unevenly again (4px is whole at every quarter step, about a fifth smaller; user's call). The `size-3` spinners (App.tsx, DesktopUpdater.tsx, CanView.tsx) are also 9.75px; left alone, a spinning ring hides it.
+- release: binary-impacting; Fixed bullet queued under Unreleased, no version bump.
 ## 2026-12-12 render-export
 - finding: [feature] src/render/plates.ts renderLabelPlates, build:render (vite.render.config.ts) — the site (lolev.beer) renders a beer's label texture, metallic map, beer image and menu sprite from a .label with no PDF; it needs Label Lab's plate drawing as one browser bundle (PR #850, site plan docs/superpowers/plans/2026-12-12-label-render.md)
 - status: done
