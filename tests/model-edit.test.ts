@@ -6,7 +6,7 @@
 // input.
 import { describe, expect, it } from "vitest";
 import {
-  addLayer, addVariant, checkLabelBindings, clearLabelOverride, clearOverride, clearValue,
+  addLabelLayer, addLayer, addVariant, checkLabelBindings, clearLabelOverride, clearOverride, clearValue,
   masterDiff, mintLayerId, moveBy, moveLayers, overriddenPaths, patchLayers, removeLayer,
   removeLayerIn, removeVariant, removeVariantIn, renameVariant, setLabelOverride, setLayer, setLayerIn, setValue,
   structureOnlyMaster, toggleVariant, whereLayerLives, type Doc,
@@ -36,6 +36,26 @@ describe("mintLayerId", () => {
     expect(id).toMatch(/^text-[0-9a-f]{6}$/);
     const taken = new Set([id]);
     expect(mintLayerId("text", taken)).not.toBe(id);
+  });
+});
+
+// A layer added while editing a label must survive ⌘S alone: reopening
+// resolves the saved label against the master file, which Add layer never
+// wrote, so the layer has to travel in the label ("value benched").
+describe("addLabelLayer", () => {
+  it("adds the layer to the label, leaving the master untouched", () => {
+    const master = lolevMaster();
+    const doc: Doc = { master, label: label() };
+    const { doc: next, id } = addLabelLayer(doc, "text");
+    expect(next.master).toBe(master);
+    const filled = setValue(next.label, id, [{ text: "four years", fill: GOLD, layer: "metallic" }]);
+    const r = resolveLayers(master, [], filled.values, filled.overrides);
+    expect(r.warnings).toEqual([]);
+    expect(r.layers.at(-1)).toMatchObject({ id, kind: "text", lines: [{ text: "four years" }] });
+  });
+  it("never reuses an id the master or label already has", () => {
+    const { doc, id } = addLabelLayer({ master: lolevMaster(), label: label() }, "qr");
+    expect(addLabelLayer(doc, "qr").id).not.toBe(id);
   });
 });
 
@@ -372,7 +392,7 @@ describe("masterDiff", () => {
 });
 
 // --- App write-path helpers -------------------------------------------------
-import { referencedAssetIds, labelOverriddenPaths, masterAssetIds, patchLayer, patchLayerIn, unsetLayerKeys } from "../src/model/edit";
+import { heldAssetIds, referencedAssetIds, labelOverriddenPaths, masterAssetIds, patchLayer, patchLayerIn, unsetLayerKeys } from "../src/model/edit";
 
 describe("patchLayer (inspector write path)", () => {
   it("merges defined keys and DELETES own-property undefineds", () => {
@@ -387,6 +407,15 @@ describe("patchLayer (inspector write path)", () => {
   it("unsetLayerKeys reaches a variant-added layer's diff entry", () => {
     const m = unsetLayerKeys(lolevMaster(), "collabLeft", ["h"]);
     expect("h" in m.variants[0].layers.collabLeft).toBe(false);
+  });
+});
+
+describe("heldAssetIds", () => {
+  it("adds what a master switch benched, which liveImages must not draw", () => {
+    const m = lolevMaster();
+    const benched = label({ dormant: { values: { gone: "benched" }, variants: [] } });
+    expect(referencedAssetIds(m, benched).has("benched")).toBe(false);
+    expect(heldAssetIds(m, benched).has("benched")).toBe(true);
   });
 });
 

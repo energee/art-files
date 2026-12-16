@@ -229,9 +229,14 @@ function prepareImage(l: ImageLayer, assets: PlanAssets): Prepared | null {
   if (l.role === "background" || l.role === "mask") {
     const entry = assets.custom?.[l.asset];
     if (!entry) return null;
-    const rect = L.coverFit(entry.aspect, 1);
     const role = l.role;
-    return { size: { w: rect.w, h: rect.h }, emit: () => [{ kind: "page", id, role, asset: l.asset, ...rect }] };
+    const size = L.coverFit(entry.aspect, 1);
+    // The rectangle is fitted in emit, which runs on every plan: the page
+    // size it reads changes with Bleed while layout()'s memo still hits (#789).
+    return {
+      size: { w: size.w, h: size.h },
+      emit: () => [{ kind: "page", id, role, asset: l.asset, ...L.coverFit(entry.aspect, 1) }],
+    };
   }
   const entry = assets.custom?.[l.asset];
   if (!entry) return null;
@@ -425,10 +430,20 @@ function prepare(l: Layer, m: MeasureFace, assets: PlanAssets): Prepared | null 
   }
 }
 
+/** The last pass, by identity of its inputs: App's past-the-die check and the
+ *  preview's plan ask for the same draw list in one render, so the second one
+ *  measures nothing (#730). Callers only read what comes back. */
+let lastLayout: {
+  layers: Layer[]; m: MeasureFace; assets: PlanAssets;
+  prepared: Map<string, Prepared | null>; boxes: Map<string, Box>;
+} | undefined;
+
 function layout(layers: Layer[], m: MeasureFace, assets: PlanAssets) {
+  if (lastLayout?.layers === layers && lastLayout.m === m && lastLayout.assets === assets) return lastLayout;
   const prepared = new Map(layers.map((l) => [l.id, prepare(l, m, assets)]));
   const boxes = placeLayers(layers, (l) => prepared.get(l.id)?.size ?? { w: 0, h: 0 }, assets.guides);
-  return { prepared, boxes };
+  lastLayout = { layers, m, assets, prepared, boxes };
+  return lastLayout;
 }
 
 /** Every layer's resolved box, keyed by id — what hittestLayers.ts draws its

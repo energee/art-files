@@ -8,7 +8,7 @@ import {
 } from "react";
 import { useTranslation } from "@/i18n";
 import { CanScene, type CanSceneMode } from "@/three/canScene";
-import { drawPlates, buildLabelTextures } from "@/three/labelTextures";
+import { drawPlates, buildLabelTextures, type LabelTextures } from "@/three/labelTextures";
 import type { CanvasRenderSource } from "@/canvas/draw";
 import { planLayers } from "@/planLayers";
 import type { Layer } from "@/model/layers";
@@ -21,6 +21,15 @@ export interface CanViewHandle {
    *  through initialView, for the StrictMode reason noted there. */
   setZoom: (zoom: number) => void;
 }
+
+/** The last textures built, and the inputs they were built from. Module-level
+ *  because App mounts CanView afresh on every 2D to 3D entry: coming back to
+ *  an unchanged label applies these at once instead of redrawing both plates
+ *  and re-classifying the mask (#733). Also how a rebuild tells an unchanged
+ *  mask. One slot, so 2D view holds one label's art and mask canvases. */
+let lastBuilt: {
+  source: CanvasRenderSource; layers: Layer[]; bleedIn: number; textures: LabelTextures;
+} | null = null;
 
 export const CanView = forwardRef<CanViewHandle, {
   /** Die-cut corner radius, % of the label's short edge (Settings layer). */
@@ -113,15 +122,25 @@ export const CanView = forwardRef<CanViewHandle, {
   // metalnessMask.ts) — fine per pause, too heavy per keystroke. A superseded
   // rebuild never fires (clearTimeout), and one already awaiting the worker
   // is dropped (`stale`), so stale textures can't overwrite newer ones.
+  // Inputs the last build already used (a re-entry with no edit since) skip
+  // the rebuild and the debounce; see lastBuilt.
   useEffect(() => {
     if (!source) return;
+    if (lastBuilt?.source === source && lastBuilt.layers === layers && lastBuilt.bleedIn === bleedIn) {
+      sceneRef.current?.applyTextures(lastBuilt.textures);
+      onRenderError("");
+      return;
+    }
     setLoading(true);
     let stale = false;
     const timer = setTimeout(async () => {
       try {
         const plan = planLayers(layers, source.m, source.planAssets, { skip: source.skip });
-        const textures = await buildLabelTextures(drawPlates(plan, source.drawAssets, source.fontCss));
+        const textures = await buildLabelTextures(
+          drawPlates(plan, source.drawAssets, source.fontCss), lastBuilt?.textures ?? null,
+        );
         if (stale) return;
+        lastBuilt = { source, layers, bleedIn, textures };
         sceneRef.current?.applyTextures(textures);
         onRenderError("");
       } catch (err) {

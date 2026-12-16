@@ -121,6 +121,22 @@ describe("psd build", () => {
     expect(desc.text.styleRuns.reduce((n: number, r: any) => n + r.length, 0)).toBe(desc.text.text.length);
   });
 
+  it("keeps tracking in physical points when a header uses a different type size", async () => {
+    const psd = await build({ overrides: { description: {
+      size: 10, headerScale: 2, style: { letterSpacing: 1 },
+      lines: [
+        { text: "HOPS", fill: "#F3CD80", layer: "metallic", header: true },
+        { text: "Citra", fill: "#F3CD80", layer: "metallic" },
+      ],
+    } } });
+    const desc = layer(psd.children, "Description").text;
+    for (const run of desc.styleRuns) {
+      const size = run.style.fontSize ?? desc.style.fontSize;
+      const tracking = run.style.tracking ?? desc.style.tracking;
+      expect(size * tracking / 1000).toBeCloseTo(L.OUTPUT_DPI / 72, 5);
+    }
+  });
+
   it("preserves every justified run's exported position and text", async () => {
     const items = (await lolevPlan()).filter((r) => r.id === "warning" && r.kind === "text");
     const warning = doc.children!.find((l) => l.name === "Warning")!.children!;
@@ -343,6 +359,29 @@ describe("added layers", () => {
     }] }, "mask");
     // white-layer text prints ink on the mask plate: mask blue.
     expect(rgb(layer(psd.children as any[], "Custom Text").text.style.fillColor)).toEqual({ r: 0, g: 156, b: 215 });
+  });
+});
+
+describe("imported font type layers", () => {
+  const svn = "imported:svn-poppins" as const;
+  const family = { label: "SVN-Poppins", ps: { regular: "SVN-Poppins", semibold: "SVN-PoppinsBold", bold: "SVN-PoppinsBold" } };
+  /** The Info layer's run fonts with its text set in the imported id. */
+  const infoFonts = async (psd: PsdAssets) => {
+    const plan = (await lolevPlan()).map((r) => (r.id === "handleAddress" && r.kind === "text" ? { ...r, fontFamily: svn } : r));
+    const doc = read(await buildPsd(plan, psd, "art", { layers: lolevLayers() }));
+    // Runs that name one font merge into the layer's style, so collect both.
+    const { style, styleRuns = [] } = layer(doc.children as any[], "Info").text;
+    return [...new Set([style.font?.name, ...styleRuns.map((r: any) => r.style.font.name)])].filter(Boolean).sort();
+  };
+
+  it("names the imported family's PostScript names", async () => {
+    // Bold and SemiBold share one face in this family: a single font name.
+    expect(await infoFonts({ ...assets, importedFamilies: new Map([[svn, family]]) }))
+      .toEqual(["SVN-PoppinsBold"]);
+  });
+
+  it("falls back to Poppins without the imported family map", async () => {
+    expect(await infoFonts(assets)).toEqual(["Poppins-Bold", "Poppins-SemiBold"]);
   });
 });
 

@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LayerInspector } from "../src/components/LayerInspector";
 import { FieldPair, Row } from "../src/components/LayerInspectorControls";
 import { ScrubField } from "../src/components/ScrubField";
+import { DESIGN_DPI, setOutputDpi } from "../src/layout";
 import type {
   BarcodeLayer, ImageLayer, Layer, QrLayer, TextLayer,
 } from "../src/model/layers";
@@ -161,6 +162,25 @@ describe("LayerInspector header", () => {
     expect(byLabel("Fillable")).toBeNull();
   });
 
+  // The header is the selection's action bar: Show (the list's eye, not a
+  // second icon for the same setting), Lock and Remove.
+  it("shows the list's eye for power, and removes from a header button", () => {
+    const { onRemove } = render(text(), { onRemove: vi.fn() });
+    const power = byLabel("Enabled")!;
+    expect(power.getAttribute("title")).toBe("Hide from preview and exports");
+    expect(power.querySelector("svg")!.getAttribute("class")).toContain("lucide-eye");
+    render(text({ enabled: false }), { onRemove });
+    expect(byLabel("Enabled")!.getAttribute("title")).toBe("Show in preview and exports");
+    expect(byLabel("Enabled")!.querySelector("svg")!.getAttribute("class")).toContain("lucide-eye-off");
+    const remove = byLabel("Remove layer")!;
+    expect(remove.parentElement).toBe($("#name-name")!.parentElement);
+    click(remove);
+    expect(onRemove).toHaveBeenCalledTimes(1);
+    // No handler, no button.
+    render(text());
+    expect(byLabel("Remove layer")).toBeNull();
+  });
+
   // Page art can't be dragged, so a lock would do nothing there.
   it("offers no lock on page art", () => {
     render(image({ id: "background", name: "Background", role: "background", fit: "cover", locked: true }));
@@ -170,18 +190,49 @@ describe("LayerInspector header", () => {
     expect(byLabel("Locked")).toBeNull();
   });
 
-  // #1: the inspector edits the last-picked layer only, while drag, reorder
-  // and delete act on the whole selection — so it says so, without taking focus.
-  it("names the one layer it edits when several are selected", () => {
-    render(text(), { selectionCount: 3 });
-    const note = $("#name-selection-note")!;
-    expect(note.textContent).toBe("Editing Name only (3 selected)");
-    expect(note.getAttribute("tabindex")).toBeNull();
-    // The name input points at the note so it is announced with the field.
-    expect($("#name-name")!.getAttribute("aria-describedby")).toBe("name-selection-note");
-    render(text(), { selectionCount: 1 });
-    expect($("#name-selection-note")).toBeNull();
-    expect($("#name-name")!.getAttribute("aria-describedby")).toBeNull();
+  // With several layers selected the sheet shows only what they share, and
+  // every control it shows writes to all of them (src/model/multiEdit.ts).
+  it("heads a multi-selection with its count, in place of the rename box", () => {
+    render(text(), { others: [{ layer: image() }, { layer: qr() }] });
+    const heading = $("#name-name")!;
+    expect(heading.tagName).toBe("H2");
+    expect(heading.textContent).toBe("3 layers");
+    expect(byLabel("Layer name")).toBeNull();
+    render(text());
+    expect(($("#name-name") as HTMLInputElement).value).toBe("Name");
+  });
+
+  it("hides what belongs to one layer: content, binding and template settings", () => {
+    const bound = text({ y: { below: "logo", gap: 4 } });
+    render(bound, { content: createElement("p", { id: "content" }, "content"), others: [{ layer: text({ id: "tagline" }) }] });
+    expect($("#content")).toBeNull();
+    expect(container.textContent).not.toContain("Template field settings");
+    expect(container.textContent).not.toContain("Unbind");
+    expect(byLabel("Bind to layer…")).toBeNull();
+    // Same kind, so Typography stays.
+    expect(container.textContent).toContain("Typography");
+    expect(container.textContent).toContain("Color");
+  });
+
+  it("shows a kind's section only when every selected layer is that kind", () => {
+    render(text(), { others: [{ layer: barcode() }] });
+    expect(container.textContent).not.toContain("Typography");
+    expect(container.textContent).toContain("Position");
+    expect(container.textContent).toContain("Color");
+  });
+
+  it("marks a control the selected layers differ on, and a click matches them", () => {
+    const other = text({ id: "tagline", size: 9 });
+    const { onChange } = render(text(), { others: [{ layer: other }] });
+    const marks = [...container.querySelectorAll("[data-mixed]")];
+    expect(marks.map((m) => m.getAttribute("aria-label")))
+      .toEqual(["Selected layers differ. Click to set Size on all of them."]);
+    click(marks[0]);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith({ size: 15.83 });
+    // One layer selected: nothing to differ from.
+    render(text());
+    expect($("[data-mixed]")).toBeNull();
   });
 
   // #2: a layer only an OFF variant adds is not drawn, and edits to it are
@@ -200,7 +251,8 @@ describe("LayerInspector header", () => {
 
 
   // One app-wide unit (rulers, View → Units) converts the length fields; the
-  // inspector spends no row on it. Fixed-unit fields say why they don't follow.
+  // inspector spends no row on it. Fixed-unit fields say why they don't follow;
+  // stroke width follows the unit, so its addon has no title.
   it("has no Lengths in row, and titles the fixed-unit addons", () => {
     render(text({ style: { ...STYLE, stroke: "#000000" } }), { unit: "mm" });
     expect(byLabel("Lengths in")).toBeNull();
@@ -209,7 +261,7 @@ describe("LayerInspector header", () => {
       $(`#${id}`)!.closest("[data-slot=input-group]")!.querySelector("[title]")?.getAttribute("title");
     expect(addonTitle("name-size")).toBe("Type size is always points");
     expect(addonTitle("name-tracking")).toBe("Letter spacing is always points");
-    expect(addonTitle("name-stroke-width")).toBe("Stroke width is pixels at 600 DPI");
+    expect(addonTitle("name-stroke-width")).toBeUndefined();
     render(image({ id: "background", name: "Background", role: "background", fit: "cover" }), { unit: "mm" });
     expect(byLabel("Lengths in")).toBeNull();
   });
@@ -508,7 +560,7 @@ describe("LayerInspector style", () => {
     expect($("#name-stroke-width")).toBeNull();
     click(byLabel("Outer stroke")!);
     expect(onChange).toHaveBeenLastCalledWith({ style: { stroke: "#000000" } });
-    render(text({ style: { ...STYLE, stroke: "#000000" } }), { onChange });
+    render(text({ style: { ...STYLE, stroke: "#000000" } }), { onChange, unit: "px" });
     type($("#name-stroke-width")!, "20");
     expect(onChange).toHaveBeenLastCalledWith({ style: { strokeWidth: 20 } });
   });
@@ -562,6 +614,52 @@ describe("LayerInspector override badges", () => {
     expect(badge).not.toBeNull();
     click(badge!);
     expect(onReset).toHaveBeenCalledWith("style.fill", "variant");
+  });
+
+  // A reset is offered on demand, not as a standing mark: it shows while its
+  // row is hovered or holds focus, and an unchanged field reserves no slot.
+  it("hides a reset until its row is hovered or focused, and names the field", () => {
+    render(text(), { overridden: from([], ["size"]) });
+    const reset = byLabel("Reset Size to this label's master value")!;
+    expect(reset.getAttribute("title")).toBe("Reset Size");
+    expect(reset.className).toContain("opacity-0");
+    expect(reset.className).toContain("group-hover/reset:opacity-100");
+    expect(reset.className).toContain("group-focus-within/reset:opacity-100");
+    expect(reset.closest(".group\\/reset")).not.toBeNull();
+    // Every reset sits in a row that reveals it.
+    render(text({ style: { ...STYLE, stroke: "#000000" } }), { overridden: from([], [
+      "enabled", "locked", "x", "y", "guideX", "guideY", "rotation", "fontFamily", "size", "align", "width",
+      "leading", "headerScale", "style.letterSpacing", "style.uppercase", "style.fill", "style.layer",
+      "style.stroke", "style.strokeLayer", "style.strokeWidth",
+    ]) });
+    const resets = [...container.querySelectorAll('[aria-label^="Reset "]')];
+    expect(resets.length).toBeGreaterThanOrEqual(20);
+    for (const el of resets) expect(el.closest(".group\\/reset"), el.getAttribute("aria-label")!).not.toBeNull();
+    // The slot beside an unchanged full-width field holds no width open.
+    render(text());
+    expect($("#name-size")!.closest(".group\\/reset")!.innerHTML).not.toContain("min-w-6");
+  });
+
+  // A touch screen has no hover, so a reset is never hidden there: it shows
+  // wherever its field is overridden, as a 44px button in space of its own,
+  // so a first tap into a field cannot land on it and reset the value.
+  it("gives a touch screen a visible 44px reset with no invisible reach", () => {
+    render(text(), { overridden: from([], ["size", "x"]) });
+    for (const name of ["Size", "X"]) {
+      const reset = byLabel(`Reset ${name} to this label's master value`)!;
+      const classes = reset.className.split(" ");
+      expect(classes).toContain("touch:size-tap");
+      expect(classes).toContain("touch:opacity-100");
+      // Shown, so tappable: nothing turns its pointer events off, on touch or not.
+      expect(reset.className).not.toContain("pointer-events-none");
+      // Its box is its target: no touch-only hit area or margin reaching
+      // over a neighbouring input (Task 2.6's mistake).
+      expect(reset.className).not.toContain("touch:after:");
+      // A mouse still waits for hover or focus.
+      expect(classes).toContain("opacity-0");
+      expect(classes).toContain("group-hover/reset:opacity-100");
+      expect(reset.parentElement!.className).not.toMatch(/(^|\s)(touch:)?-?m[trblxy]?-/);
+    }
   });
 
   it("colours the override mark info, not primary (docs/plans/template-switch.md, Task 3)", () => {
@@ -860,6 +958,34 @@ it("converts barcode and QR dimensions while preserving their point-based model"
   expect(onChange).toHaveBeenLastCalledWith({ size: 36 });
 });
 
+// Stroke width follows the unit picker, but is saved in px at 600 DPI
+// (layout.ts PX): 15px is 1.8pt, 0.635mm.
+it("shows and edits stroke width in the picked unit, keeping the model in 600 DPI px", () => {
+  const stroked = { style: { ...STYLE, stroke: "#000000" as const } };
+  const { onChange } = render(text(stroked), { unit: "mm" });
+  const addon = $("#name-stroke-width")!.closest("[data-slot=input-group]")!
+    .querySelector("[data-slot=input-group-addon]")!.textContent;
+  expect(addon).toBe("mm");
+  expect(($("#name-stroke-width") as HTMLInputElement).value).toBe("0.635");
+  type($("#name-stroke-width")!, "1");
+  const stored = (vi.mocked(onChange).mock.lastCall?.[0] as { style: { strokeWidth: number } }).style.strokeWidth;
+  expect(stored).toBeCloseTo(23.62, 2);
+  // The 1 to 60 px clamp holds in the shown unit: 10mm is past 60px.
+  type($("#name-stroke-width")!, "10");
+  expect(onChange).toHaveBeenLastCalledWith({ style: { strokeWidth: 60 } });
+  render(text(stroked), { unit: "pt", onChange });
+  expect(($("#name-stroke-width") as HTMLInputElement).value).toBe("1.8");
+  // Pixels in the picker are output pixels, like every px field; the saved
+  // width stays 600 DPI px, so at 300 DPI 15 saved px read 7.5.
+  setOutputDpi(300);
+  try {
+    render(text(stroked), { unit: "px", onChange });
+    expect(($("#name-stroke-width") as HTMLInputElement).value).toBe("7.5");
+  } finally {
+    setOutputDpi(DESIGN_DPI);
+  }
+});
+
 it("changes only the selected layer's font and offers inheritance", async () => {
   const { onChange } = render(text());
   expect(byLabel("Font")!.textContent).toContain("Default (Poppins)");
@@ -1031,5 +1157,77 @@ describe("FieldPair", () => {
     // Compact: the input group fills its cell, not a fixed w-24/w-28.
     const group = x.parentElement!;
     expect(group.className).not.toMatch(/\bw-2[48]\b/);
+  });
+});
+
+describe("on a touch screen", () => {
+  const overridden = { variant: new Set<string>(), label: new Set(["x"]) };
+  const resetX = () => $(`button[aria-label="Reset X to this label's master value"]`) as HTMLButtonElement;
+
+  // Review Focus 4
+  it("a reset acts on a click, never on a press that scrolls away", () => {
+    const { onReset } = render(text(), { overridden });
+    act(() => {
+      resetX().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+      resetX().dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerType: "touch" }));
+    });
+    expect(onReset).not.toHaveBeenCalled();
+    click(resetX());
+    expect(onReset).toHaveBeenCalledWith("x", "label");
+  });
+
+  // Review Focus 4
+  it("on touch a stacked row's reset sits beside its field, not over it", () => {
+    act(() => { root.render(createElement(Row, { badge: createElement("button", { id: "b" }), children: createElement("div", { id: "field" }) })); });
+    const classes = $("#field")!.parentElement!.className.split(" ");
+    for (const c of ["touch:flex", "touch:items-end", "touch:[&>:first-child]:min-w-0", "touch:[&>:first-child]:flex-1"]) {
+      expect(classes).toContain(c);
+    }
+    // Ungated, it would change the desktop.
+    expect(classes).not.toContain("flex");
+    const wrapper = $("#field")!.parentElement!;
+    // The badge's own span (BadgeSlot's sits inside it).
+    expect(wrapper.lastElementChild!.className).toBe("absolute right-0 top-0 touch:static");
+  });
+
+  it("stacks a field pair into one column on touch and reserves a 44px badge column", () => {
+    render(text(), { overridden });
+    const pair = $("#name-x")!.closest(".grid")!.className.split(" ");
+    expect(pair).toContain("grid-cols-2");
+    expect(pair).toContain("touch:grid-cols-1");
+    expect(pair).not.toContain("grid-cols-1");
+    expect(resetX().closest(".min-w-6")!.className).toContain("touch:min-w-tap");
+  });
+
+  // Base UI's scrub area blocks scrolling on any one-finger touchstart, so on
+  // touch the name takes no pointer input and the finger reaches the panel.
+  // A mouse still scrubs: see "a scrub moves one step per pixel…" above.
+  it("lets a finger scroll the inspector from a field's name", () => {
+    render(text());
+    const classes = ($('label[for="name-size"]') as HTMLElement).className.split(" ");
+    expect(classes).toContain("touch:pointer-events-none");
+    expect(classes).not.toContain("pointer-events-none");
+    expect(classes).toContain("cursor-ew-resize");
+  });
+
+  it("gives the differ mark a 44px target on touch, kept apart from the reset beside it", () => {
+    render(text(), { overridden: { variant: new Set<string>(), label: new Set(["size"]) }, others: [{ layer: text({ id: "tagline", size: 9 }) }] });
+    const mixed = $("[data-mixed]")!;
+    expect(mixed.className).toContain("touch:size-tap");
+    // Two always-shown 44px targets doing different edits: a gap on touch only.
+    const slot = mixed.parentElement!;
+    expect(slot.contains(byLabel("Reset Size to this label's master value"))).toBe(true);
+    const classes = slot.className.split(" ");
+    expect(classes).toContain("touch:gap-1");
+    expect(classes.some((c) => /^gap-/.test(c))).toBe(false);
+  });
+
+  // A switch's touch reach runs about 9px past its track; the wider gap on
+  // touch keeps it off the reset beside it (measured in the real-touch probe).
+  it.each(["Uppercase", "Outer stroke"])("on touch the %s switch's reach stays clear of the reset beside it", (name) => {
+    render(text());
+    const classes = byLabel(name)!.parentElement!.className.split(" ");
+    expect(classes).toContain("gap-1.5");
+    expect(classes).toContain("touch:gap-3");
   });
 });

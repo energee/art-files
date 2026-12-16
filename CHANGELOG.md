@@ -6,12 +6,167 @@ that section to the new version (see .agents/release-steward.md).
 
 ## [Unreleased]
 
+### Fixed
+- **Opening a label protects edits made while it loads.** Open stops rather than replacing new work. In the browser, picking the same file again while it loads focuses the first tab.
+- **Safer saves.** Desktop Save Master checks for changes to remembered files. Browser write failures now show an error instead of looking like a cancelled picker.
+- **Save Master accepts related changes together.** You can promote changes to a layer and a layer bound to it in one save.
+- Hidden number and code fields no longer block export. Their values are checked again when you show them.
+- Text fields added by a variant now remember new suggestions.
+- **Exported colours and spacing match the preview.** Tinting one copy of an image leaves other copies alone. Enlarged PSD headers keep their intended letter spacing.
+- **Editing controls keep the right selection.** Dragging a layer selects it, Settings keeps focus while you type, Escape cancels a zoom edit, and Up Arrow starts at the last suggestion.
+
+## [0.1.125] - 2026-12-12
+
+### Changed
+- **Opening the 3D view again is faster.** Going back to the 3D view with no edits since you left it shows the label at once, without the "rendering…" wait to redraw the art and the white-ink mask.
+- **Switching back to a tab is instant.** The two tabs you were on most recently keep their label preview ready, so going back to either shows it straight away, without the "rendering label…" spinner. A tab you left longer ago still redraws when you return to it.
+
+### Fixed
+- **Quitting during an export no longer loses your edits or the file.** If you quit while a PDF or PSD is exporting and then change the label, Captiva now asks you to save when the export ends instead of closing without asking. Closing the tab that started the export no longer lets the quit go ahead before the file is fully written.
+- **Delete says why it waits just after a tab switch.** For a moment after you switch tabs, deleting a layer another layer is bound to, or deleting a variant whose layers others are bound to, now shows "Still loading." Before, deleting the layer did nothing with no message, and Delete Variant showed a raw "Cannot remove … without the position of bound layer …" error.
+
+## [0.1.124] - 2026-12-11
+
+### Changed
+- **Label Lab is now Captiva.** The new name shows in the window title, menus, messages, the installed app, the PDF Producer and the guide. Your files, masters library, recent files and settings carry over unchanged. On Windows the update installs Captiva beside the old copy: afterwards, uninstall **Label Lab** in Settings › Apps and leave "Delete the application data" unticked, because Captiva shares that data.
+
+### Fixed
+- **A layer you add is saved with the label.** Add layer now puts the new layer in the `.label`, so Save keeps it. Before, it went into the master, and reopening the label showed "Label overrides unknown layer …; skipped." and "1 value benched", without the layer. While you're switched to a variant, Add layer still adds to that variant.
+
+## [0.1.123] - 2026-12-10
+
+### Added
+- **Tab moves to the next layer's field.** In the inspector, Tab in a text, barcode or QR layer's box selects the next layer down the Layers list that has one of those boxes and puts the cursor there. Hidden layers and images are passed over; a box with a choice list keeps what you typed and closes its list; from the last box Tab moves focus as before. Shift+Tab still reaches the text toolbar.
+
+### Changed
+- **Stroke width follows your unit.** The Stroke **Width** field now shows and takes inches, millimetres, points or pixels, whichever you picked in the ruler corner or View → Units, like the other length fields. The default stroke reads 0.635 mm or 1.8 pt. Saved labels keep the same stroke weight. With pixels picked, the field counts pixels at the PSD resolution, as the rulers do.
+- **Guides stop at the label, and the white-ink divider is easy to find.** Margin and centre guides now end at the label's edge instead of crossing the grey around it; guides you drag from a ruler still cross the whole preview. The white-ink comparison divider has a larger dark grip with arrows that stands out on light and dark art, and shows its name on hover.
+
+### Security
+- **Patched libraries in the desktop app.** Updated the built-in cookie, JSON and web-address libraries to versions that fix a repeatable cookie nonce (RUSTSEC-2026-0594), three JSON parsing flaws including a stack overflow on untrusted input (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659) and a stack overflow on nested `blob:` addresses (RUSTSEC-2026-0592). No visible change.
+
+## [0.1.122] - 2026-11-21
+
+### Added
+- **Use any font on a text layer.** The Font list now has **Import Font…**: pick one to three `.ttf` or `.otf` files of one family, and their weights fill the regular, semibold and bold faces by nearest weight (one Bold file fills all three). For a word the bundled fonts can't print, such as "RỒNG" in Poppins, import a build of the typeface that has those letters. A font whose licence forbids embedding, or that is bitmap-only, is refused with a message.
+- **Installed fonts on desktop.** In the desktop app the Font list also shows a **System Fonts** group of the fonts installed on your computer, and you can type to search it. Each name in the list is shown in its own font. Fonts macOS keeps for itself (names starting with "."), and fonts without the letters A to Z (such as the Noto Sans fonts macOS installs for other scripts), are not listed. Picking one imports it into the file, just like Import Font…. Font collections (`.ttc`) are not listed.
+- **Fonts travel inside the file.** An imported font is saved in the `.master` or `.label`, so the label previews and exports the same on desktop, in the browser, on a phone and on another computer that doesn't have the font. A `.label` carries every font it draws with, its master's included. A font no layer uses is left out at the next save. Export PDF embeds the font, PSD type layers name it (the text stays live in Photoshop where the font is installed), and `npm run generate` uses the fonts the master or label carries. A file whose font is damaged is refused on open. Older versions of Label Lab can't open a file that uses an imported font.
+
+### Changed
+- **"Cannot print" names the font as you'd pick it.** When a character can't be exported, the message now says "in Poppins Bold" rather than "in Poppins-Bold".
+- **Translation library update, no visible change.** i18next 27 and react-i18next 18; the app's text and languages behave as before.
+
+### Fixed
+- **Crash recovery keeps the right artwork with your edits.** If saving replacement artwork to recovery storage fails, a later snapshot no longer restores the newest text with an older image.
+
+## [0.1.121] - 2026-11-13
+
+### Added
+- **Layer actions by finger.** On a phone or tablet, press and hold a layer in the Layers list for its menu: Rename, Hide, Lock, Bring Forward, Send Backward, Reset to Master and Remove. Rename opens the name box. Drag a layer by the grip at the end of its row to reorder it; the rest of the row scrolls the list. On a phone, Layers now takes most of the screen's width, so long names show.
+- **Select several layers by finger.** Choose **Select** in a layer's menu, then tap layers to add them to the selection or take them out; Layers stays open. It ends when nothing is selected, when Layers closes, or when you tap the label or add a layer.
+- **Pan and zoom the label with your fingers.** On a phone or tablet, drag with one finger where there is no layer to move around the label, and pinch with two to zoom. The page no longer scrolls or zooms instead. Pinching with a second finger during a layer drag puts the layer back; a second finger that only brushes the screen leaves the drag alone.
+- **Double-tap to type on the label.** Double-tapping a text layer edits it in place, as a double-click does.
+- **Label Lab fits a phone.** On a phone's browser the editor keeps the same Layers list, preview, toolbar and inspector. Layers slides in from the side and closes when you pick or add a layer, or press Escape; the inspector opens from the bottom with the label above it, shorter on a short screen so the label stays in view; the menus sit under one ☰ button; Undo and Redo get their own buttons; and notifications drop from the top, below the header's buttons, so they don't cover the inspector; an open menu shows above them.
+- **Bigger controls on phones and tablets.** Buttons, menu rows, list options, suggestions and checkbox rows are finger-sized, and text fields use 16-pixel text.
+- **Label Lab on the web.** The editor is published at energ.ee/art-files/app/ with each release.
+- **Edit several layers at once.** With several layers selected, a change in the inspector now applies to every selected layer that has that control: power, lock, position and colour to all of them, and Typography, Image, Barcode or QR settings when they are all that kind. The header shows the count ("3 layers"), and each change is one undo step. Before, the inspector changed only the last layer you picked. A typed X or Y gives every layer the same value, so layers on the same guide line up. The name, content, bindings and Template field settings are hidden until you select one layer.
+- **See where selected layers differ.** A **≠** beside a control means the selected layers don't share that value. Click it to give them all the value shown.
+
+### Changed
+- **Settings is a page, not a dialog.** Settings (`⌘,`) now takes the main area, with its groups listed in the sidebar where the Layers list was. Back, Esc or `⌘,` again returns to the label.
+- **Two-file export is now "Export as".** The switch became a choice between **One file** and **Art + mask**, so both outcomes are named. Your setting carries over.
+- **Menus without icons.** The File, Edit, Layer and View menus now show only the name and shortcut of each row, in the Mac menu bar and in the browser.
+- **Prompts are bars under the title bar, not boxes in the middle of the window.** Closing a label with unsaved changes, quitting with unsaved labels, and opening a label made with a different master each ask in a bar across the top, with the rest of the window dimmed until you answer. "Recover unsaved work?" and the update messages are bars under the tabs that block nothing: you can keep working and answer when you like.
+- **A quieter Layers list.** The list no longer marks which layers a label changed from its master, and the Changed filter is gone: the list is for building the label, and the Save Master review still lists what changed. Each row is its name, an eye, and a lock only when the layer is locked (click it to unlock). The trash column is gone, so long names have more room.
+- **Right-click a layer for everything you can do to it.** The menu now holds Rename, Hide, Lock, Bring Forward, Send Backward, Reset to Master and Remove, with their shortcuts. It selects the row first and acts on the whole selection. Reset to Master puts a layer's position, type and colour back and keeps what you typed into it.
+- **Remove moved to the inspector header,** beside Show and Lock, where one button acts on every selected layer. The header's power icon is now the same eye the list uses. Delete and Backspace still remove.
+- **Reset appears when you point at a field.** The dots beside changed fields are gone, along with the gap that was kept for them. Point at a field this label changed, or tab into it, and a reset arrow appears.
+- **Power and lock on a selected Layers row act on the whole selection.** Clicking either on one of several selected rows, or Lock in its right-click menu, now changes all of them, as drag, reorder and Delete already did.
+- **Horizontal guide buttons match Vertical guide.** Left and right are now arrows pointing at a line, like top and bottom.
+
+### Fixed
+- **Open Label and Open Master on a phone or tablet.** On a touch screen they no longer ask the file picker to show only labels or masters. A file that isn't one is refused with a message, and your work stays as it was. A file far too big to be a label or master, such as a video, is refused at once with a message instead of freezing the page.
+- **Reset buttons you can see and tap.** On a phone or tablet, the reset beside a changed field always shows and is big enough for a finger, beside the field rather than over it. X and Y, and the other paired fields, sit one per row there to make room.
+- **The inspector scrolls from anywhere.** On a phone or tablet, a finger that starts on a field's name scrolls the inspector instead of changing the value. Type the value instead.
+- **Finger-sized close buttons.** A guide's remove button now shows in the ruler on a phone or tablet, and the active tab's close button, notification buttons and a library master's remove button are big enough for a finger. A tap on another tab always switches to it.
+- **Layers keeps the keyboard on a phone.** While Layers is open over the editor, Tab and screen readers stay in it instead of reaching the controls it covers.
+- **100% shows the whole label.** In a short window, or on a phone held sideways, the bottom of the label was cut off at 100% until you zoomed or panned. The 3D views frame the same way.
+- **A finger moves a small layer.** Dragging a small selected layer with a finger resized it instead of moving it. A finger inside a layer now moves it, and a touch just outside a corner or edge resizes it, unless another layer lies under the finger (then use the size fields, or zoom in).
+- **Quieter developer console, no visible change.** Selecting a layer no longer logs a React missing-key warning from the inspector's Position section. The app behaves exactly as before.
+- **Accented text pasted from a file name now exports.** Text copied from a macOS file name stores "é" as a plain letter plus a separate accent mark. It looked right in the preview, but Poppins refused to export it and named a character you could not see, and Barlow Condensed printed the accent to the right of its letter. The accent is now joined to its letter, as a keyboard types it, so the text prints as previewed and gives the same QR link and export file name either way.
+
+## [0.1.120] - 2026-11-12
+
+### Fixed
+- **Export PDF uses less memory with a metallic mask.** The mask is handed to the export instead of being copied, which saves about 60 MB for a full-size mask while the file builds.
+- **Letter-spaced text prints at the width the layout shows.** In Barlow Condensed, text with Letter spacing and an fi, fl, ffi or ffl ("office", "Unfiltered") printed narrower than the preview, so a right-aligned line stopped short of its edge and a run after it started late. Letter-spaced text now prints each letter separately, as the preview draws it.
+- **Minimum height reads right after accented text.** Once a text with an accented letter (such as "Olé") had been measured, the plain letter stopped counting for the rest of the session, so Minimum height read too tall and text could be sized below the minimum you asked for.
+- **Smoother typing into fields that feed the QR.** The preview keeps the last QR while you type and updates it when you pause. Exports always use what you typed.
+- **Labels with two QR codes no longer slow down every edit.** With two QR layers holding different values, both codes were rebuilt on every keystroke, nudge and drag step. Each is now built once and reused until its value or style changes.
+- **Replaced images are released.** An image you replaced is freed once undo and redo can no longer reach it, instead of staying in memory until the tab closes.
+- **Resizing an SVG layer no longer builds up memory.** Only the last few sizes stay cached instead of every size the drag passed through.
+- **Hidden tabs use less memory.** A tab you are not looking at no longer holds its rendered preview.
+- **Faster tab switching.** Going back to the last tab you were on shows the label straight away, and any other tab no longer waits before it starts rendering.
+- **Smoother edits in the Can view.** Each edit now redoes only what changed: the can's shaders stay built, and foil and corner shapes are kept unless they changed, so typing with the can in view pauses less.
+- **Less work returning to the Can view.** The can model and studio lighting are read once per session instead of every time you switch to the Can view.
+- **The Can view stops drawing when nothing moves.** A can left at 100%, or zoomed all the way in or out, could keep redrawing at full frame rate while idle, costing GPU and battery.
+- **Saving no longer erases changes made elsewhere.** On desktop, if a `.master` or `.label` changed after you opened it, in another tab or another app, Save now stops and offers Save As, Overwrite or Cancel. Before, the file was overwritten without warning.
+- **A newer Save can no longer be replaced by an older one.** Saves of a label or master now run one at a time, so a Save made while another is writing keeps your latest edits on disk, even if you close the tab right after.
+- **Opening a label during a Save keeps it tied to its own file.** If a label opened into the tab while the Save dialog was up, finishing the Save used to point the tab at the file just saved, so the next ⌘S wrote to the wrong file.
+- **A label that just opened stays open.** A second file opening at that same moment could land in its tab and replace it. It now gets its own tab.
+- **A master opened during Save Master no longer reads as unsaved.** The finishing save used to compare the new master against the old one, so it showed changes it didn't have and prompted on close.
+- **The browser no longer opens one file in two tabs.** Picking a label a tab already has focuses that tab, as the desktop app does, instead of letting the two tabs overwrite each other.
+- **Work you discard on quit stays discarded.** Quitting now waits for the tab's recovery copy to be deleted, so the next launch doesn't offer it back.
+- **Escape no longer interrupts the close prompt's Save.** It used to dismiss the prompt and cancel a quit while the Save carried on and closed the tab anyway.
+- **Opening a label keeps its own art.** A texture, mask or image still loading in a fresh tab no longer replaces the art of a label opened into that tab, and saving no longer writes the wrong art into the file.
+- **The last file dropped stays.** Dropping a second texture or mask while the first is still loading keeps the second, and the well's X now stops a file that is still loading.
+- **A master's art no longer lands over yours.** While a master's texture or mask loads, art you drop keeps the slot, and switching to another master drops the first one's art instead of saving it under the new master.
+- **Old labels keep the master's images at launch.** A v1 label opened by launching the app no longer loses the master's template images.
+- **Changing Bleed during an export no longer tears the file.** A PDF or PSD now builds at the Bleed and PSD resolution it started with, so the file matches a normal export of those settings. Before, a change mid-export could write a print PDF whose page, trim box and art disagreed, or stop a PSD with an error. The Saved toast is held back, as it is after an edit, because the file no longer matches Settings.
+- **Export again from a background tab uses the current Settings.** A PSD exported from a tab that was hidden while Bleed or PSD resolution changed came out at the old size with a composite of the new one.
+- **Browser downloads keep their file until they have started.** A plain download's link now lasts a minute on its own, instead of ending at the next save, which could cut a large download short, or never ending if its tab had closed during the export.
+- **A PSD built without its worker keeps its Bleed and resolution.** If the background build fails to start, the build on the main thread now uses the export's settings too.
+- **Discard All stays discarded.** Work you discard while quitting is no longer saved for recovery by a snapshot that was about to run, so the next launch won't offer it back.
+- **Quitting waits for a running export.** Quit, Dock Quit and Restart Now now hold until the PDF or PSD finishes, then close by themselves. Before, the export was lost or the print file could be left cut off. If the export fails, the app stays open so you can read the error.
+- **View settings stay put across tabs.** The unit, rulers, guides, Lighting angle and More rows are now one set for every tab, so a change in one tab shows in the others and another tab can no longer undo it at the next launch.
+- **Two browser windows no longer undo each other's settings.** Bleed, DPI and the other Document Settings follow a change made in another window, and a swatch saved in one window is kept when the other saves one.
+- **Menu shortcuts can't reach the tab you just left.** A shortcut pressed right after switching tabs, such as ⌘W, no longer acts on the tab that was just hidden.
+- **Full screen spacing settles correctly on macOS.** Entering or leaving full screen no longer risks leaving the room for the window buttons wrong until the next resize.
+- **Dragging no longer erases what lands mid-drag.** An image that finished loading, a Save Master or a master switch arriving during a drag or resize used to vanish on the next move. It now stays, and the rest of the drag is its own undo step.
+- **⌘Z during a drag no longer costs the edit before it.** Pressing Esc after ⌘Z mid-drag used to undo your previous edit too.
+- **Late changes keep their own undo step.** A master switch, Save Master or loaded image landing right after an edit no longer folds into that edit, so ⌘Z takes back one or the other. The edit straight after a drag no longer folds into the drag either.
+- **Removing a layer right after a tab switch.** Removing a layer others bind to no longer shows a raw error while the tab's preview is loading. Wait for the preview, then remove it.
+- **Crash recovery brings back master edits.** A layer or variant added to the master before a crash now returns with the restored tab, still marked unsaved, instead of going missing with its value set aside.
+- **No stall after typing on a label with large art.** The recovery copy now stores artwork once, when it changes, instead of re-zipping and rewriting it on every pause in your edits.
+- **Screen readers announce a master that fails to open.** The "Could not open master" message under the master picker used to appear without being read out. It is now announced like the picker's other notes.
+- **Image well messages are fully translated.** In Spanish, French, German and Portuguese, the note after removing an image ended in English ("brings it back"), and the wrong-file message joined the accepted file types with an English "or". Both now follow the app's language.
+- **Choice fields work with a screen reader.** A field that offers choices, or a barcode's Code field with tiers, now announces the option you arrow to before Enter commits it, names its list after the field instead of an internal id, and reads its error message with the field.
+- **Ctrl+K and Ctrl+B work with Caps Lock on.** On Windows and Linux, the command palette and the Layers sidebar shortcuts did nothing while Caps Lock was on.
+- **The preview toolbar no longer runs under the inspector.** With a layer selected, the right end of the toolbar under the preview sat behind the inspector, which hid the update button and, in a narrow window, part of the Can view's sliders. The toolbar now stops at the inspector's edge and scrolls sideways when the window is too narrow to show it all.
+- **Changing Bleed keeps the texture under the label.** After a Bleed change in Settings, the preview and the Can view kept the texture and mask at the old page size until your next edit, leaving a bare strip along the right and bottom edges. They now refit straight away. Exports were always correct.
+
+### Changed
+- **PDF export no longer freezes the app.** PDFs now build in the background, as PSDs do, so the window stays responsive during an export. The exported file is unchanged.
+- **Print PSD export holds up the app less.** Each image now decodes once instead of twice, and the images move to the background build instead of being copied. If the background build dies partway, which should be rare, the export now fails with an error instead of finishing on the main thread. The exported file is unchanged.
+- **Exports read only the fonts a label uses.** An export used to parse every bundled family to measure text. It now parses the label's own families, and the exported file is unchanged.
+- **White Ink for transparent art builds faster.** The plate's solid colour under art with alpha is now laid down in large blocks instead of one byte at a time. The exported file is unchanged.
+- **Smoother zoom and pan.** Zooming and panning the preview no longer redraws the whole editor on every wheel tick and pointer move. The preview, rulers and zoom readout follow the gesture directly; label sharpness catches up a moment after it stops. Moving the pointer over the preview now redraws only the ruler markers. Resizing a layer and dragging a guide no longer re-measure every layer on each pointer move.
+- **Guides stay put when the rulers toggle.** Showing or hiding the rulers no longer leaves guides off the label until the next zoom.
+- **Export Artwork PDF is now Export Label PDF.** With Two-file export on, the File menu and the command palette name the plate "Label", as the View menu and the preview toolbar already do.
+
+## [0.1.119] - 2026-11-12
+
+### Fixed
+- **Opening a label keeps its own art.** A texture, mask or image still loading in a fresh tab no longer replaces the art of a label opened into that tab, and saving no longer writes the wrong art into the file.
+- **Saving from inside a field keeps what you typed.** ⌘S, ⌘E, ⌘W, the menus and closing the window now commit the text in a Style, layer name, variant name or hex box first. Before, the file could keep the old value while the field showed the new one, or the tab could close with no prompt.
+
 ### Changed
 - **Cleaner PSD files.** Text boxes no longer carry invalid bounds, and vector masks record their path components the way Photoshop does. Layers, pixels and shapes are unchanged.
 - **Master picker lines up with the tabs.** On macOS the Master select now sits level with the document tabs beside it.
 - **Add layer is no longer pink.** The button and its menu of layer kinds now match the Changed filter next to it.
 - **A tighter inspector.** X and Y share a row, as do the horizontal and vertical guides; Bind to layer is a link button beside Rotation. The Text box starts one line tall and grows as you type.
 - **Even inspector edges.** Reset badges now sit left of their control, so controls end the same distance from the panel's right edge as the labels start from its left.
+- **Lighter typing and dragging.** A keystroke or a drag now redraws only the inspector rows it changes and leaves the Layers list alone. Zooming and panning no longer re-measure character height.
 
 ## [0.1.118] - 2026-11-04
 

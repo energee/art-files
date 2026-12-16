@@ -9,6 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AssetDropOverlay } from "../src/components/AssetDropOverlay";
 import { FileDrop, FILE_DROP_ATTR } from "../src/components/FileDrop";
+import { setLanguage } from "../src/i18n";
 import { fieldWell, fileDrag, label, pdf, png } from "./dom-drag";
 
 let container: HTMLDivElement;
@@ -187,6 +188,39 @@ it("drops a rejection once a different file is loaded", async () => {
   expect(container.querySelector('[role="alert"]')).toBeNull();
 });
 
+// #783: both messages had an English fragment that never went through t().
+describe("FileDrop messages in another language (#783)", () => {
+  beforeEach(async () => { await act(() => setLanguage("es")); });
+  afterEach(async () => { await act(() => setLanguage("en")); });
+
+  it("translates the whole removed note", () => {
+    const props = { label: "Texture", accept: { "image/png": [".png"] }, onFile: vi.fn(), fileName: "rock.png" };
+    const onClear = vi.fn();
+    act(() => root.render(createElement(FileDrop, { ...props, onClear })));
+    act(() => { (container.querySelector('button[aria-label$="Texture"]:last-of-type') as HTMLButtonElement).click(); });
+    expect(onClear).toHaveBeenCalledOnce();
+    act(() => root.render(createElement(FileDrop, { ...props, onClear, fileName: undefined })));
+    const note = container.querySelector('[role="status"]')!.textContent!;
+    expect(note).toContain("Ctrl+Z lo restaura.");
+    expect(note).not.toContain("brings it back");
+  });
+
+  it("joins the accepted file types in the language's own list form", async () => {
+    const accept = { "image/svg+xml": [".svg"], "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"] };
+    act(() => root.render(createElement(FileDrop, { label: "Image", accept, onFile: vi.fn() })));
+    const well = container.querySelector(`[${FILE_DROP_ATTR}]`)!;
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: [pdf], items: [{ kind: "file", type: pdf.type, getAsFile: () => pdf }] } });
+    await act(async () => {
+      well.dispatchEvent(event);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const alert = container.querySelector('[role="alert"]')!.textContent!;
+    expect(alert).not.toContain(" or ");
+    expect(alert).toContain(".svg, .png, .jpg o .jpeg");
+  });
+});
+
 it.each(["Texture", "Metallic mask", "Image"])(
   "names the %s browse action in empty and loaded states without an interactive drop well",
   (label) => {
@@ -276,4 +310,26 @@ describe("FileDrop remove cue (#426)", () => {
     act(() => root.render(createElement(FileDrop, { ...props, onClear, fileName: undefined })));
     expect(container.querySelector('[role="status"]')!.textContent).toBe("");
   });
+});
+
+// Phone layout, Phase 5 (Task 5.4): a phone has no file drag, so each well's
+// Browse is how a finger loads art. It opens the well's own file input
+// (react-dropzone's, not the File System Access picker), which lists the
+// well's image types. Measured in Task 5.1: every Browse 50x44, chooser opened.
+it("Browse opens the well's own file input, asking for the well's image types", () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const wellRoot = createRoot(host);
+  onTestFinished(() => { act(() => wellRoot.unmount()); host.remove(); });
+  act(() => {
+    wellRoot.render(createElement(FileDrop, {
+      label: "Texture", onFile: vi.fn(),
+      accept: { "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"], "image/webp": [".webp"] },
+    }));
+  });
+  const input = host.querySelector('input[type="file"]') as HTMLInputElement;
+  const click = vi.spyOn(input, "click").mockImplementation(() => {});
+  act(() => { (host.querySelector('button[aria-label="Browse Texture"]') as HTMLButtonElement).click(); });
+  expect(click).toHaveBeenCalledTimes(1);
+  for (const type of ["image/png", ".png", "image/jpeg", ".jpg", "image/webp"]) expect(input.accept).toContain(type);
 });

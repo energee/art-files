@@ -17,6 +17,7 @@
 //
 // Presentational: it reports which promote rows were ticked and lets the
 // caller do the writing (edit.ts's applyPromotions).
+import type { TFunction } from "i18next";
 import { useMemo, useState } from "react";
 import { useTranslation } from "@/i18n";
 import type { MasterChange } from "@/model/edit";
@@ -80,7 +81,7 @@ function listText(from: readonly unknown[], to: readonly unknown[]): string {
  *  model's. Structural rows are a sentence; a property or promote row is a
  *  path and a before/after, set in mono because that is literally what they
  *  are — a key path and its values. */
-function rowText(c: MasterChange, t: (key: string, options?: Record<string, unknown>) => string): React.ReactNode {
+function rowText(c: MasterChange, t: TFunction): React.ReactNode {
   switch (c.kind) {
     case "added": return t("Added to the master");
     case "removed": return t("Removed from the master");
@@ -166,7 +167,7 @@ export function MasterSaveReview(props: {
               : t("Save these changes to the master. Selected overrides go into the {{target}} version.", { target: props.target })}
         </DialogDescription>
         {promotable.length > 1 && (
-          <label className="flex items-center gap-2 text-sm">
+          <label className="flex items-center gap-2 text-sm touch:min-h-tap">
             <Checkbox
               data-row="all"
               checked={allTicked}
@@ -181,7 +182,7 @@ export function MasterSaveReview(props: {
               {g.rows.map((c) => {
                 const row = rowId(c);
                 return c.kind === "promote" ? (
-                  <label key={row} className="mt-1 flex items-center gap-2">
+                  <label key={row} className="mt-1 flex items-center gap-2 touch:min-h-tap">
                     <Checkbox data-row={row} checked={ticked.has(row)} onCheckedChange={() => toggle(row)} />
                     <span className="text-attention-text">{rowText(c, t)}</span>
                   </label>

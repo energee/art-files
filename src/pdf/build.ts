@@ -40,7 +40,7 @@ import {
   type PDFRef,
   type Rotation,
 } from "pdf-lib";
-import fontkit, { type Font } from "@pdf-lib/fontkit";
+import fontkit, { type Font, type TypeFeatures } from "@pdf-lib/fontkit";
 import type { FontFamilyId } from "../fontCatalog";
 import type { Fill } from "../types";
 import { bridgeOffsets } from "../strokes";
@@ -76,6 +76,11 @@ export interface Assets {
   maskPixels?: { data: Uint8ClampedArray; width: number; height: number };
   /** The label's display name for the PDF's document title. */
   title?: string;
+  /** The bleed the build runs at: the app's export snapshot (layout.ts
+   *  withGeometry). Absent, it reads the live layout, which only the CLI
+   *  and tests can rely on, since nothing moves it there. A worker's layout
+   *  never saw Settings, so offThread.ts's PdfJob requires it. */
+  geometry?: L.Geometry;
 }
 
 interface Fonts {
@@ -83,6 +88,9 @@ interface Fonts {
   semibold: PDFFont;
   bold: PDFFont;
   families?: Partial<Record<FontFamilyId, Fonts>>;
+  /** The same faces embedded without ligatures, for letter-spaced runs.
+   *  Present only when the list has one (see newDoc). */
+  tracked?: Fonts;
 }
 
 /** Pinned UTC timestamp for deterministic PDF output — identical input builds byte-identically. */
@@ -286,7 +294,10 @@ async function alphaFootprints(
     const smask = doc.context.lookup(image.ref, PDFStream).dict.get(PDFName.of("SMask"));
     if (!smask) continue;
     const samples = new Uint8Array(image.width * image.height * sample.length);
-    for (let i = 0; i < samples.length; i++) samples[i] = sample[i % sample.length];
+    // Repeat the pixel by doubling the filled prefix: a block copy per step,
+    // not a JS write per byte of a print-size image (#739).
+    samples.set(sample);
+    for (let filled = sample.length; filled < samples.length; filled *= 2) samples.copyWithin(filled, 0, filled);
     out.set(r.asset, doc.context.register(doc.context.flateStream(samples, {
       Type: "XObject", Subtype: "Image", Width: image.width, Height: image.height,
       ColorSpace: colorSpace, BitsPerComponent: 8, SMask: smask,
@@ -310,8 +321,9 @@ function drawItems(
   mode: Mode,
   footprints: Footprints = new Map(),
 ) {
-  const faceFont = (f: Face, family?: FontFamilyId) => {
-    const selected = family ? fonts.families?.[family] : fonts;
+  const faceFont = (f: Face, family?: FontFamilyId, tracked = false) => {
+    const set = tracked ? fonts.tracked! : fonts;
+    const selected = family ? set.families?.[family] : set;
     if (!selected) throw new Error(`Missing PDF font family: ${family}`);
     return selected[f];
   };
@@ -323,7 +335,7 @@ function drawItems(
       : null;
     withTracking(page, r.tracking || undefined, () =>
       strokedText(page, stroke, r.text, {
-        x: r.x, y: y(r.y), size: r.size, font: faceFont(r.face, r.fontFamily), color,
+        x: r.x, y: y(r.y), size: r.size, font: faceFont(r.face, r.fontFamily, !!r.tracking), color,
         ...(r.rotated ? { rotate: degrees(90) } : {}),
       }));
   };
@@ -368,12 +380,15 @@ function drawItems(
 
 /** A family's three faces embedded into `doc`, in face order (sequential,
  *  so the document's object order stays deterministic). Subsetting changes
- *  only what the file carries, never a glyph's width. */
-async function embedFaces(doc: PDFDocument, pack: Assets["fonts"], subset = false): Promise<Record<Face, PDFFont>> {
+ *  only what the file carries, never a glyph's width. `features` are the
+ *  OpenType features the embedded font shapes with (newDoc turns `liga` off). */
+async function embedFaces(
+  doc: PDFDocument, pack: Assets["fonts"], subset = false, features?: TypeFeatures,
+): Promise<Record<Face, PDFFont>> {
   return {
-    regular: await doc.embedFont(pack.regular, { subset }),
-    semibold: await doc.embedFont(pack.semibold, { subset }),
-    bold: await doc.embedFont(pack.bold, { subset }),
+    regular: await doc.embedFont(pack.regular, { subset, features }),
+    semibold: await doc.embedFont(pack.semibold, { subset, features }),
+    bold: await doc.embedFont(pack.bold, { subset, features }),
   };
 }
 
@@ -382,7 +397,9 @@ async function embedFaces(doc: PDFDocument, pack: Assets["fonts"], subset = fals
  *  and emits no kerning, so a kerned measure (canvas measureText's default)
  *  plans a kern-table family like Barlow Condensed up to ~8% short of the
  *  ink it prints (#86). A run with no family measures in `fallback`'s faces.
- *  Unsupported glyphs stop the export before any files are written. Shared by the App export and the CLI. */
+ *  Unsupported glyphs stop the export before any files are written, naming
+ *  the face by its full name. Packs may be bundled or imported families
+ *  (loadFonts serves both). Shared by the App export and the CLI. */
 export async function pdfMeasureFace(
   packs: Partial<Record<FontFamilyId, Assets["fonts"]>>,
   fallback: FontFamilyId,
@@ -391,10 +408,18 @@ export async function pdfMeasureFace(
   doc.registerFontkit(fontkit);
   const embedded: Partial<Record<FontFamilyId, Record<Face, PDFFont>>> = {};
   const coverage = new Map<PDFFont, Set<number>>();
+  const bytesOf = new Map<PDFFont, Uint8Array>();
   for (const [id, pack] of Object.entries(packs) as [FontFamilyId, Assets["fonts"]][]) {
     embedded[id] = await embedFaces(doc, pack);
-    for (const font of Object.values(embedded[id]!)) coverage.set(font, new Set(font.getCharacterSet()));
+    for (const [face, font] of Object.entries(embedded[id]!) as [Face, PDFFont][]) {
+      coverage.set(font, new Set(font.getCharacterSet()));
+      bytesOf.set(font, pack[face]);
+    }
   }
+  // The face's full name ("Poppins Bold", "SVN-Poppins Bold"), not pdf-lib's
+  // PostScript name ("Poppins-Bold"): the name a person picked. Parsed only
+  // when an export is about to stop.
+  const faceName = (font: PDFFont) => openFont(bytesOf.get(font)!).fullName ?? font.name;
   if (!embedded[fallback]) throw new Error(`Missing measure font family: ${fallback}`);
   return (text, size, face, family) => {
     const selected = embedded[family ?? fallback];
@@ -405,31 +430,51 @@ export async function pdfMeasureFace(
     // glyph by fontkit, so they are never missing.
     const missing = [...new Set([...text].filter((ch) =>
       !VARIATION_SELECTOR.test(ch) && !supported.has(ch.codePointAt(0)!)).map((ch) => ch.codePointAt(0)!))];
-    if (missing.length) throw new Error(`Cannot print ${describeCodepoints(missing)} in ${font.name}. Replace these characters or choose a font that supports them.`);
+    if (missing.length) throw new Error(`Cannot print ${describeCodepoints(missing)} in ${faceName(font)}. Replace these characters or choose a font that supports them.`);
     return font.widthOfTextAtSize(text, size);
   };
 }
 
-async function newDoc(assets: Assets): Promise<{ doc: PDFDocument; page: PDFPage; fonts: Fonts }> {
+/** Run one synchronous stretch of a build at `assets.geometry`. Every layout
+ *  read in this file sits inside one: the awaits between stretches are where
+ *  the live layout can move (#688). */
+const atGeometry = <T>(assets: Assets, read: () => T): T =>
+  assets.geometry ? L.withGeometry(assets.geometry, read) : read();
+
+async function newDoc(assets: Assets, items: readonly PlacedLayer[]): Promise<{ doc: PDFDocument; page: PDFPage; fonts: Fonts }> {
   const doc = await PDFDocument.create();
   doc.setCreationDate(PDF_EPOCH);
   doc.setModificationDate(PDF_EPOCH);
   doc.registerFontkit(fontkit);
-  const embed = (bytes: Assets["fonts"]): Promise<Fonts> => embedFaces(doc, bytes, true);
-  const fonts = await embed(assets.fonts);
-  for (const [family, bytes] of Object.entries(assets.fontFamilies ?? {})) {
-    (fonts.families ??= {})[family as FontFamilyId] = bytes === assets.fonts ? fonts : await embed(bytes);
-  }
+  const embedAll = async (features?: TypeFeatures): Promise<Fonts> => {
+    const embed = (bytes: Assets["fonts"]): Promise<Fonts> => embedFaces(doc, bytes, true, features);
+    const fonts = await embed(assets.fonts);
+    for (const [family, bytes] of Object.entries(assets.fontFamilies ?? {})) {
+      if (!bytes) continue;
+      (fonts.families ??= {})[family as FontFamilyId] = bytes === assets.fonts ? fonts : await embed(bytes);
+    }
+    return fonts;
+  };
+  const fonts = await embedAll();
+  // The plan charges letter spacing per character, but Tc adds it per shown
+  // glyph, so a ligature (Barlow's f_f_i) would print a tracked run short
+  // (#776). Tracked runs draw from a second, ligature-free embed, as the
+  // canvas preview does under letterSpacing. Embedded only when a run needs
+  // it, so an untracked label's bytes are unchanged.
+  if (items.some((r) => r.kind === "text" && r.tracking)) fonts.tracked = await embedAll({ liga: false });
   // Provenance for the printer's preflight: the release version, never a
   // build time, so identical input still builds identical bytes.
-  doc.setProducer(`Label Lab ${version}`);
-  const page = doc.addPage([L.PAGE.w, L.PAGE.h]);
-  // Printer boxes: the 8x5in die (ART, the trim inside the bleed) and the
-  // whole page as the bleed. Without them, RIPs and preflight tools assume
-  // trim = page. ART is inset equally on all sides, so its top-left y is
-  // also its bottom-left y.
-  page.setBleedBox(0, 0, L.PAGE.w, L.PAGE.h);
-  page.setTrimBox(L.ART.x, L.ART.y, L.ART.w, L.ART.h);
+  doc.setProducer(`Captiva ${version}`);
+  const page = atGeometry(assets, () => {
+    const added = doc.addPage([L.PAGE.w, L.PAGE.h]);
+    // Printer boxes: the 8x5in die (ART, the trim inside the bleed) and the
+    // whole page as the bleed. Without them, RIPs and preflight tools assume
+    // trim = page. ART is inset equally on all sides, so its top-left y is
+    // also its bottom-left y.
+    added.setBleedBox(0, 0, L.PAGE.w, L.PAGE.h);
+    added.setTrimBox(L.ART.x, L.ART.y, L.ART.w, L.ART.h);
+    return added;
+  });
   // Round every stroke join and cap for the whole page. pdf-lib has no
   // per-draw option for this, so it goes in as a graphics-state operator up
   // front; PDF's default is a MITER join, which shoots long spikes off any
@@ -471,10 +516,12 @@ const hasPage = (items: readonly PlacedLayer[], embedded: Embedded, role: Placed
  *  every element in list order. Without a background the elements sit on
  *  bare stock, which is what the preview shows before a texture is dropped. */
 export async function buildArtPdf(items: readonly PlacedLayer[], assets: Assets): Promise<Uint8Array> {
-  const { doc, page, fonts } = await newDoc(assets);
+  const { doc, page, fonts } = await newDoc(assets, items);
   const embedded = await embedRasters(doc, items, assets, "art");
-  shiftForBleed(page);
-  drawItems(page, fonts, items, embedded, "art");
+  atGeometry(assets, () => {
+    shiftForBleed(page);
+    drawItems(page, fonts, items, embedded, "art");
+  });
   doc.setTitle(`${assets.title ?? "Label"} label art`);
   return doc.save();
 }
@@ -486,15 +533,19 @@ export async function buildArtPdf(items: readonly PlacedLayer[], assets: Assets)
  *  ink on top. The flood MUST land before the elements so metallic knockouts
  *  still win on top of it. */
 export async function buildMaskPdf(items: readonly PlacedLayer[], assets: Assets): Promise<Uint8Array> {
-  const { doc, page, fonts } = await newDoc(assets);
+  const { doc, page, fonts } = await newDoc(assets, items);
   const embedded = await embedRasters(doc, items, assets, "mask");
-  page.drawRectangle({ x: 0, y: 0, width: L.PAGE.w, height: L.PAGE.h, color: rgb(1, 1, 1) });
-  if (!hasPage(items, embedded, "mask"))
-    page.drawRectangle({ x: 0, y: 0, width: L.PAGE.w, height: L.PAGE.h, color: toRgb(L.COLORS.maskBlue) });
+  atGeometry(assets, () => {
+    page.drawRectangle({ x: 0, y: 0, width: L.PAGE.w, height: L.PAGE.h, color: rgb(1, 1, 1) });
+    if (!hasPage(items, embedded, "mask"))
+      page.drawRectangle({ x: 0, y: 0, width: L.PAGE.w, height: L.PAGE.h, color: toRgb(L.COLORS.maskBlue) });
+  });
   const blue = [L.COLORS.maskBlue.r, L.COLORS.maskBlue.g, L.COLORS.maskBlue.b].map((c) => Math.round(c * 255));
   const footprints = await alphaFootprints(doc, items, embedded, PDFName.of("DeviceRGB"), blue);
-  shiftForBleed(page);
-  drawItems(page, fonts, items, embedded, "mask", footprints);
+  atGeometry(assets, () => {
+    shiftForBleed(page);
+    drawItems(page, fonts, items, embedded, "mask", footprints);
+  });
   doc.setTitle(`${assets.title ?? "Label"} white-ink layer`);
   return doc.save();
 }
@@ -575,10 +626,12 @@ function drawWhiteInk(
 /** One print file: unchanged art followed by an outlined, overprinting White
  *  Ink OCG. Colour-profile embedding and PDF/X certification are deferred. */
 export async function buildPrintPdf(items: readonly PlacedLayer[], assets: Assets): Promise<Uint8Array> {
-  const { doc, page, fonts } = await newDoc(assets);
+  const { doc, page, fonts } = await newDoc(assets, items);
   const embedded = await embedRasters(doc, items, assets, "art");
-  shiftForBleed(page);
-  drawItems(page, fonts, items, embedded, "art");
+  atGeometry(assets, () => {
+    shiftForBleed(page);
+    drawItems(page, fonts, items, embedded, "art");
+  });
   const white = registerWhiteInk(doc, page);
   const uploaded = items.some((r) => r.kind === "page" && r.role === "mask" && assets.images?.[r.asset]);
   let mask: PDFRef | undefined;
@@ -589,7 +642,7 @@ export async function buildPrintPdf(items: readonly PlacedLayer[], assets: Asset
   }
   const footprints = await alphaFootprints(doc, items, embedded, whiteInkColorSpace(doc), [255]);
   page.pushOperators(...white.begin);
-  drawWhiteInk(page, items, assets, embedded, mask, footprints);
+  atGeometry(assets, () => drawWhiteInk(page, items, assets, embedded, mask, footprints));
   page.pushOperators(...white.end);
   doc.setTitle(`${assets.title ?? "Label"} label`);
   return doc.save({ objectsPerTick: Infinity });

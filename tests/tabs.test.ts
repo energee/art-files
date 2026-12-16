@@ -33,6 +33,28 @@ describe("tab transitions", () => {
     expect(s.tabs[0].title).toBe("Untitled");
   });
 
+  test("recent holds the last two hidden tabs shown, newest first", () => {
+    const one = initialTabs();
+    expect(one.recent).toEqual([]);
+    const two = addTab(one);
+    expect(two.recent).toEqual([1]);
+    const three = addTab(two);
+    expect(three.recent).toEqual([2, 1]);
+    const four = addTab(three);
+    expect(four.recent).toEqual([3, 2]); // tab 1 falls off the bound
+    // Coming forward leaves the list; the tab it replaces goes to the front.
+    expect(activateTab(four, 2).recent).toEqual([4, 3]);
+    // Re-activating the front tab is no switch, so it can't evict a kept one.
+    expect(activateTab(four, four.active)).toBe(four);
+  });
+
+  test("closing a tab frees its recent slot, and the tab taking over leaves it", () => {
+    const s = addTab(addTab(initialTabs())); // active 3, recent [2, 1]
+    expect(closeTab(s, 1).recent).toEqual([2]);
+    // Closing the active 3 brings 2 forward (left neighbor, 3 was last).
+    expect(closeTab(s, 3)).toMatchObject({ active: 2, recent: [1] });
+  });
+
   test("addTab appends and activates, ids never repeat", () => {
     let s = initialTabs();
     const first = s.active;

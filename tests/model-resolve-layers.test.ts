@@ -122,6 +122,26 @@ describe("resolveLayers", () => {
     expect(byId<BarcodeLayer>(r.layers, "barcode").value).toBe("850051366224");
   });
 
+  it.each(["number", "code"] as const)("a hidden %s input keeps its invalid value without blocking export", (input) => {
+    const master = lolevMaster();
+    const abv = byId<TextLayer>(master.layers, "abv");
+    abv.input = input;
+    abv.symbology = "upc-a";
+    const values = { abv: "not valid" };
+    for (const source of ["master", "variant", "label"] as const) {
+      abv.enabled = source !== "master";
+      master.variants.push({ id: "hidden", name: "Hidden", layers: { abv: { enabled: false } } });
+      const variants = source === "variant" ? ["hidden"] : [];
+      const overrides = source === "label" ? { abv: { enabled: false } } : undefined;
+      const hidden = resolveLayers(master, variants, values, overrides, { keepDisabled: true });
+      expect(hidden.errors).toEqual({});
+      expect(byId<TextLayer>(hidden.layers, "abv").lines[0].text).toBe("not valid");
+      expect(resolveLayers(master, variants, values, overrides).layers.some((l) => l.id === "abv")).toBe(false);
+      expect(resolveLayers(master, variants, values, { abv: { enabled: true } }).errors.abv).toBeTruthy();
+      master.variants.pop();
+    }
+  });
+
   it("a wrong-shaped value is an error", () => {
     const r = resolveLayers(lolevMaster(), ["collab"], { name: 5 as never, collabLeft: [line("x")] });
     expect(r.errors.name).toMatch(/text/i);
@@ -174,6 +194,12 @@ describe("resolveLayers", () => {
     const r = resolveLayers(lolevMaster(), [], { name: [line("Hops\tCitra\u0001")] }, { qr: { value: "{name}" } });
     expect(byId<TextLayer>(r.layers, "name").lines.map((l) => l.text)).toEqual(["Hops Citra"]);
     expect(byId<QrLayer>(r.layers, "qr").value).toBe("HOPS CITRA"); // name draws uppercase
+  });
+
+  it("a decomposed and a composed spelling of one name give the same {name|slug} (#788)", () => {
+    const qr = (name: string) =>
+      byId<QrLayer>(resolveLayers(lolevMaster(), [], { name: [line(name)] }).layers, "qr").value;
+    expect(qr("Cafe\u0301 Ole\u0301")).toBe(qr("Caf\u00e9 Ol\u00e9"));
   });
 
   it("keeps the unexpanded template in `format` so an editor never round-trips the expansion", () => {

@@ -56,8 +56,9 @@ function baseProps(over: Partial<LayerListProps> = {}): LayerListProps {
     onReorder: vi.fn(),
     onAdd: vi.fn(),
     onRemove: vi.fn(),
-    changedOnly: false,
-    onChangedOnly: vi.fn(),
+    onReset: vi.fn(),
+    selecting: false,
+    onStartSelecting: vi.fn(),
     ...over,
   };
 }
@@ -102,11 +103,18 @@ describe("LayerList", () => {
     expect(container.textContent).not.toContain("Document");
   });
 
-  it("Changed hides every row this label has not touched", () => {
-    const base = baseProps();
-    const rows = base.rows.map((r) => (r.layer.id === "name" ? { ...r, changed: true } : r));
-    render({ ...base, rows, changedOnly: true });
-    expect(rowIds()).toEqual(["name"]);
+  // The list is for building a label: it does not report what the label
+  // changed from its master (that is the Save Master review's job).
+  it("carries no changed or variant-override mark, and no Changed filter", () => {
+    const collab = { id: "collab", name: "Collab", enabled: true };
+    const props = baseProps();
+    props.rows = props.rows.map((r) =>
+      r.layer.id === "logo" ? { ...r, variantOverridden: collab }
+        : r.layer.id === "name" ? { ...r, overridden: true } : r);
+    render(props);
+    expect(container.querySelectorAll('[role="img"]')).toHaveLength(0);
+    const header = container.querySelector('[data-slot="sidebar-group-label"]')!;
+    expect(Array.from(header.querySelectorAll("button")).map((b) => b.textContent?.trim())).toEqual(["Add layer"]);
   });
 
   it("the power switch reports onToggle enabled, and a disabled layer renders dimmed", () => {
@@ -147,22 +155,27 @@ describe("LayerList", () => {
     expect(button.className).not.toMatch(/active:text-sidebar-accent-foreground/);
   });
 
-  it("keeps keyboard focus on the lock through locking and unlocking", () => {
+  // A lock is a state mark: only a locked row shows one. Locking is in the
+  // row menu and the inspector header.
+  it("shows a lock only on a locked row; clicking it unlocks and keeps focus on the row", () => {
     const props = baseProps();
-    props.onToggle = (id, prop, value) => {
+    props.rows = props.rows.map((row) => row.layer.id === "wordmark"
+      ? { ...row, layer: { ...row.layer, locked: true } } : row.layer.id === "name"
+        ? { ...row, layer: { ...row.layer, locked: false } } : row);
+    props.onToggle = vi.fn((id, prop, value) => {
       props.rows = props.rows.map((row) => row.layer.id === id
         ? { ...row, layer: { ...row.layer, [prop]: value } } : row);
       render(props);
-    };
+    });
     render(props);
+    expect(byLabel("Name: locked")).toBeNull();
     const lock = byLabel("Brand: locked");
+    expect(lock.getAttribute("aria-pressed")).toBe("true");
     lock.focus();
     click(lock);
-    expect(byLabel("Brand: locked").getAttribute("aria-pressed")).toBe("true");
-    expect(document.activeElement).toBe(lock);
-    click(lock);
-    expect(byLabel("Brand: locked").getAttribute("aria-pressed")).toBe("false");
-    expect(document.activeElement).toBe(lock);
+    expect(props.onToggle).toHaveBeenCalledWith("wordmark", "locked", false);
+    expect(byLabel("Brand: locked")).toBeNull();
+    expect(document.activeElement).toBe(rowFor("wordmark").querySelector('[data-slot="sidebar-menu-button"]'));
     expect(props.onSelect).not.toHaveBeenCalled();
   });
 
@@ -255,6 +268,7 @@ describe("LayerList", () => {
     dblclick(nameSpan);
     const input = rowFor("wordmark").querySelector('input[aria-label="Rename Brand"]') as HTMLInputElement;
     expect(input).not.toBeNull();
+    expect(input.matches("[data-draft]")).toBe(true); // commitFieldDraft can reach it (#684)
     input.value = "Renamed";
     keydown(input, "Enter");
     expect(props.onRename).toHaveBeenCalledWith("wordmark", "Renamed");
@@ -302,30 +316,12 @@ describe("LayerList", () => {
     expect(props.onAdd).toHaveBeenCalledWith("text");
   });
 
-  it("the selected row's Remove button calls onRemove", () => {
-    const props = render(baseProps({ selected: ["wordmark"] }));
-    click(byLabel("Brand: remove"));
-    expect(props.onRemove).toHaveBeenCalledWith("wordmark");
-    expect(props.onSelect).not.toHaveBeenCalled();
-  });
-
-  it("colours Remove destructive, not a solid fill (docs/plans/template-switch.md, Task 3)", () => {
-    render(baseProps({ selected: ["wordmark"] }));
-    expect(byLabel("Brand: remove").className).toContain("hover:text-destructive-text");
-  });
-
-  it("colours the overridden/changed marks info, not primary (docs/plans/template-switch.md, Task 3)", () => {
-    const collab = { id: "collab", name: "Collab", enabled: true };
-    const props = baseProps();
-    props.rows = props.rows.map((r) =>
-      r.layer.id === "logo" ? { ...r, variantOverridden: collab }
-        : r.layer.id === "name" ? { ...r, changed: true } : r);
-    render(props);
-    const marks = Array.from(container.querySelectorAll('[role="img"]')) as HTMLElement[];
-    const overridden = marks.find((el) => el.getAttribute("aria-label") === "Collab changes this layer")!;
-    const changed = marks.find((el) => el.getAttribute("aria-label") === "Changed in this label")!;
-    expect(overridden.className).toContain("text-info-text");
-    expect(changed.className).toContain("text-info-text");
+  // Remove is one button for the whole selection, in the inspector header
+  // (plus Delete and the row menu), not a trash on every selected row.
+  it("has no Remove button on a selected row", () => {
+    render(baseProps({ selected: ["wordmark", "name"] }));
+    expect(byLabel("Brand: remove")).toBeNull();
+    expect(container.querySelector('[aria-label$=": remove"]')).toBeNull();
   });
 
   // Message-toasts row 13: with the header pill gone, the invalid layer's row
@@ -447,41 +443,25 @@ describe("LayerList", () => {
     expect(props.onReorder).toHaveBeenCalledTimes(2);
   });
 
-  it("header chips: Changed and one toggle per variant", () => {
-    const props = render(baseProps());
-    const filter = Array.from(container.querySelectorAll("button"))
-      .find((b) => b.textContent?.trim() === "Changed")!;
-    expect(filter.getAttribute("aria-pressed")).toBe("false");
-    click(filter);
-    expect(props.onChangedOnly).toHaveBeenCalledWith(true);
-
-    // The variant chips are gone: the master Select names the version, and
-    // what it names is what the canvas draws.
+  it("has no variant chips in the header", () => {
+    render(baseProps());
+    // The master Select names the version, and what it names is what the
+    // canvas draws.
     expect(byLabel("Collab variant")).toBeNull();
   });
 
   it("every interactive control has an accessible name (a11y lens)", () => {
-    // A selected row shows the most controls (reorder arrows included); a row
-    // a variant changes and one this label changed add their two marks.
     const props = baseProps({ selected: ["wordmark"] });
-    const collab = { id: "collab", name: "Collab", enabled: true };
-    props.rows = props.rows.map((r) =>
-      r.layer.id === "logo" ? { ...r, variantOverridden: collab }
-        : r.layer.id === "name" ? { ...r, changed: true } : r);
     render(props);
-    const controls = Array.from(container.querySelectorAll('button, input, [role="img"]'));
+    // aria-hidden ones (the touch grip) are outside the accessibility tree.
+    const controls = Array.from(container.querySelectorAll(
+      'button:not([aria-hidden="true"]), input, [role="img"]'));
     expect(controls.length).toBeGreaterThan(20);
     for (const el of controls) {
       const name = el.getAttribute("aria-label") ?? el.getAttribute("aria-labelledby")
         ?? el.textContent?.trim();
       expect(name, `${el.tagName} ${el.className}`).toBeTruthy();
     }
-    // The two provenance marks name their source; the old single dot claimed
-    // "Overridden by a variant" for a label edit too.
-    const marks = Array.from(container.querySelectorAll('[role="img"]'))
-      .map((el) => el.getAttribute("aria-label"));
-    expect(marks).toContain("Collab changes this layer");
-    expect(marks).toContain("Changed in this label");
   });
 });
 
@@ -489,11 +469,8 @@ describe("sidebar UX pass (docs/plans/sidebar-ux.md)", () => {
   const rowBox = (id: string) => rowFor(id).firstElementChild as HTMLElement;
 
 
-  it("puts the Changed filter in the Layers header and drops the multi-select hint", () => {
+  it("keeps the multi-select hint out of the list", () => {
     render(baseProps({ selected: ["name"] }));
-    const header = container.querySelector('[data-slot="sidebar-group-label"]')!;
-    expect(Array.from(header.querySelectorAll("button")).map((b) => b.textContent?.trim()))
-      .toContain("Changed");
     expect(container.textContent).not.toMatch(/click for a range|Shift-click/);
   });
 
@@ -513,15 +490,121 @@ describe("sidebar UX pass (docs/plans/sidebar-ux.md)", () => {
   });
 
 
-  it("opens Rename / Remove on right-click", async () => {
+  const rightClick = (id: string) => act(async () => {
+    rowBox(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
+    await Promise.resolve();
+  });
+  const menuItems = () => Array.from(document.querySelectorAll('[role="menuitem"]'))
+    .map((el) => el.textContent?.trim());
+  const pick = (text: string) => act(async () => {
+    Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find((el) => el.textContent?.trim().startsWith(text))!.click();
+    await Promise.resolve();
+  });
+
+  // The row menu is the complete list of what you can do to a layer.
+  it("right-click selects the row and lists every layer action", async () => {
     const props = render(baseProps());
-    await act(async () => {
-      rowBox("wordmark").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
-      await Promise.resolve();
-    });
-    expect(menuItem("Rename")).toBeDefined();
-    await act(async () => { menuItem("Remove").click(); await Promise.resolve(); });
+    await rightClick("wordmark");
+    expect(props.onSelect).toHaveBeenCalledWith("wordmark", {});
+    expect(menuItems()).toEqual([
+      "Rename", "Hide", "Lock", "Bring Forward⌥↑", "Send Backward⌥↓", "Reset to Master", "Remove⌫",
+    ]);
+    await pick("Remove");
     expect(props.onRemove).toHaveBeenCalledWith("wordmark");
+  });
+
+  it("keeps a mouse's row menu without Select", async () => {
+    render(baseProps());
+    await rightClick("wordmark");
+    expect(menuItems()).not.toContain("Select");
+  });
+
+  it("right-click selects through the menu's opening, as a long-press does", async () => {
+    const props = render(baseProps());
+    await rightClick("wordmark");
+    expect(props.onSelect).toHaveBeenCalledTimes(1);
+    expect(props.onSelect).toHaveBeenCalledWith("wordmark", {});
+  });
+
+  // Pins the outcome only: the real-browser failures (the closing menu's
+  // focus return taking the box) don't happen in happy-dom; the CDP probe
+  // in .agents/mockups/phone-touch-paths/ measures them.
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+  /** Picks Rename as a pointer does: it reaches the item before it presses.
+   *  A bare click() would make it the active item there and then, which
+   *  focuses it a frame later. movementX: Base UI ignores a WebKit mousemove
+   *  that does not move. */
+  const pickRename = async () => {
+    const item = menuItem("Rename");
+    for (const type of ["pointerover", "pointerenter", "pointermove", "mousemove"])
+      act(() => { item.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse", movementX: 1 })); });
+    await settle();
+    await pick("Rename");
+    await settle();
+  };
+  it("Rename from the menu leaves a focused rename box once the menu has closed", async () => {
+    render(baseProps({ selected: ["barcode"] }));
+    await rightClick("barcode");
+    await pickRename();
+    const input = rowFor("barcode").querySelector('input[aria-label="Rename Barcode"]');
+    expect(input).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+  });
+
+  // Every close but Rename's returns focus to the row: a "Rename was picked"
+  // mark that outlived its close would leave focus nowhere on the next.
+  it("after a rename, the next close of the menu returns focus to the row's name", async () => {
+    render(baseProps({ selected: ["barcode"] }));
+    await rightClick("barcode");
+    await pickRename();
+    keydown(rowFor("barcode").querySelector("input")!, "Enter");
+    // A right-click's press focuses the name first, as in a browser.
+    const name = rowFor("barcode").querySelector<HTMLElement>('[data-slot="sidebar-menu-button"]')!;
+    act(() => name.focus());
+    await rightClick("barcode");
+    await settle();
+    keydown(document.activeElement!, "Escape");
+    await settle();
+    expect(menuItem("Hide")).toBeUndefined();
+    expect(document.activeElement).toBe(name);
+  });
+
+  it("the row menu hides, locks, reorders and resets", async () => {
+    const base = baseProps({ selected: ["name"] });
+    const props = render({ ...base, rows: base.rows.map((r) =>
+      r.layer.id === "name" ? { layer: { ...r.layer, locked: false }, overridden: true } : r) });
+    await rightClick("name");
+    await pick("Hide");
+    expect(props.onToggle).toHaveBeenLastCalledWith("name", "enabled", false);
+    await rightClick("name");
+    await pick("Lock");
+    expect(props.onToggle).toHaveBeenLastCalledWith("name", "locked", true);
+    await rightClick("name");
+    await pick("Bring Forward");
+    expect(props.onReorder).toHaveBeenLastCalledWith("name", 1);
+    await rightClick("name");
+    await pick("Reset to Master");
+    expect(props.onReset).toHaveBeenCalledWith("name");
+  });
+
+  it("Reset to Master is off for a layer this label has not restyled", async () => {
+    const props = render(baseProps({ selected: ["name"] }));
+    await rightClick("name");
+    const reset = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find((el) => el.textContent?.trim() === "Reset to Master")!;
+    expect(reset.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => { reset.click(); await Promise.resolve(); });
+    expect(props.onReset).not.toHaveBeenCalled();
+  });
+
+  // A right-click inside a multi-selection keeps it, and a name is one
+  // layer's, so Rename is not offered.
+  it("right-click on one of several selected rows keeps the selection and offers no Rename", async () => {
+    const props = render(baseProps({ selected: ["wordmark", "name"] }));
+    await rightClick("name");
+    expect(props.onSelect).not.toHaveBeenCalled();
+    expect(menuItems()).not.toContain("Rename");
   });
 
   // Light theme: muted on primary/20 is 4.29:1, under #440's 4.5:1 floor.
@@ -533,19 +616,6 @@ describe("sidebar UX pass (docs/plans/sidebar-ux.md)", () => {
     expect(rowBox("wordmark").className).toContain("hover:bg-sidebar-primary/15");
     expect(rowBox("wordmark").className).not.toContain("hover:bg-sidebar-primary/20");
     expect(rowBox("name").className).toContain("hover:bg-sidebar-primary/20");
-  });
-
-  it("the Remove button hands focus on like the Delete key, not to the page", async () => {
-    const { rows } = lolevRows();
-    const two = rows.slice(0, 2);
-    const props = baseProps({ rows: two, selected: [two[1].layer.id] });
-    props.onRemove = vi.fn(() => render({ ...props, rows: [two[0]], selected: [] }));
-    render(props);
-    const remove = byLabel(`${two[1].layer.name}: remove`);
-    remove.focus();
-    click(remove);
-    await act(async () => { await Promise.resolve(); });
-    expect(document.activeElement).toBe(rowFor(two[0].layer.id).querySelector('[data-slot="sidebar-menu-button"]'));
   });
 
   it("right-click in the rename field keeps editing; no row menu opens over it", async () => {
@@ -584,6 +654,42 @@ it("measures repeated pointer moves over the same drop position", () => {
     // (Base UI 1.8 adds one); the guard is one top-level commit per position.
     expect(commits.mock.calls.filter((c) => c[1] !== "nested-update").length).toBe(1);
   } finally { vi.restoreAllMocks(); }
+});
+
+// A drag or scrub re-resolves every layer per move: the list must sit out
+// whatever its rows do not draw, and take everything they do.
+describe("what re-renders the list (#716)", () => {
+  const { compare } = LayerList as unknown as { compare: (a: LayerListProps, b: LayerListProps) => boolean };
+  const props = baseProps();
+  const target = props.rows.find((row) => row.layer.kind === "text" && !row.layer.locked);
+  const editing = (change: (row: LayerRow) => LayerRow) =>
+    ({ ...props, rows: props.rows.map((row) => (row === target ? change(row) : { ...row, layer: { ...row.layer } })) });
+  const layer = (over: object) => (row: LayerRow) => ({ ...row, layer: { ...row.layer, ...over } as Layer });
+
+  it.each([
+    ["position", { x: 12, y: 34 }], ["guide", { guideX: "left", anchor: "left" }], ["size", { size: 99, w: 99 }],
+    ["style", { style: { fill: "#123456", layer: "white" } }], ["content", { lines: [], value: "1" }],
+  ])("skips a change to the layer's %s", (_name, over) => {
+    expect(compare(props, editing(layer(over)))).toBe(true);
+  });
+
+  const chip: VariantChip = { id: "collab", name: "Collab", enabled: true };
+  it.each<[string, (row: LayerRow) => LayerRow]>([
+    ["name", layer({ name: "Renamed" })], ["power", layer({ enabled: false })], ["lock", layer({ locked: true })],
+    ["kind", layer({ kind: "qr" })], ["role", layer({ kind: "image", role: "mask" })],
+    ["variant chip", (row) => ({ ...row, variant: chip })],
+    ["variant override", (row) => ({ ...row, variantOverridden: chip })],
+    ["label override", (row) => ({ ...row, overridden: true })],
+  ])("redraws for the row's %s", (_name, change) => {
+    expect(compare(props, editing(change))).toBe(false);
+  });
+
+  it("redraws when a chip's own state or the order changes", () => {
+    const on = { ...props, rows: props.rows.map((row) => ({ ...row, variant: chip })) };
+    const off = { ...props, rows: on.rows.map((row) => ({ ...row, variant: { ...chip, enabled: false } })) };
+    expect(compare(on, off)).toBe(false);
+    expect(compare(props, { ...props, rows: props.rows.slice().reverse() })).toBe(false);
+  });
 });
 
 describe("ownership vs override", () => {
@@ -636,4 +742,199 @@ it("announces each of two identical reorders", () => {
   expect(first).toContain("moved forward");
   expect(status.textContent).toContain("moved forward");
   expect(status.textContent).not.toBe(first);
+});
+
+describe("on a touch screen", () => {
+  const realMatchMedia = window.matchMedia.bind(window);
+  beforeEach(() => {
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      (q: string) => realMatchMedia(q === "(pointer: coarse)" ? "(min-width: 0px)" : q));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  const nameButton = (id: string) => rowFor(id).querySelector('[data-slot="sidebar-menu-button"]') as HTMLButtonElement;
+  /** One finger's touch event; touchend lifts it. Base UI reads `touches`. */
+  const finger = (el: Element, type: "touchstart" | "touchmove" | "touchend", x = 40, y = 40) => act(() => {
+    const e = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(e, "touches", { value: type === "touchend" ? [] : [{ clientX: x, clientY: y }] });
+    el.dispatchEvent(e);
+  });
+  const wait = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); await Promise.resolve(); });
+  const press = (el: Element, type: string, y: number, pointerType = "touch") => act(() => {
+    el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, clientX: 40, clientY: y, pointerType }));
+  });
+  const menuItems = () => Array.from(document.querySelectorAll('[role="menuitem"]')).map((el) => el.textContent?.trim());
+
+  it("a long-press on a row selects it and opens its menu", async () => {
+    const props = render(baseProps());
+    finger(nameButton("wordmark"), "touchstart");
+    await wait(499);
+    expect(menuItems()).toEqual([]);
+    await wait(1);
+    expect(props.onSelect).toHaveBeenCalledWith("wordmark", {});
+    expect(menuItems()).toContain("Rename");
+  });
+
+  // Review Focus 2
+  it("a finger that moves 11px before the long-press delay opens no menu", async () => {
+    const props = render(baseProps());
+    finger(nameButton("wordmark"), "touchstart", 40, 40);
+    finger(nameButton("wordmark"), "touchmove", 40, 51);
+    await wait(600);
+    expect(menuItems()).toEqual([]);
+    expect(props.onSelect).not.toHaveBeenCalled();
+  });
+
+  // Review Focus 1
+  it("a long-press held then dragged opens the menu and reorders nothing", async () => {
+    const props = render(baseProps());
+    const name = nameButton("wordmark");
+    name.setPointerCapture = vi.fn();
+    press(name, "pointerdown", 40);
+    finger(name, "touchstart");
+    await wait(500);
+    press(name, "pointermove", 140);
+    press(name, "pointerup", 140);
+    finger(name, "touchend");
+    expect(name.setPointerCapture).not.toHaveBeenCalled();
+    expect(props.onReorder).not.toHaveBeenCalled();
+    expect(menuItems()).toContain("Rename");
+  });
+
+  it("offers Select first in a row's menu, and in selection mode a tap toggles", async () => {
+    const props = render(baseProps());
+    await act(async () => {
+      rowFor("wordmark").firstElementChild!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(menuItems()[0]).toBe("Select");
+    await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')][0].click(); await Promise.resolve(); });
+    expect(props.onStartSelecting).toHaveBeenCalledTimes(1);
+    render({ ...props, selecting: true });
+    click(nameButton("barcode"));
+    expect(props.onSelect).toHaveBeenLastCalledWith("barcode", { toggle: true });
+  });
+
+  // The finger's lift after a long-press arrives as a click on the row: it
+  // must not select again, nor reach the Layers overlay, which closes on a
+  // row click.
+  it("a click that follows a long-press neither selects again nor reaches the list", async () => {
+    const outside = vi.fn();
+    const props = baseProps();
+    act(() => {
+      root.render(createElement("div", { onClick: outside },
+        createElement(SidebarProvider, null, createElement(LayerList, props))));
+    });
+    finger(nameButton("wordmark"), "touchstart");
+    await wait(500);
+    finger(nameButton("wordmark"), "touchend");
+    click(nameButton("wordmark"));
+    expect(outside).not.toHaveBeenCalled();
+    expect(props.onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  // The menu is cleared on close, so a later Shift-click is a click again.
+  it("after a long-press menu is dismissed, a Shift-click on the row extends the selection", async () => {
+    const props = render(baseProps());
+    finger(nameButton("wordmark"), "touchstart");
+    await wait(500);
+    finger(nameButton("wordmark"), "touchend");
+    keydown(document.activeElement!, "Escape");
+    await wait(50);
+    expect(menuItems()).toEqual([]);
+    act(() => { nameButton("wordmark").dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true, detail: 1 })); });
+    expect(props.onSelect).toHaveBeenLastCalledWith("wordmark", expect.objectContaining({ shift: true }));
+  });
+
+  // The grip sits inside the row's menu trigger, whose long-press would
+  // otherwise open the menu under a drag that paused before moving.
+  it("holding the grip still opens no menu, and the drag that follows reorders", async () => {
+    const props = render(baseProps());
+    const grip = rowFor("wordmark").querySelector("[data-grip]") as HTMLElement;
+    grip.setPointerCapture = vi.fn();
+    const target = rowFor("barcode");
+    vi.spyOn(document, "elementFromPoint").mockReturnValue(target);
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue({ top: 20, height: 20 } as DOMRect);
+    press(grip, "pointerdown", 100);
+    finger(grip, "touchstart", 40, 100);
+    // Android sends contextmenu for a held finger; iOS and the probe don't.
+    act(() => { grip.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await wait(600);
+    expect(menuItems()).toEqual([]);
+    expect(props.onSelect).not.toHaveBeenCalled();
+    press(grip, "pointermove", 21);
+    press(grip, "pointerup", 21);
+    expect(props.onReorder).toHaveBeenCalledTimes(1);
+  });
+
+  it("drags a row by its grip, and leaves its name to scroll the list", () => {
+    const props = render(baseProps({ selected: ["wordmark"] }));
+    const grip = rowFor("wordmark").querySelector("[data-grip]") as HTMLElement;
+    // Not focusable (a tap must not put focus inside its aria-hidden box)
+    // and out of the accessibility tree: Bring Forward, Send Backward and
+    // Alt+↑/↓ reorder without it.
+    expect(grip.getAttribute("aria-hidden")).toBe("true");
+    expect(grip.tagName).toBe("SPAN");
+    expect(grip.hasAttribute("tabindex")).toBe(false);
+    expect(grip.className).toContain("hidden touch:grid touch-none");
+    expect(nameButton("wordmark").className).toContain("touch-none touch:touch-pan-y");
+    grip.setPointerCapture = vi.fn();
+    const target = rowFor("barcode");
+    vi.spyOn(document, "elementFromPoint").mockReturnValue(target);
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue({ top: 20, height: 20 } as DOMRect);
+    press(grip, "pointerdown", 100);
+    press(grip, "pointermove", 21);
+    press(grip, "pointerup", 21);
+    expect(grip.setPointerCapture).toHaveBeenCalledWith(1);
+    expect(props.onReorder).toHaveBeenCalledTimes(1);
+  });
+
+  // A finger's grip drag ends with no click, so nothing consumes the
+  // drag's "ignore the next click"; the next tap's own press clears it.
+  it("the first tap on a row after a grip drag selects it", () => {
+    const props = render(baseProps());
+    const grip = rowFor("wordmark").querySelector("[data-grip]") as HTMLElement;
+    grip.setPointerCapture = vi.fn();
+    const target = rowFor("barcode");
+    vi.spyOn(document, "elementFromPoint").mockReturnValue(target);
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue({ top: 20, height: 20 } as DOMRect);
+    press(grip, "pointerdown", 100);
+    press(grip, "pointermove", 21);
+    press(grip, "pointerup", 21);
+    press(nameButton("barcode"), "pointerdown", 40);
+    press(nameButton("barcode"), "pointerup", 40);
+    // detail 1 is a real tap's click; el.click() sends 0, which is never ignored.
+    act(() => { nameButton("barcode").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
+    expect(props.onSelect).toHaveBeenCalledWith("barcode", { shift: false, toggle: false });
+  });
+
+  it("a mouse still drags a row by its name", () => {
+    const props = render(baseProps({ selected: ["wordmark"] }));
+    const name = nameButton("wordmark");
+    name.setPointerCapture = vi.fn();
+    const target = rowFor("barcode");
+    vi.spyOn(document, "elementFromPoint").mockReturnValue(target);
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue({ top: 20, height: 20 } as DOMRect);
+    press(name, "pointerdown", 100, "mouse");
+    press(name, "pointermove", 21, "mouse");
+    press(name, "pointerup", 21, "mouse");
+    expect(props.onReorder).toHaveBeenCalledTimes(1);
+  });
+});
+
+// A touch laptop: the primary pointer is fine, so a finger still drags a row
+// by its name, as before the grip.
+it("on a fine-pointer screen a finger still drags a row by its name", () => {
+  const props = render(baseProps({ selected: ["wordmark"] }));
+  const name = rowFor("wordmark").querySelector('[data-slot="sidebar-menu-button"]') as HTMLButtonElement;
+  name.setPointerCapture = vi.fn();
+  const target = rowFor("barcode");
+  vi.spyOn(document, "elementFromPoint").mockReturnValue(target);
+  vi.spyOn(target, "getBoundingClientRect").mockReturnValue({ top: 20, height: 20 } as DOMRect);
+  try {
+    for (const [type, y] of [["pointerdown", 100], ["pointermove", 21], ["pointerup", 21]] as const)
+      act(() => { name.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, clientX: 40, clientY: y, pointerType: "touch" })); });
+    expect(props.onReorder).toHaveBeenCalledTimes(1);
+  } finally { vi.restoreAllMocks(); }
 });

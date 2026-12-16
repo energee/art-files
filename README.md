@@ -1,12 +1,14 @@
-# Label Lab
+# Captiva
 
-You fill a master. Label Lab writes one print PDF with artwork and an
+You fill a master. Captiva writes one print PDF with artwork and an
 overprinting **White Ink** spot layer, and an editable Photoshop file with a
 **White Ink** spot channel. An optional two-file export writes art/mask
 pairs instead (**blue = white ink**, **white = knockout**).
 
 Installers for macOS, Windows and Linux are on
 [GitHub Releases](https://github.com/energee/art-files/releases).
+Captiva also runs in a browser at <https://energ.ee/art-files/app/>, updated
+with each release.
 
 **How to use the whole app:** [`docs-site/content/docs`](docs-site/content/docs),
 or run the Fumadocs site:
@@ -25,7 +27,7 @@ stable Rust toolchain (`rustup toolchain install stable`), plus
 ```bash
 npm ci
 npm run dev            # browser editor
-npm run desktop:dev    # Label Lab native window (needs a stable Rust toolchain)
+npm run desktop:dev    # Captiva native window (needs a stable Rust toolchain)
 npm test               # vitest
 npx tsc --noEmit
 npm run lint           # eslint: react-hooks rules, zero warnings
@@ -82,6 +84,9 @@ the PDF, canvas and PSD backends draw for both plates, keeping art and mask
 registered. Static assets (fonts, the 2025 laurel) are bundled in `src/assets/`.
 
 ## Design docs
+
+The [state-machine map](docs/state-machines.md) lists workflow owners, transition
+guards and the tests to start with when changing editor or desktop behavior.
 
 Specs and implementation plans live under `docs/superpowers/`. They are
 engineering history, not the operator guide.

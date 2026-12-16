@@ -12,7 +12,7 @@ File → Export, the palette, `⌘E` and `⇧⌘E`:
 | Export PSD | `⇧⌘E` | `{name}.psd`: art layers plus a **White Ink** spot channel |
 | Export PSD As… | | the same PSD, somewhere new |
 
-With **Settings → Two-file export (art + mask)** on, `⌘E` and `⇧⌘E` save art + mask pairs instead (see [Two-file export](#two-file-export)).
+With **Settings → Export as** set to **Art + mask**, `⌘E` and `⇧⌘E` save art + mask pairs instead (see [Two-file export](#two-file-export)).
 
 ## White Ink in the print PDF
 
@@ -36,29 +36,32 @@ In the desktop app:
 - **Every later export of that kind** rewrites the remembered destination without a dialog. A **Saved …** toast names the files written (by file name, not folder); on the desktop it offers **Show in Finder** (**Show in File Explorer** on Windows, **Show in Folder** on Linux) to reveal the first one.
 - **Export … As…** asks again, opening on the current file, and remembers the new place. Cancelling keeps the old destination.
 - For paired exports, the mask goes beside the art file as `{chosen name}-mask.pdf` or `.psd`, without a second desktop dialog. Confirming the art file confirms replacing the pair.
-- The combined PDF already carries the white ink. If an older `{chosen name}-mask.pdf` from a two-file export sits beside it, the **Saved …** toast becomes a warning so only one file goes to the printer. Label Lab never deletes the old mask.
+- The combined PDF already carries the white ink. If an older `{chosen name}-mask.pdf` from a two-file export sits beside it, the **Saved …** toast becomes a warning so only one file goes to the printer. Captiva never deletes the old mask.
+- An export builds the label, **Bleed** and **PSD resolution** as they were when it started. If you edit the label or change either setting while it runs, the file keeps the starting values and no **Saved …** toast appears. Export again to pick up the change.
 
-The one-file PDF, one-file PSD, PDF pair and PSD pair destinations are each remembered separately until the tab closes, quits, opens another label, or the label is saved under a new name (Save Label As…). In a browser each output file has its own save dialog or download.
+The one-file PDF, one-file PSD, PDF pair and PSD pair destinations are each remembered separately until the tab closes, quits, opens another label, or the label is saved under a new name (Save Label As…). In a browser each output file has its own save dialog or download. Where there is no save dialog, each file is a download named after the label, and the **Saved …** toast has nothing to show in a folder. A pair is two downloads in a row, and a browser may ask before allowing the second.
 
 Exports do not wait for the preview. They rebuild from full-size assets, preserving PDF vectors and uploaded-image resolution. **Settings → PSD resolution** controls only PSD raster resolution (default 600 DPI).
 
 If a write fails, a **Couldn't save** toast names the file and the reason. In a browser, where the mask has its own save dialog, cancelling it leaves the art file saved and offers **Export again**.
 
-The combined PDF title is `{Name} label`. All PDF exports declare the **TrimBox** (the 8 × 5in die centred in the bleed), **BleedBox** (the whole page), and a **Producer** naming the Label Lab version.
+The combined PDF title is `{Name} label`. All PDF exports declare the **TrimBox** (the 8 × 5in die centred in the bleed), **BleedBox** (the whole page), and a **Producer** naming the Captiva version.
 
 ## When export is blocked
 
 While the label is invalid, Export builds nothing and shows a **Can't export yet** toast with the reason. **Show layer** opens the Layers sidebar, selects the first invalid layer and puts the cursor in its value field. In the Layers list an invalid layer's row turns red with a red dot; hover it to read the reason. A blank or turned-off barcode doesn't block export. A layer that runs past the label edge also gets a red dot, but still exports.
 
+Text with a character its font has no glyph for is refused too: **Cannot print … in Poppins Bold** names the character and the face. Replace the character, or import a font that has it in the layer's **Font** list (for Vietnamese in Poppins, a Vietnamese build of the typeface such as SVN-Poppins). See [Fonts](/docs/inspector#fonts). The PDF embeds an imported font like the bundled ones.
+
 ## Two-file export (art + mask) [#two-file-export]
 
-Turn on **Settings → Two-file export (art + mask)** and the export menu and palette swap the one-file exports for pairs:
+Set **Settings → Export as** to **Art + mask** and the export menu and palette swap the one-file exports for pairs:
 
 | Action | Keys | Files |
 | --- | --- | --- |
 | Export PDFs | `⌘E` | `{name}.pdf` (artwork only) and `{name}-mask.pdf` |
 | Export PDFs As… | | the same PDF pair, somewhere new |
-| Export Artwork PDF / Export Mask PDF | | one plate; always asks where |
+| Export Label PDF / Export Mask PDF | | one plate; always asks where |
 | Export PSDs | `⇧⌘E` | `{name}.psd` (art layers, no White Ink channel) and `{name}-mask.psd` |
 | Export PSDs As… | | the same PSD pair, somewhere new |
 
@@ -68,7 +71,7 @@ The uploaded raster in the legacy mask PDF is embedded as-authored. The 3D previ
 
 ## Photoshop
 
-The PSD is the editable RGB handoff. Text becomes type layers. Logo and QR become vector shapes. Outer strokes are layer effects. The description is one type layer with style runs. The barcode is one merged shape (bars plus digit outlines), not editable type.
+The PSD is the editable RGB handoff. Text becomes type layers, naming the font by its PostScript name; Photoshop shows the text live where that font is installed, imported fonts included. Logo and QR become vector shapes. Outer strokes are layer effects. The description is one type layer with style runs. The barcode is one merged shape (bars plus digit outlines), not editable type.
 
 The PSD declares the export resolution (600 ppi unless you change PSD resolution in Settings). Photoshop may prompt to **Update** text layers on open: ag-psd writes text data without a rendered bitmap. Choose Update.
 

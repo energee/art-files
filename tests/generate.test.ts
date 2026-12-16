@@ -2,7 +2,10 @@
 // master+values builds. Pure against scripts/generate-lib.ts; no process spawn.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PDFDocument } from "pdf-lib";
+import { inflateSync } from "node:zlib";
+import { PDFDict, PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
+import { initializeCanvas, readPsd } from "ag-psd";
+import jpeg from "jpeg-js";
 import { describe, expect, it } from "vitest";
 import {
   parseGenerateArgs, coerceValues, parseJobs, inspectMaster, assertVariants, buildLabel,
@@ -11,6 +14,9 @@ import {
 import { PNG } from "pngjs";
 import { defaultConfig } from "../src/defaults";
 import { packLabel, packMaster } from "../src/model/files";
+import type { ImportedFontId } from "../src/fontCatalog";
+import { readImportedFont } from "../src/fontImport";
+import type { LabelAssets } from "../src/labelfile";
 import { lolevMaster } from "./fixtures/lolevMaster";
 import { lolevAssets } from "./fixtures";
 
@@ -369,6 +375,31 @@ describe("runGenerate", () => {
     expect(io.stderr.join("")).toMatch(/nope/);
   });
 
+  it("rejects an asset targeting text before it can change the batch's output names", async () => {
+    const io = memIo();
+    io.files.set("/logo.png", whitePng());
+    io.files.set("/jobs.json", json([{ name: "One" }, { name: "Two" }]));
+    expect(await io.runLolev(["/jobs.json", "/out", "--asset", "name=/logo.png"])).toBe(1);
+    expect(io.stderr.join("")).toMatch(/name: expected an image layer/);
+    expect(io.files.size).toBe(3);
+  });
+
+  it("--check rejects missing image references unless an attached file replaces them", async () => {
+    const io = memIo();
+    const args = ["--variant", "collab", "--set", "collabLeft=missing", "--check"];
+    expect(await io.runLolev(args)).toBe(1);
+    expect(io.stderr.join("")).toContain('collabLeft: missing image asset "missing"');
+    io.files.set("/logo.png", whitePng());
+    expect(await io.runLolev([...args, "--asset", "collabLeft=/logo.png"])).toBe(0);
+  });
+
+  it("does not silently export an empty background for a vector file", async () => {
+    const io = memIo();
+    io.files.set("/a.svg", new TextEncoder().encode('<svg viewBox="0 0 10 10"/>'));
+    expect(await io.runLolev(["--asset", "background=/a.svg", "--out", "/out"])).toBe(1);
+    expect(io.stderr.join("")).toMatch(/background must be a PNG or JPEG/);
+  });
+
   it("rejects a .label aimed at a different master", async () => {
     const io = memIo();
     io.files.set("/x.label", packLabel({
@@ -579,6 +610,42 @@ describe("buildLabel SVG aspect (#91)", () => {
 });
 
 describe("buildLabel tint", () => {
+  it("keeps the original and tinted copies of one JPEG in the PDF and PSD", async () => {
+    const bytes = new Uint8Array(jpeg.encode({ data: Buffer.alloc(16, 255), width: 2, height: 2 }).data);
+    const result = await buildLabel({
+      master: lolevMaster(), masterAssets: { customImages: {
+        ...lolevAssets().customImages, shared: { name: "logo.jpg", bytes },
+      } },
+      values: { ...labradorite(), collabLeft: "shared", collabCenter: "shared" },
+      enabledVariants: ["collab"], extraImages: {}, format: "all", assetRoot,
+      overrides: { collabLeft: { tintRaster: true, style: { fill: "#ff0000" } } },
+    });
+    const pdf = await PDFDocument.load(result.files[0].bytes);
+    const rasters = pdf.context.enumerateIndirectObjects().map(([, obj]) => obj)
+      .filter((obj): obj is PDFRawStream => obj instanceof PDFRawStream
+        && obj.dict.get(PDFName.of("ColorSpace")) === PDFName.of("DeviceRGB"));
+    expect(rasters.some((r) => Buffer.from(bytes).equals(r.getContents()))).toBe(true);
+    const tinted = rasters.find((r) => r.dict.get(PDFName.of("Filter")) === PDFName.of("FlateDecode"))!;
+    expect([...inflateSync(tinted.getContents()).subarray(0, 3)]).toEqual([255, 0, 0]);
+    const none = () => { throw new Error("Canvas not initialized"); };
+    initializeCanvas(none, (width, height) =>
+      ({ width, height, data: new Uint8ClampedArray(width * height * 4) }) as ImageData);
+    try {
+      const psd = readPsd(result.files[1].bytes, {
+        skipCompositeImageData: true, useImageData: true, skipThumbnail: true,
+      });
+      for (const [name, expected] of [
+        ["Text logo", [255, 0, 0, 255]],
+        ["Graphic logo", [255, 255, 255, 255]],
+      ] as const) {
+        const layer = psd.children!.find((l) => l.name === name)!.children![0];
+        expect([...layer.imageData!.data.slice(0, 4)]).toEqual(expected);
+      }
+    } finally {
+      initializeCanvas(none, none);
+    }
+  });
+
   const build = (tint: boolean) => buildLabel({
     master: lolevMaster(),
     masterAssets: lolevAssets(),
@@ -669,4 +736,70 @@ it("CLI validates a label override against the layer its enabled variants produc
   io.files.set("/x.label", packLabel(label as unknown as Parameters<typeof packLabel>[0], {}));
   expect(await io.run(["--master", "/m.master", "--label", "/x.label", "--out", "/out", "--format", "pdf"])).toBe(0);
   expect(io.stderr.join("")).toBe("");
+});
+
+// Task 11: the CLI prints a font the .master or .label carries, read from the
+// file itself; one neither carries is an error naming the layer.
+describe("runGenerate imported fonts", () => {
+  const svn = () => readImportedFont([{
+    name: "SVN-Poppins-Bold.ttf",
+    bytes: new Uint8Array(readFileSync(join(import.meta.dirname, "fixtures", "fonts", "SVN-Poppins-Bold.ttf"))),
+  }]);
+  /** Every BaseFont the PDF's font dictionaries name. */
+  const baseFonts = async (bytes: Uint8Array) => (await PDFDocument.load(bytes)).context.enumerateIndirectObjects()
+    .flatMap(([, obj]) => obj instanceof PDFDict && obj.get(PDFName.of("Type")) === PDFName.of("Font")
+      ? [String(obj.get(PDFName.of("BaseFont")))] : []);
+  const printPdf = (io: ReturnType<typeof memIo>) =>
+    [...io.files].find(([p]) => p.startsWith("/out/") && p.endsWith(".pdf") && !p.endsWith("-mask.pdf"))![1];
+  /** A .label whose name layer picks `fontFamily` and reads "RỒNG" (Ồ is not in Poppins). */
+  const rongLabel = (fontFamily: ImportedFontId, fonts: LabelAssets["fonts"]) => {
+    const lab = lolevMaster();
+    return packLabel({
+      formatVersion: 3, masterId: lab.id, enabledVariants: [],
+      values: coerceValues(lab, { name: "RỒNG", barcode: "850051366224" }, []).values,
+      overrides: { name: { fontFamily } },
+    }, { fonts });
+  };
+
+  it("a .label's own imported font prints RỒNG and embeds SVN-Poppins", async () => {
+    const { id, font } = await svn();
+    const io = memIo();
+    io.files.set("/x.label", rongLabel(id, { [id]: font }));
+    expect(await io.runLolev(["--label", "/x.label", "--out", "/out", "--format", "all"]), io.stderr.join("")).toBe(0);
+    expect(io.stderr.join("")).toBe("");
+    expect((await baseFonts(printPdf(io))).some((n) => n.includes("SVN-Poppins"))).toBe(true);
+  });
+
+  it("a .master's imported font prints too", async () => {
+    const { id, font } = await svn();
+    const io = memIo();
+    const master = lolevMaster();
+    Object.assign(master.layers.find((l) => l.id === "name")!, { fontFamily: id });
+    io.files.set("/m.master", packMaster(master, { ...lolevAssets(), fonts: { [id]: font } }));
+    io.files.set("/v.json", json({ name: "RỒNG", barcode: "850051366224" }));
+    expect(await io.run(["--master", "/m.master", "--values", "/v.json", "--out", "/out", "--format", "pdf"])).toBe(0);
+    expect((await baseFonts(printPdf(io))).some((n) => n.includes("SVN-Poppins"))).toBe(true);
+  });
+
+  it("an imported font neither file carries fails, naming the layer", async () => {
+    const { id } = await svn();
+    const io = memIo();
+    io.files.set("/x.label", rongLabel(id, undefined));
+    expect(await io.runLolev(["--label", "/x.label", "--out", "/out", "--format", "pdf"])).toBe(1);
+    expect(io.stderr.join("")).toBe(`name: imported font family ${id} is not in the master or label\n`);
+    expect([...io.files.keys()].some((p) => p.startsWith("/out/"))).toBe(false);
+  });
+
+  it("names the imported family when it cannot print a character", async () => {
+    const { id, font } = await svn();
+    const io = memIo();
+    const lab = lolevMaster();
+    io.files.set("/x.label", packLabel({
+      formatVersion: 3, masterId: lab.id, enabledVariants: [],
+      values: coerceValues(lab, { name: "Ale \u{1F37A}" }, []).values,
+      overrides: { name: { fontFamily: id } },
+    }, { fonts: { [id]: font } }));
+    expect(await io.runLolev(["--label", "/x.label", "--check"])).toBe(1);
+    expect(io.stderr.join("")).toMatch(/name: cannot print .*U\+1F37A.* in SVN-Poppins/);
+  });
 });

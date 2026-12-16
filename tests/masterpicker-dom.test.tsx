@@ -108,6 +108,17 @@ describe("MasterPicker", () => {
     expect(container.querySelector("#master-picker-error")?.textContent).toContain("disk full");
   });
 
+  it("announces the failure to screen readers (#786)", async () => {
+    const onMaster = vi.fn().mockRejectedValue(new Error("disk full"));
+    renderPicker({ onMaster });
+    openMenu();
+    await act(async () => {
+      itemStarting("Other Brewery")!.click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(container.querySelector("#master-picker-error")?.closest('[role="status"], [role="alert"]')).not.toBeNull();
+  });
+
   it("lists the current master's variants as versions of it", () => {
     const onVersion = vi.fn();
     const resolve = vi.fn();
@@ -176,6 +187,7 @@ describe("MasterPicker", () => {
     act(() => { itemStarting("Rename Variant")!.click(); });
     const input = container.querySelector('input[aria-label="Variant name"]') as HTMLInputElement;
     expect(input.value).toBe("Collab");
+    expect(input.matches("[data-draft]")).toBe(true); // commitFieldDraft can reach it (#684)
     input.value = "Guest";
     act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
     expect(onRenameVersion).toHaveBeenCalledWith("collab", "Guest");
@@ -245,6 +257,13 @@ describe("MasterPicker", () => {
   it("shows no Save button while the master itself is unchanged", () => {
     renderPicker({ templateMoved: false });
     expect(container.querySelector("#variant-save")).toBeNull();
+  });
+
+  it("gives the library remove button a 44px target on touch", () => {
+    renderPicker({ library: { lolev: { name: "Lolev" }, other: { name: "Other Brewery", inLibrary: true } } });
+    openMenu();
+    const x = document.querySelector('[aria-label="Remove Other Brewery from the library"]')!;
+    expect(x.className).toContain("touch:size-tap");
   });
 
   it("removes a remembered master from its own row, without picking it", async () => {

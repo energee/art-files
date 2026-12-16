@@ -5,14 +5,18 @@
 // Inspects the actual PDF content stream pdf-lib emits rather than mocking
 // PDFPage.
 import { describe, expect, it } from "vitest";
-import { PDFDocument, PDFName } from "pdf-lib";
+import { PDFDict, PDFDocument, PDFName } from "pdf-lib";
 import { readFileSync } from "node:fs";
 import { openFont } from "../src/fontkit";
 import { buildArtPdf, buildMaskPdf, pdfMeasureFace } from "../src/pdf/build";
 import { warningColumnLen, warningMeasure, wrapWarning } from "../src/warning";
 import * as L from "./legacy/layout";
 import { ART, PAGE, SHIPPED_BLEED_IN, setBleed } from "../src/layout";
-import { assets, contentStreamText, fillOps, lolevPlan, onePxPng, pageRectPath } from "./fixtures";
+import { planLayers, planText } from "../src/planLayers";
+import type { TextLayer } from "../src/model/layers";
+import type { FontFamilyId } from "../src/fontCatalog";
+import { readImportedFont } from "../src/fontImport";
+import { assets, contentStreamText, fillOps, lolevLayers, lolevPlan, onePxPng, pageRectPath, planAssets } from "./fixtures";
 
 // Counts /Subtype /Image XObjects in a saved PDF's indirect object table —
 // the thing an image whose item is not in the list must NOT contribute.
@@ -218,12 +222,12 @@ describe("printer boxes and provenance", () => {
     } finally { setBleed(SHIPPED_BLEED_IN); }
   });
 
-  it("names Label Lab and its version as the Producer, keeping the pinned dates", async () => {
+  it("names Captiva and its version as the Producer, keeping the pinned dates", async () => {
     const items = await lolevPlan();
     const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     for (const bytes of [await buildArtPdf(items, assets), await buildMaskPdf(items, assets)]) {
       const doc = await PDFDocument.load(bytes, { updateMetadata: false });
-      expect(doc.getProducer()).toBe(`Label Lab ${version}`);
+      expect(doc.getProducer()).toBe(`Captiva ${version}`);
       expect(doc.getModificationDate()).toEqual(new Date("2000-01-01T00:00:00Z"));
     }
   });
@@ -308,8 +312,86 @@ it("rejects unsupported print glyphs in the actual family and face (#340)", asyn
   }
 });
 
+describe("an imported family prints the glyphs its font has", () => {
+  const svn = async () => readImportedFont([{
+    name: "SVN-Poppins-Bold.ttf",
+    bytes: new Uint8Array(readFileSync(new URL("./fixtures/fonts/SVN-Poppins-Bold.ttf", import.meta.url))),
+  }]);
+  const rong = (fontFamily?: FontFamilyId): TextLayer => ({
+    id: "t", name: "T", kind: "text", enabled: true, x: 200, y: 100, anchor: "left", align: "left",
+    size: 20, fontFamily, style: { fill: "#000000", layer: "white" },
+    lines: [{ text: "R\u1ED2NG", fill: "#000000", layer: "white" }],
+  });
+  /** Every BaseFont the PDF's font dictionaries name. */
+  const baseFonts = async (bytes: Uint8Array) => (await PDFDocument.load(bytes)).context.enumerateIndirectObjects()
+    .flatMap(([, obj]) => obj instanceof PDFDict && obj.get(PDFName.of("Type")) === PDFName.of("Font")
+      ? [String(obj.get(PDFName.of("BaseFont")))] : []);
+
+  it("embeds the imported font for a layer that picks it", async () => {
+    const { id, font } = await svn();
+    // The packs useExport builds: loadFonts(id) hands back the registered face bytes.
+    const pack = { regular: font.faces.regular.bytes, semibold: font.faces.semibold.bytes, bold: font.faces.bold.bytes };
+    const items = planText(rong(id), await pdfMeasureFace({ poppins: assets.fonts, [id]: pack }, "poppins"));
+    const pdf = await buildArtPdf(items, { ...assets, fontFamilies: { [id]: pack } });
+    expect((await baseFonts(pdf)).some((name) => name.includes("SVN-Poppins"))).toBe(true);
+  });
+
+  it("still stops Poppins at Ồ, naming the face", async () => {
+    const m = await pdfMeasureFace({ poppins: assets.fonts }, "poppins");
+    expect(() => m("R\u1ED2NG", 20, "bold")).toThrow("Cannot print \u201c\u1ED2\u201d (U+1ED2) in Poppins Bold.");
+  });
+
+  it("names an imported face by its face name, not its PostScript name", async () => {
+    const { id, font } = await svn();
+    const pack = { regular: font.faces.regular.bytes, semibold: font.faces.semibold.bytes, bold: font.faces.bold.bytes };
+    const m = await pdfMeasureFace({ [id]: pack }, id);
+    expect(m("R\u1ED2NG", 20, "bold")).toBeGreaterThan(0);
+    expect(() => m("\u5564", 20, "bold")).toThrow(/ in SVN-Poppins Bold\./);
+  });
+});
+
+it("plans a name with decomposed accents in Poppins (#788)", async () => {
+  const m = await pdfMeasureFace({ poppins: assets.fonts }, "poppins");
+  // Poppins has "\u00e9" but no combining acute: the pair must reach the PDF composed.
+  const layers = lolevLayers({ values: { name: [{ text: "Cafe\u0301 Ole\u0301", fill: L.GOLD, layer: "metallic" }] } });
+  expect(() => planLayers(layers, m, planAssets)).not.toThrow();
+});
+
 it("accepts variation selectors the emoji picker appends (™️ ©️ ®️)", async () => {
   const m = await pdfMeasureFace({ poppins: assets.fonts }, "poppins");
   // U+FE0F folds into the base glyph, so it prints exactly like a plain ™.
   expect(m("Blue Agate™️ ©️ ®︎", 10, "bold")).toBe(m("Blue Agate™ © ®", 10, "bold"));
+});
+
+/** #776: letter spacing is charged per character by the plan, but PDF's Tc
+ *  adds it per shown glyph, so a shaped ligature (Barlow's f_f_i) printed the
+ *  run short. A tracked run prints without ligatures, as the canvas does. */
+describe("letter-spaced text prints without ligatures (#776)", () => {
+  const font = (f: string) => readFileSync(new URL(`../src/assets/fonts/${f}`, import.meta.url));
+  const barlow = {
+    regular: font("BarlowCondensed-Regular.ttf"),
+    semibold: font("BarlowCondensed-SemiBold.ttf"),
+    bold: font("BarlowCondensed-Bold.ttf"),
+  };
+  const barlowAssets = { ...assets, fontFamilies: { "barlow-condensed": barlow } } as const;
+  const style = { fill: "#000000", layer: "white" } as const;
+  const office = async (letterSpacing?: number) => {
+    const layer: TextLayer = {
+      id: "t", name: "T", kind: "text", enabled: true, x: 400, y: 100, anchor: "right", align: "right",
+      size: 20, fontFamily: "barlow-condensed", style: { ...style, letterSpacing },
+      lines: [{ text: "office", ...style }],
+    };
+    return planText(layer, await pdfMeasureFace({ poppins: assets.fonts, "barlow-condensed": barlow }, "poppins"));
+  };
+  /** Glyph codes in the one text show: pdf-lib writes 4 hex digits each. */
+  const shown = async (letterSpacing?: number) =>
+    (await contentStreamText(await buildArtPdf(await office(letterSpacing), barlowAssets))).match(/<([0-9A-F]+)> Tj/)![1].length / 4;
+
+  it("shows one glyph per character when the run is tracked", async () => {
+    expect(await shown(2)).toBe(6);
+  });
+
+  it("keeps the ligature when the run is not tracked", async () => {
+    expect(await shown()).toBe(4);
+  });
 });

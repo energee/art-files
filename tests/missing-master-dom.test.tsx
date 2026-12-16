@@ -6,7 +6,7 @@
 // which closes a tab made just for the open; a failed Locate keeps its
 // error on screen (an error toast), and so does a browser with no picker to
 // Locate with. A located v1 master is refused, naming the release that
-// updates it.
+// updates it, and an oversized file is refused before it is read.
 // @vitest-environment happy-dom
 import { act, createElement, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
@@ -25,6 +25,7 @@ vi.mock("../src/components/PreviewCompare", () => ({ PreviewCompare: () => null 
 vi.mock("../src/components/CanView", () => ({ CanView: () => null }));
 vi.mock("../src/components/Rulers", () => ({ Rulers: () => null }));
 vi.mock("../src/fonts", () => ({
+  importedFamilies: () => new Map(), registerImportedFonts: async () => {}, importedFontBundle: () => undefined,
   loadLabelFaces: async () => (text: string, size: number) => text.length * size * 0.55,
   labelFontCss: () => "sans-serif",
 }));
@@ -61,6 +62,7 @@ async function openOrphan(pick: string) {
     await act(async () => { root.render(createElement(DocumentEditor, props)); });
     for (let i = 0; i < 400 && !button(pick); i++) await tick();
     expect(document.body.textContent).toContain("This label was made with a different master");
+    expect(document.querySelector('[data-slot="dialog-content"][data-bar]')).not.toBeNull(); // a locking bar
     await act(async () => { button(pick)!.click(); });
     for (let i = 0; i < 400 && !onOpenSettled.mock.calls.length; i++) await tick();
     await settle(); // the open has settled; a toast lands a tick after its message is sent
@@ -105,6 +107,23 @@ it("Locate shows why it failed instead of quietly asking again", async () => {
   }
 }, 30_000);
 
+// A file far bigger than any .master is refused by its size before it is read.
+it("Locate refuses an oversized file unread, naming it", async () => {
+  const file = new File([], "movie.mov");
+  Object.defineProperty(file, "size", { value: 300 * 1024 * 1024 });
+  const read = vi.fn(() => { throw new Error("the oversized file was read"); });
+  file.arrayBuffer = read;
+  vi.stubGlobal("showOpenFilePicker", async () => [{ name: "movie.mov", getFile: async () => file }]);
+  try {
+    const r = await openOrphan("Locate");
+    expect(r.title).not.toBe("Orphan");
+    expect(r.toasts).toEqual(['Could not open master: Archive is too large: "movie.mov" exceeds the 128 MiB file or 256 MiB total limit.']);
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 30_000);
+
 // No FS-Access picker and no desktop dialog: Locate cannot ask for a file, and
 // says so (the File menu's Open Master still has its file input).
 it("Locate without a file picker says so instead of quietly asking again", async () => {
@@ -116,7 +135,7 @@ it("Locate without a file picker says so instead of quietly asking again", async
 }, 30_000);
 
 // The located master is parsed like any Open Master: a v1 file is refused,
-// and the toast says which Label Lab release can still update it.
+// and the toast says which Captiva release can still update it.
 it("a located v1 master is refused with the release that updates it", async () => {
   const old = { formatVersion: 1, id: "master-gone", name: "Old" };
   const located = { getFile: async () => new File([JSON.stringify(old)], "located.master") };

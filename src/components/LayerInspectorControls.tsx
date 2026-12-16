@@ -7,13 +7,13 @@
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "@/i18n";
 import {
-  AlignCenterHorizontal, AlignCenterVertical, AlignEndVertical, AlignStartVertical,
-  ArrowDownToLine, ArrowUpToLine, ChevronDown, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart,
+  AlignCenterHorizontal, AlignCenterVertical,
+  ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, ChevronDown, Undo2, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart,
   type LucideIcon,
 } from "lucide-react";
 import type { Layer, Symbology } from "@/model/layers";
 import type { OverrideBadges as Overridden } from "@/model/edit";
-import type { DeepPartial } from "@/model/merge";
+import { deepEqual, type DeepPartial } from "@/model/merge";
 import { cn } from "@/lib/utils";
 import type { Anchor } from "@/model/position";
 import { Button } from "@/components/ui/button";
@@ -112,7 +112,7 @@ export function Heading(props: {
 }) {
   const { more } = props;
   return (
-    <div className="mb-2 mt-7 flex items-center justify-between">
+    <div className="group/reset mb-2 mt-7 flex items-center justify-between touch:min-h-tap">
       <h2 className="text-xs font-medium text-foreground">{props.children}</h2>
       <span className="flex items-center gap-1.5">
         {props.control}
@@ -129,31 +129,38 @@ export function Heading(props: {
 
 /** A stacked field (label over a full-width input: InputRow, Choices) with
  *  its override badge at the right end of the label line, so the input
- *  keeps the full width. Side-by-side fields take `badge`
- *  directly (Field, ScrubField), which draws it left of the control. */
+ *  keeps the full width. On a touch screen the badge takes its own column
+ *  beside the field instead, bottom-aligned, so its 44px reset never covers
+ *  the input; that column's 6px gap is spent even with no badge, since the
+ *  badge span always renders. Side-by-side fields take `badge` directly
+ *  (Field, ScrubField), which draws it left of the control. */
 export function Row(props: { badge?: ReactNode; children: ReactNode }) {
   return (
-    <div className="relative">
+    <div className="group/reset relative touch:flex touch:items-end touch:gap-1.5 touch:[&>:first-child]:min-w-0 touch:[&>:first-child]:flex-1">
       {props.children}
-      <span className="absolute right-0 top-0"><BadgeSlot badge={props.badge} /></span>
+      <span className="absolute right-0 top-0 touch:static"><BadgeSlot badge={props.badge} /></span>
     </div>
   );
 }
 
 /** Two fields side by side in one row (X/Y, Line/Letter spacing), each in
  *  an equal column and keeping its own label and badge. Pass the fields
- *  `compact` so their inputs fit the half-width cell. */
+ *  `compact` so their inputs fit the half-width cell. One column on a touch
+ *  screen, where a field's label, input and up to three 44px marks need the
+ *  room. */
 export function FieldPair(props: { children: [ReactNode, ReactNode] }) {
-  return <div className="grid grid-cols-2 gap-2">{props.children}</div>;
+  return <div className="grid grid-cols-2 gap-2 touch:grid-cols-1">{props.children}</div>;
 }
 
 /** A label on the left, a compact control on the right — the layout every
- *  non-ScrubField row here shares (ScrubField draws its own label). */
+ *  non-ScrubField row here shares (ScrubField draws its own label). 44px
+ *  tall on a touch screen, so a Switch's widened hit area stays in its row,
+ *  and a wider gap there, so that hit area stops short of the reset beside it. */
 export function Field(props: { id?: string; label: string; badge?: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-2">
+    <div className="group/reset flex items-center justify-between gap-2 touch:min-h-tap">
       <Label htmlFor={props.id} className="text-xs text-muted-foreground">{props.label}</Label>
-      <span className="flex items-center gap-1.5">
+      <span className="flex items-center gap-1.5 touch:gap-3">
         <BadgeSlot badge={props.badge} />
         {props.children}
       </span>
@@ -161,10 +168,16 @@ export function Field(props: { id?: string; label: string; badge?: ReactNode; ch
   );
 }
 
-/** The override badge — up to TWO marks beside a control, one per source: a
- *  filled dot for a variant, a ring for this label, matching the Layers list.
- *  Each resets only its own source, so clearing your own edit can never
- *  rewrite the shipped variant (which is what one merged badge used to do).
+/** The reset beside an overridden control — up to TWO buttons, one per
+ *  source: this label's (muted) and a variant's (info ink; it rewrites the
+ *  master, and its tooltip says so). Each resets only its own source, so
+ *  clearing your own edit can never rewrite the shipped variant.
+ *
+ *  A reset is offered on demand, not as a standing mark: it shows while its
+ *  row (the nearest `group/reset` ancestor) is hovered or holds focus. Every
+ *  container a badge is drawn in carries that class. A touch screen has no
+ *  hover, so there it always shows and is a 44px button, sitting in space its
+ *  row gives it (Row, FieldPair, BadgeSlot's reserve), never over a field.
  *
  *  `paths` are checked in order and the first hit is what Reset restores. A
  *  binding and a bound y are each ONE path to edit.ts's leaf-path walk
@@ -179,10 +192,10 @@ export function Badge(props: {
   const label = t(props.label);
   const who = props.overridden.variantName ?? t("A variant");
   const marks = ([
-    { source: "variant", cls: "bg-current", title: t("{{who}} sets {{label}}. Click to reset it in the master.", { who, label }),
+    { source: "variant", cls: "text-info-text", title: t("{{who}} sets {{label}}. Click to reset it in the master.", { who, label }),
       aria: t("Reset {{label}} to the master", { label }),
       path: props.paths.find((p) => props.overridden.variant.has(p)) },
-    { source: "label", cls: "border border-current", title: t("This label sets {{label}}. Click to use the master value.", { label }),
+    { source: "label", cls: "text-muted-foreground hover:text-foreground", title: t("Reset {{label}}", { label }),
       aria: t("Reset {{label}} to this label's master value", { label }),
       path: props.paths.find((p) => props.overridden.label.has(p)) },
   ] as const).filter((m) => m.path);
@@ -193,12 +206,16 @@ export function Badge(props: {
         <button
           key={m.source}
           type="button"
-          className="flex size-6 shrink-0 items-center justify-center rounded text-info-text hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className={cn(
+            "flex size-6 shrink-0 items-center justify-center rounded hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "opacity-0 focus-visible:opacity-100 group-hover/reset:opacity-100 group-focus-within/reset:opacity-100",
+            "touch:size-tap touch:opacity-100", m.cls,
+          )}
           title={m.title}
           aria-label={m.aria}
           onClick={() => props.onReset(m.path!, m.source)}
         >
-          <span aria-hidden="true" className={cn("size-2 rounded-full", m.cls)} />
+          <Undo2 aria-hidden="true" className="size-3" />
         </button>
       ))}
     </span>
@@ -297,9 +314,9 @@ export function useInspectorOptions() {
     // the guide (offset 0). Empty selection = a legacy layer placed by an
     // absolute x/y; choosing any guide converts it.
     hGuides: [
-      { value: "left" as const, label: t("Anchor to left guide"), icon: AlignStartVertical },
+      { value: "left" as const, label: t("Anchor to left guide"), icon: ArrowLeftToLine },
       { value: "center" as const, label: t("Anchor to center guide"), icon: AlignCenterVertical },
-      { value: "right" as const, label: t("Anchor to right guide"), icon: AlignEndVertical },
+      { value: "right" as const, label: t("Anchor to right guide"), icon: ArrowRightToLine },
     ] satisfies readonly { value: Anchor; label: string; icon: LucideIcon }[],
     vGuides: [
       { value: "top" as const, label: t("Anchor to top guide"), icon: ArrowUpToLine },
@@ -348,7 +365,8 @@ export function SelectField<T extends string>(props: {
 }
 
 /** What every section receives: the layer, the one write, the badge
- *  factory bound to this layer's overridden set, and the More state. */
+ *  factory bound to this layer's overridden set, and the More state. The
+ *  functions keep their identity across renders (see sameProps). */
 export interface Ctx {
   unit: LengthUnit;
   set: (patch: Patch) => void;
@@ -363,6 +381,27 @@ export interface Ctx {
    *  `more[section] || overridden(paths)`, so a reset badge is never hidden. */
   overridden: (paths: readonly string[]) => boolean;
 }
+
+/** Layer keys no section reads: the content the parent's editor owns. */
+const CONTENT = ["lines", "value", "format"];
+/** Where the layer sits: read only by Position, rewritten by every drag move. */
+const PLACEMENT = ["x", "y", "anchor", "vAnchor", "guideX", "guideY", "binding"];
+
+/** A memo comparator for a section: same props, by value, apart from `ignored`
+ *  keys of the layer. By value because App re-resolves every layer on every
+ *  edit, so `layer` is a new object even when none of it changed (#715).
+ *  Functions compare by identity, so LayerInspector hands the sections stable
+ *  ones; a Set or Map would always compare equal, so none is passed. A section
+ *  must never read a key it ignores, handlers included: it would keep the value
+ *  from its last render. */
+const sameProps = (ignored: string[]) => {
+  const blank = Object.fromEntries(ignored.map((key) => [key, undefined]));
+  return <P extends { layer: Layer }>(a: P, b: P) =>
+    deepEqual({ ...a, layer: { ...a.layer, ...blank } }, { ...b, layer: { ...b.layer, ...blank } });
+};
+export const ignoringContent = sameProps(CONTENT);
+export const ignoringPlacement = sameProps(PLACEMENT);
+export const ignoringContentAndPlacement = sameProps([...CONTENT, ...PLACEMENT]);
 
 /** A REQUIRED text box: one parseMaster refuses to leave empty (a choice's
  *  value; the layer name box commits on Enter instead, LayerInspector.tsx).

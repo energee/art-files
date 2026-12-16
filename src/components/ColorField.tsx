@@ -160,6 +160,7 @@ export function ColorField(props: {
         aria-label={t("{{label}} color", { label: props.label })}
         value={none ? "none" : (text ?? props.value)}
         disabled={none}
+        data-draft={text !== null ? "" : undefined}
         // A full #rrggbb or cmyk(…) applies as it is typed; a 3-digit hex
         // only on commit (blur / Enter) — every 6-digit entry passes through
         // a valid 3-digit prefix, which must not flash onto the layer mid-typing.
@@ -173,8 +174,9 @@ export function ColorField(props: {
         onKeyDown={(e) => { if (e.key === "Enter") commitText(); }}
         onBlur={commitText}
         // w-24/px-2.5 = a ScrubField's value box, so the hex lands in the
-        // same right-hand column as every numeric field in the panel.
-        className="h-6 w-24 px-2.5 font-mono text-xs"
+        // same right-hand column as every numeric field in the panel. On a
+        // touch screen the hex is 16px, so the box widens to fit #rrggbb.
+        className="h-6 w-24 px-2.5 font-mono text-xs touch:w-28"
       />
     </div>
   );

@@ -492,9 +492,12 @@ function ToolbarToggle(props: {
             aria-label={props.label}
             size="sm"
             pressed={props.pressed}
-            // Keeps focus (and the selection) in the contenteditable field
-            // instead of moving it to the button, so the toggle still knows
-            // which line(s) to flip.
+            // The cancelled press (mouse or finger) keeps focus (and the
+            // selection) in the contenteditable field instead of moving it
+            // to the button, so the toggle still knows which line(s) to flip.
+            // Both events: engines differ on which one moves focus; where the
+            // cancelled pointerdown suppresses mousedown, it never fires.
+            onPointerDown={(e) => e.preventDefault()}
             onMouseDown={(e) => e.preventDefault()}
             onPressedChange={props.onPress}
           >
@@ -581,6 +584,11 @@ export interface TextEditorProps {
    *  number box must not be the one that quietly ignores it. The caption is
    *  also every widget's accessible name. */
   title?: string;
+  /** Tab in the field: move to another layer's field. Returns true when it
+   *  did, and the key is then used up; false leaves the key to the browser's
+   *  focus order. Shift+Tab is always the browser's, so it reaches the text
+   *  toolbar (#120). */
+  onTabOut?: () => boolean;
 }
 
 /** The sidebar's field for a text layer: label, the inline toolbar row, and
@@ -590,6 +598,16 @@ export function TextEditor(props: TextEditorProps) {
 }
 
 const LABEL_CLASS = "text-xs text-muted-foreground";
+
+/** A layer field's keydown for `onTabOut` (App's barcode and QR fields use
+ *  it too): a plain Tab, not one that is part of an IME composition. */
+export function tabOutKey(onTabOut: (() => boolean) | undefined) {
+  if (!onTabOut) return undefined;
+  return (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key !== "Tab" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return;
+    if (onTabOut()) e.preventDefault();
+  };
+}
 
 /** THE PICKER: a text box over a fixed vocabulary that still takes anything
  *  typed (docs/plans/choice-input.md). Typing filters on title and value
@@ -608,10 +626,12 @@ export function ChoiceBox(props: {
    *  NOT a layer's placeholder, which only the canvas draws. */
   placeholder?: string;
   invalid?: boolean;
+  /** The id of the field's error text, while it shows. */
+  describedBy?: string;
   className?: string;
 }) {
   const { t } = useTranslation();
-  const { id, value, choices, onCommit, placeholder, invalid } = props;
+  const { id, value, choices, onCommit, placeholder, invalid, describedBy } = props;
   const [draft, setDraft] = useState<string | null>(null);
   const [active, setActive] = useState(-1);
   const typed = draft ?? value;
@@ -641,9 +661,15 @@ export function ChoiceBox(props: {
         role="combobox"
         aria-expanded={open}
         aria-autocomplete="list"
+        // Focus never leaves the input, so these two are how a screen reader
+        // finds the list and hears the highlighted option.
+        aria-controls={open ? `${id}-list` : undefined}
+        aria-activedescendant={open && active >= 0 ? `${id}-opt-${active}` : undefined}
         value={typed}
         placeholder={placeholder}
         aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
+        data-draft={draft !== null && draft !== value ? "" : undefined}
         onFocus={() => setDraft(value)}
         // Blur COMMITS what was typed — clicking away must not throw the edit
         // out. Escape has already cleared the draft, so it still cancels.
@@ -658,7 +684,10 @@ export function ChoiceBox(props: {
             e.preventDefault();
             const n = shown.length + (novel ? 1 : 0);
             if (!n) return;
-            setActive((i) => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+            setActive((i) => {
+              if (i < 0) return e.key === "ArrowDown" ? 0 : n - 1;
+              return (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+            });
           } else if (e.key === "Enter") {
             e.preventDefault();
             commit(active >= 0 && active < shown.length ? shown[active].value : typed.trim());
@@ -666,24 +695,39 @@ export function ChoiceBox(props: {
             e.preventDefault();
             setDraft(null);
             setActive(-1);
+          } else if (e.key === "Tab") {
+            // Tab leaves the box, and may go to another layer's field
+            // (onTabOut), which removes this box with no blur: keep what was
+            // typed and close the list here, as the blur would.
+            if (draft !== null && draft !== value) onCommit(draft.trim());
+            setDraft(null);
+            setActive(-1);
           }
         }} />
       {open && (shown.length > 0 || novel) && (
-        <ul role="listbox" aria-label={t("{{id}} choices", { id })}
+        // Named by the field's own caption: callers give their Label `${id}-label`.
+        <ul id={`${id}-list`} role="listbox" aria-labelledby={`${id}-label`}
           className="absolute z-50 mt-1 max-h-48 w-full overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-md">
           {shown.map((c, i) => (
-            <li key={c.value} role="option" data-choice aria-selected={i === active}
-              // The list is dismissed by blur, so take the press before it.
-              onMouseDown={(e) => { e.preventDefault(); commit(c.value); }}
-              className={cn("cursor-default rounded-sm px-2 py-1 text-xs",
+            <li key={c.value} id={`${id}-opt-${i}`} role="option" data-choice aria-selected={i === active}
+              // The press is cancelled so the field keeps focus (the list closes
+              // on blur); the click commits, so a finger that scrolls the list
+              // commits nothing. Both press events are cancelled: engines differ
+              // on which one moves focus.
+              onPointerDown={(e) => e.preventDefault()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => commit(c.value)}
+              className={cn("cursor-default rounded-sm px-2 py-1 text-xs touch:flex touch:min-h-tap touch:items-center",
                 i === active ? "bg-accent" : "hover:bg-accent")}>
               {c.title ?? c.value}
             </li>
           ))}
           {novel && (
-            <li key="__novel" role="option" data-novel aria-selected={active === shown.length}
-              onMouseDown={(e) => { e.preventDefault(); commit(typed.trim()); }}
-              className={cn("cursor-default rounded-sm px-2 py-1 text-xs text-muted-foreground",
+            <li key="__novel" id={`${id}-opt-${shown.length}`} role="option" data-novel aria-selected={active === shown.length}
+              onPointerDown={(e) => e.preventDefault()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => commit(typed.trim())}
+              className={cn("cursor-default rounded-sm px-2 py-1 text-xs text-muted-foreground touch:flex touch:min-h-tap touch:items-center",
                 active === shown.length ? "bg-accent" : "hover:bg-accent")}>
               {t("Use “{{value}}”", { value: typed.trim() })}
             </li>
@@ -697,17 +741,18 @@ export function ChoiceBox(props: {
 /** One plain line, entered directly or through a vocabulary, with the same
  *  validation, caption and suffix in either case. */
 function PlainLineField(props: TextEditorProps) {
-  const { id, label, title, lines, onChange, base, input, min, max, symbology, suffix, choices } = props;
+  const { id, label, title, lines, onChange, base, input, min, max, symbology, suffix, choices, onTabOut } = props;
   const value = lines[0]?.text ?? "";
   // The canvas box's check too (InPlacePlainField), so the two can't drift.
   const check = value === "" ? { ok: true }
     : validateLayerInput({ id, name: label, input, min, max, symbology }, value);
   return (
     <div className="space-y-1">
-      <Label htmlFor={id} className={LABEL_CLASS}>{title ?? label}</Label>
-      <div className="flex items-center gap-1.5">
+      <Label id={`${id}-label`} htmlFor={id} className={LABEL_CLASS}>{title ?? label}</Label>
+      {/* The key handler sits on the row so it hears the ChoiceBox's input too. */}
+      <div className="flex items-center gap-1.5" onKeyDown={tabOutKey(onTabOut)}>
         {choices?.length ? <ChoiceBox id={id} value={value} choices={choices}
-          invalid={!check.ok} onCommit={(text) => onChange([{ ...base, text }])} /> :
+          invalid={!check.ok} describedBy={check.ok ? undefined : `${id}-error`} onCommit={(text) => onChange([{ ...base, text }])} /> :
           <Input id={id} type={input === "number" ? "number" : "text"}
             className="h-7 text-xs" value={value} min={min} max={max}
             // Any decimal the validator takes is valid to the native box too,
@@ -723,7 +768,7 @@ function PlainLineField(props: TextEditorProps) {
 }
 
 function RichField(props: TextEditorProps) {
-  const { id, label, title, lines, onChange, base, uppercase } = props;
+  const { id, label, title, lines, onChange, base, uppercase, onTabOut } = props;
   const { focused, setFocused, caret, toggle, toggleHeader, fieldProps } =
     useTextField({ lines, onChange, base, uppercase });
   // Focus starts in the field (fieldProps' onFocus) but only ends when it
@@ -731,6 +776,8 @@ function RichField(props: TextEditorProps) {
   // instead of unmounting them, and the blur reseed doesn't wipe the
   // selection they act on (issue #120). Tabbing into the toolbar from
   // outside the field doesn't count: the toggles would have no selection.
+  // With `onTabOut` set, Tab goes to the next layer instead; Shift+Tab still
+  // reaches the toggles.
   return (
     <div className="space-y-1"
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}>
@@ -748,13 +795,14 @@ function RichField(props: TextEditorProps) {
       <div
         {...fieldProps}
         onBlur={undefined}
+        onKeyDown={tabOutKey(onTabOut)}
         id={id}
         aria-labelledby={`${id}-label`}
         // One input-row tall (h-8) when empty; a contenteditable div is
         // height:auto, so it grows a line at a time and the panel scrolls.
         className={cn(
           "min-h-8",
-          "w-full space-y-0.5 rounded-lg border border-input bg-transparent px-2.5 py-2",
+          "w-full space-y-0.5 rounded-lg border border-input bg-transparent px-2.5 py-2 touch:text-tap",
           "outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
         )}
       />

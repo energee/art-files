@@ -16,12 +16,20 @@
     "core:window:allow-destroy",
     "dialog:allow-save",
     "dialog:allow-open",
+    "dialog:allow-message",
     "opener:allow-reveal-item-in-dir",
     {
       "identifier": "fs:allow-read-file",
       "allow": [
         { "path": "**/*.[lL][aA][bB][eE][lL]" },
         { "path": "**/*.[mM][aA][sS][tT][eE][rR]" }
+      ]
+    },
+    {
+      "identifier": "fs:allow-read-file",
+      "allow": [
+        { "path": "**/*.[tT][tT][fF]" },
+        { "path": "**/*.[oO][tT][fF]" }
       ]
     },
     {
@@ -35,7 +43,8 @@
     {
       "identifier": "fs:allow-stat",
       "allow": [
-        { "path": "**/*.[lL][aA][bB][eE][lL]" }
+        { "path": "**/*.[lL][aA][bB][eE][lL]" },
+        { "path": "**/*.[mM][aA][sS][tT][eE][rR]" }
       ]
     },
     {

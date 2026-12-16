@@ -2,17 +2,20 @@
 // (guides, binding, rotation), the text/image/barcode/QR geometry and
 // typography, and the Style stack (fill, plate, stroke). Each writes only
 // through `set` with a minimal patch (LayerInspector.tsx's header). Split out
-// of LayerInspector.tsx (#433).
-import type { ReactNode } from "react";
+// of LayerInspector.tsx (#433). Each is memoized on the part of the layer it
+// reads, so typing or dragging re-renders only the sections it changes (#715).
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "@/i18n";
-import { Link2, Link2Off, RotateCcw } from "lucide-react";
+import { ChevronDownIcon, Link2, Link2Off, RotateCcw } from "lucide-react";
+import { isTauri } from "@tauri-apps/api/core";
 import { bindingOf, guideOf, uppercaseOf } from "@/model/layers";
 import type {
   BindingSide, BarcodeLayer, ImageLayer, Layer, QrLayer, Symbology, TextLayer,
 } from "@/model/layers";
 import type { DeepPartial } from "@/model/merge";
 import type { Style } from "@/types";
-import { DEFAULT_STROKE_PX } from "@/layout";
+import { DEFAULT_STROKE_PX, PX } from "@/layout";
+import { roundToStep } from "@/numeric";
 import { DEFAULT_EC_LEVEL } from "@/qr";
 import { strokeLayerOf } from "@/strokes";
 import { minModuleWarning } from "@/model/fields";
@@ -24,6 +27,10 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import {
+  Command, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator,
+} from "@/components/ui/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Toggle } from "@/components/ui/toggle";
@@ -31,14 +38,26 @@ import { ColorField } from "./ColorField";
 import { MetallicToggle } from "./MetallicToggle";
 import { BadgeSlot, ScrubField } from "./ScrubField";
 import { CharacterHeight } from "./CharacterHeight";
-import { FONT_FAMILIES, fontFamilyOf, type FontFamilyId } from "@/fontCatalog";
+import { FONT_FAMILIES, fontFamily, fontFamilyOf, type FontFamilyId, type ImportedFontId } from "@/fontCatalog";
+import { importedFamilies, labelFontCss, loadLabelFaces, registerImportedFont } from "@/fonts";
+import { readImportedFont } from "@/fontImport";
+import type { ImportedFont } from "@/labelfile";
+import { importSystemFamily, listSystemFonts, type SystemFamily } from "@/systemFonts";
+import { fileAsset, openThrough, readTarget } from "@/files";
+import { fontFilter, fontTypes } from "@/filePickers";
+import { notify } from "@/notify";
+import { errMsg } from "@/lib/utils";
+import { COARSE, useMedia } from "@/usePhoneLayout";
 import {
   BlankableField, DimensionField, Field, FieldPair, Heading, PT, Segmented, SelectField, SwitchRow,
-  useInspectorOptions, type Ctx,
+  ignoringContent, ignoringContentAndPlacement, useInspectorOptions, type Ctx,
 } from "./LayerInspectorControls";
 
-export function Position(props: Ctx & {
+export const Position = memo(function Position(props: Ctx & {
   layer: Layer; layerNames: readonly { id: string; name: string }[]; onUnbind: () => void; onBind?: (to: string, side: BindingSide) => void;
+  /** Several layers are selected: a binding is one layer's, so its rows and
+   *  the Bind button are hidden. */
+  multi?: boolean;
 }) {
   const { layer, set, badge } = props;
   const { t } = useTranslation();
@@ -54,7 +73,7 @@ export function Position(props: Ctx & {
   const showX = !horizontal;
   const showY = (!binding || horizontal) && typeof y === "number";
   const pair = (a: ReactNode, b: ReactNode) =>
-    a && b ? <FieldPair>{[a, b]}</FieldPair> : a || b;
+    a && b ? <FieldPair>{a}{b}</FieldPair> : a || b;
   const xField = showX && (
     <DimensionField badge={badge(["x"], "X")}
       id={`${id}-x`} label={guideOf(layer.guideX) ? t("X offset") : "X"} unit={props.unit} value={layer.x}
@@ -71,7 +90,9 @@ export function Position(props: Ctx & {
   );
   // A segmented row is label + three icons + badge, too wide for half of
   // the panel, so in a pair it stacks: label above, control below, its
-  // badge after the control so the control lines up under the label.
+  // badge after the control so the control lines up under the label. On a
+  // touch screen the pair is one full-width column (FieldPair) and the row
+  // stacks the same way.
   const stacked = (node: ReactNode) =>
     <div className="[&>div]:flex-col [&>div]:items-start [&>div]:gap-1 [&>div>span]:flex-row-reverse">{node}</div>;
   const hGuide = showX && (
@@ -110,7 +131,7 @@ export function Position(props: Ctx & {
   );
   // Unbound, Bind is an icon button on Rotation's row; bound, the binding's
   // own rows (Bound to, Side, Gap, Unbind) replace it.
-  const bind = !binding && (
+  const bind = !binding && !props.multi && (
     <DropdownMenu>
       <DropdownMenuTrigger render={
         <Button variant="outline" size="icon-xs" aria-label={t("Bind to layer…")} title={t("Bind to layer…")}
@@ -140,7 +161,7 @@ export function Position(props: Ctx & {
       <Heading>{t("Position")}</Heading>
       {pair(xField, yField)}
       {hGuide && vGuide ? pair(stacked(hGuide), stacked(vGuide)) : hGuide || vGuide}
-      {binding && (
+      {binding && !props.multi && (
         <>
           <Field label={t("Bound to")} badge={badge(["binding", "y"], t("Binding"))}>
             <span className="flex items-center gap-1 text-xs font-medium">
@@ -169,45 +190,193 @@ export function Position(props: Ctx & {
         </>
       )}
       {(rotation || bind) && (
-        <div className="flex items-center justify-between gap-2">
+        <div className="group/reset flex items-center justify-between gap-2">
           {rotation && <Label className="text-xs text-muted-foreground">{t("Rotation")}</Label>}
           <span className="flex items-center gap-1.5">{bind}{rotation}</span>
         </div>
       )}
     </div>
   );
-}
+}, ignoringContent);
 
-export function TextGeometry(props: Ctx & { layer: TextLayer; fontFamily?: string }) {
-  const { layer, set, badge } = props;
-  const { t } = useTranslation();
-  const { aligns } = useInspectorOptions();
-  const id = layer.id;
+type TextProps = Ctx & { layer: TextLayer; fontFamily?: string };
+
+/** Typography's rows around CharacterHeight, the one row that follows the
+ *  text being typed: it stays out of the memoized halves so they can skip. */
+export function TextGeometry(props: TextProps) {
+  const { layer, set } = props;
+  const setSize = useCallback((size: number) => set({ size }), [set]);
   return (
     <div className="space-y-1.5">
+      <TextFace {...props} />
+      <CharacterHeight key={layer.fontFamily ?? props.fontFamily} layer={layer}
+        family={fontFamilyOf({ fontFamily: layer.fontFamily ?? props.fontFamily }, importedFamilies())}
+        onChange={setSize} />
+      <TextSetting {...props} />
+    </div>
+  );
+}
+
+/** One toast for Import Font…'s refusals, so a retry replaces the last. */
+const FONT_IMPORT_TOAST = "font-import-error";
+
+/** The Font list matches what you type against each row's shown name only
+ *  (its keywords), never its value (a family id). */
+const matchName = (_value: string, search: string, keywords?: string[]) =>
+  keywords?.some((k) => k.toLowerCase().includes(search.trim().toLowerCase())) ? 1 : 0;
+
+/** The Font control: a searchable list opened from the Font field. Rows:
+ *  Default (the master's family), the bundled families, every imported
+ *  family registered this session (the registry is shared by tabs; a save
+ *  carries only the fonts its layers use), Import Font…, and on desktop a
+ *  System Fonts group of installed families, listed when the list first
+ *  opens. Picking a system family imports it into the file like Import Font…. */
+const TextFace = memo(function TextFace(props: TextProps) {
+  const { layer, set, badge } = props;
+  const { t } = useTranslation();
+  const id = layer.id;
+  const coarse = useMedia(COARSE);
+  const fontInput = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
+  const desktop = isTauri();
+  const [system, setSystem] = useState<SystemFamily[]>([]);
+  // Registered imported families, so an imported font shows its own name.
+  const imported = importedFamilies();
+  const defaultFont = t("Default ({{font}})", { font: fontFamily(fontFamilyOf(props, imported), imported).label });
+  const current = layer.fontFamily ?? "inherit";
+
+  // The installed families, scanned once a session (systemFonts.ts). Until
+  // they arrive the group is simply absent; a failed scan leaves it absent
+  // and the next open tries again.
+  useEffect(() => {
+    if (!open || !desktop) return;
+    let live = true;
+    listSystemFonts().then((families) => { if (live) setSystem(families); }, () => {});
+    return () => { live = false; };
+  }, [open, desktop]);
+
+  // Each row draws its name in its own font: register the bundled and
+  // imported faces when the list opens (a family a layer already uses is
+  // registered; the rest load here, once a session). Until a face arrives
+  // its row shows in the interface font.
+  useEffect(() => {
+    if (!open) return;
+    for (const family of [...Object.keys(FONT_FAMILIES), ...importedFamilies().keys()])
+      loadLabelFaces(family as FontFamilyId).catch(() => {});
+  }, [open]);
+
+  /** Register a read font and set it as one patch (with several layers
+   *  selected, the parent writes it to each text layer in one undo step).
+   *  Any refusal is an error toast; the layer keeps its font. */
+  const refuse = (err: unknown) =>
+    notify.error(t("Could not import font: {{error}}", { error: errMsg(err) }), { id: FONT_IMPORT_TOAST });
+  async function applyFont(read: Promise<{ id: ImportedFontId; font: ImportedFont }>) {
+    try {
+      const { id: fontId, font } = await read;
+      await registerImportedFont(fontId, font);
+      set({ fontFamily: fontId });
+    } catch (err) {
+      refuse(err);
+    }
+  }
+  /** Import Font…: the native dialog on desktop, the browser's picker, or
+   *  the hidden input where the browser has none. A cancel does nothing. */
+  async function pickFont() {
+    try {
+      const targets = await openThrough({ filter: fontFilter(), types: fontTypes(), multiple: true });
+      if (targets === undefined) fontInput.current?.click();
+      else if (targets) await applyFont(Promise.all(targets.map(readTarget)).then(readImportedFont));
+    } catch (err) {
+      refuse(err); // the picker itself failed
+    }
+  }
+  /** One row; picking it closes the list, then runs `pick`. `font` is the
+   *  CSS font-family its name is drawn in, when it names a font. */
+  const row = (value: string, label: string, pick: () => void, font?: string) => (
+    <CommandItem key={value} value={value} keywords={[label]} data-checked={value === current}
+      onSelect={() => { setOpen(false); pick(); }}>
+      {/* The row's line keeps the interface font's height; the name sits on
+          its baseline with no line height of its own, so a font declaring a
+          huge ascent (STIX Size: 2.6 em) can't push it out of the row. */}
+      <span className="truncate" title={label}>
+        {font ? <span style={{ fontFamily: font, lineHeight: 0 }}>{label}</span> : label}
+      </span>
+    </CommandItem>
+  );
+  const setFont = (value: FontFamilyId | undefined) => () => set({ fontFamily: value });
+  return (
+    <>
       <Heading>{t("Typography")}</Heading>
       <Field label={t("Font")} badge={badge(["fontFamily"], t("Font"))}>
-        <Select value={layer.fontFamily ?? "inherit"}
-          onValueChange={(value) => set({ fontFamily: value === "inherit" ? undefined : value as FontFamilyId })}>
-          <SelectTrigger size="sm" aria-label={t("Font")} className="h-7 w-40 text-xs">
-            <SelectValue>{layer.fontFamily ? FONT_FAMILIES[layer.fontFamily].label : t("Default ({{font}})", { font: FONT_FAMILIES[fontFamilyOf(props)].label })}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="inherit">{t("Default ({{font}})", { font: FONT_FAMILIES[fontFamilyOf(props)].label })}</SelectItem>
-            {Object.entries(FONT_FAMILIES).map(([value, font]) => (
-              <SelectItem key={value} value={value}>{font.label}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger render={
+            <Button type="button" variant="outline" size="sm" aria-label={t("Font")}
+              className="h-7 w-40 justify-between px-2.5 text-xs font-normal" />
+          }>
+            <span data-slot="font-value" className="truncate">
+              {layer.fontFamily ? fontFamily(layer.fontFamily, imported).label : defaultFont}
+            </span>
+            <ChevronDownIcon className="size-4 text-muted-foreground" />
+          </PopoverTrigger>
+          {/* Sized to the longest name, at least the field's width; a name
+              past max-w-80 truncates and keeps its full text as a title.
+              A touch open leaves focus alone, so no keyboard covers the list. */}
+          <PopoverContent align="start" initialFocus={(openType) => openType !== "touch"}
+            className="w-auto min-w-(--anchor-width) max-w-80 gap-0 p-0">
+            <Command filter={matchName}>
+              <CommandInput placeholder={t("Search fonts")} />
+              <CommandList>
+                <CommandGroup>
+                  {row("inherit", defaultFont, setFont(undefined), labelFontCss(fontFamilyOf(props, imported)))}
+                  {Object.entries(FONT_FAMILIES).map(([value, font]) =>
+                    row(value, font.label, setFont(value as FontFamilyId), labelFontCss(value as FontFamilyId)))}
+                  {[...imported].map(([value, font]) => row(value, font.label, setFont(value), labelFontCss(value)))}
+                </CommandGroup>
+                <CommandSeparator />
+                <CommandGroup>
+                  {row("import-font", t("Import Font…"), () => void pickFont())}
+                </CommandGroup>
+                {desktop && system.length > 0 && (
+                  <>
+                    <CommandSeparator />
+                    <CommandGroup heading={t("System Fonts")}>
+                      {/* An installed font draws by its own name; the
+                          interface font stands in if the webview has none. */}
+                      {system.map((family) => row(`system:${family.family}`, family.family,
+                        () => void applyFont(importSystemFamily(family)), `${JSON.stringify(family.family)}, system-ui, sans-serif`))}
+                    </CommandGroup>
+                  </>
+                )}
+              </CommandList>
+            </Command>
+          </PopoverContent>
+        </Popover>
+        {/* Import Font…'s fallback where the browser has no open picker. No
+            `accept` on a touch screen, where a phone's picker can grey out a
+            font it has no type for; readImportedFont refuses a wrong file. */}
+        <input ref={fontInput} type="file" multiple accept={coarse ? undefined : ".ttf,.otf"} hidden
+          onChange={(e) => {
+            const files = [...e.target.files ?? []];
+            e.target.value = "";
+            if (files.length) void applyFont(Promise.all(files.map(fileAsset)).then(readImportedFont));
+          }} />
       </Field>
       <ScrubField badge={badge(["size"], t("Size"))}
         id={`${id}-size`} label={t("Size")} unit="pt" unitTitle={t("Type size is always points")} value={layer.size}
         min={1} max={300} {...PT}
         onChange={(size) => set({ size })}
       />
-      <CharacterHeight key={layer.fontFamily ?? props.fontFamily} layer={layer}
-        family={fontFamilyOf({ fontFamily: layer.fontFamily ?? props.fontFamily })}
-        onChange={(size) => set({ size })} />
+    </>
+  );
+}, ignoringContentAndPlacement);
+
+const TextSetting = memo(function TextSetting(props: TextProps) {
+  const { layer, set, badge } = props;
+  const { t } = useTranslation();
+  const { aligns } = useInspectorOptions();
+  const id = layer.id;
+  return (
+    <>
       <Segmented
         label={t("Align")} value={layer.align} options={aligns}
         badge={badge(["align"], t("Align"))}
@@ -245,12 +414,11 @@ export function TextGeometry(props: Ctx & { layer: TextLayer; fontFamily?: strin
         badge={badge(["style.uppercase", "uppercase"], t("Uppercase"))}
         onChange={(uppercase) => set({ style: { uppercase } })}
       />
-
-    </div>
+    </>
   );
-}
+}, ignoringContentAndPlacement);
 
-export function ImageGeometry(props: Ctx & { layer: ImageLayer; rasterArt?: boolean }) {
+export const ImageGeometry = memo(function ImageGeometry(props: Ctx & { layer: ImageLayer; rasterArt?: boolean }) {
   const { layer, set, badge } = props;
   const { t } = useTranslation();
   const { fits } = useInspectorOptions();
@@ -289,9 +457,9 @@ export function ImageGeometry(props: Ctx & { layer: ImageLayer; rasterArt?: bool
       )}
     </div>
   );
-}
+}, ignoringContentAndPlacement);
 
-export function BarcodeGeometry(props: Ctx & { layer: BarcodeLayer }) {
+export const BarcodeGeometry = memo(function BarcodeGeometry(props: Ctx & { layer: BarcodeLayer }) {
   const { layer, set, badge } = props;
   const { t } = useTranslation();
   const { symbologies } = useInspectorOptions();
@@ -322,9 +490,9 @@ export function BarcodeGeometry(props: Ctx & { layer: BarcodeLayer }) {
       />
     </div>
   );
-}
+}, ignoringContentAndPlacement);
 
-export function QrGeometry(props: Ctx & { layer: QrLayer }) {
+export const QrGeometry = memo(function QrGeometry(props: Ctx & { layer: QrLayer }) {
   const { layer, set, badge } = props;
   const { t } = useTranslation();
   const { qrStyles, ecLevels } = useInspectorOptions();
@@ -344,12 +512,12 @@ export function QrGeometry(props: Ctx & { layer: QrLayer }) {
         items={ecLevels} value={layer.ecLevel ?? DEFAULT_EC_LEVEL} onChange={(v) => set({ ecLevel: v as QrLayer["ecLevel"] })} />
     </div>
   );
-}
+}, ignoringContentAndPlacement);
 
 /** Fill + plate, tracking (text only), and the stroke stack — the same
  *  controls StyleProperties' ElementStyle offered, written as `style.*`
  *  patches. */
-export function StyleSection(props: Ctx & { layer: Layer; rasterArt?: boolean }) {
+export const StyleSection = memo(function StyleSection(props: Ctx & { layer: Layer; rasterArt?: boolean }) {
   const { layer, set, badge } = props;
   const { t } = useTranslation();
   const id = layer.id;
@@ -361,7 +529,7 @@ export function StyleSection(props: Ctx & { layer: Layer; rasterArt?: boolean })
     <div className="space-y-3">
       <div className="space-y-1">
         <Heading>{t("Color")}</Heading>
-        <div className="flex items-center gap-1.5">
+        <div className="group/reset flex items-center gap-1.5">
           <div className="min-w-0 flex-1">
             {/* "No ink" is only offered where it can't break the layer: a
                 code with no fill cannot scan. */}
@@ -388,9 +556,10 @@ export function StyleSection(props: Ctx & { layer: Layer; rasterArt?: boolean })
 
       <div className="space-y-1">
         <Heading control={
-          <span className="flex items-center gap-1.5">
+          <span className="flex items-center gap-1.5 touch:gap-3">
             {/* One reset per state: here while the stroke is off, beside
-                the colour while it is on. */}
+                the colour while it is on. The wider gap on touch keeps the
+                switch's reach (switch.tsx) off the reset. */}
             <BadgeSlot badge={!strokeOn && badge(["style.stroke"], t("Stroke"))} />
             <Switch
               aria-label={t("Outer stroke")}
@@ -405,7 +574,7 @@ export function StyleSection(props: Ctx & { layer: Layer; rasterArt?: boolean })
         }>{t("Stroke")}</Heading>
         {strokeOn && (
           <>
-            <div className="flex items-center gap-1.5">
+            <div className="group/reset flex items-center gap-1.5">
               <div className="min-w-0 flex-1">
                 <ColorField
                   id={`${id}-stroke-color`} label={t("Stroke")} value={style.stroke!} allowNone={false}
@@ -421,12 +590,15 @@ export function StyleSection(props: Ctx & { layer: Layer; rasterArt?: boolean })
               />
               {badge(["style.strokeLayer"], t("Stroke Plate"))}
             </div>
-            {/* 60px cap: wider strokes swallow the letterforms long before
-                the geometry breaks. */}
-            <ScrubField badge={badge(["style.strokeWidth"], t("Stroke Width"))}
-              id={`${id}-stroke-width`} label={t("Width")} unit="px" unitTitle={t("Stroke width is pixels at 600 DPI")}
-              value={style.strokeWidth ?? DEFAULT_STROKE_PX} min={1} max={60} step={1}
-              onChange={(strokeWidth) => setStyle({ strokeWidth })}
+            {/* Saved in px at 600 DPI (PX, never the Settings DPI); the field
+                works in points so it follows the unit picker. A 0.0001pt step
+                holds every hundredth of a saved px exactly. 1 to 60px: wider
+                strokes swallow the letterforms long before the geometry breaks. */}
+            <DimensionField badge={badge(["style.strokeWidth"], t("Stroke Width"))}
+              id={`${id}-stroke-width`} label={t("Width")} unit={props.unit}
+              value={(style.strokeWidth ?? DEFAULT_STROKE_PX) * PX} min={PX} max={60 * PX}
+              step={0.0001} dragStep={PX}
+              onChange={(points) => setStyle({ strokeWidth: roundToStep(points / PX, 0.01) })}
             />
             {layer.kind === "barcode" && (
               <SwitchRow
@@ -440,4 +612,4 @@ export function StyleSection(props: Ctx & { layer: Layer; rasterArt?: boolean })
       </div>
     </div>
   );
-}
+}, ignoringContentAndPlacement);

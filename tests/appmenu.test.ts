@@ -2,7 +2,7 @@
 // the macOS application menu's Quit routing.
 import { describe, expect, it, vi } from "vitest";
 import {
-  APP_MENUS, actionsIn, macApplicationMenu, menuSymbols, nativeAccelerator,
+  APP_MENUS, macApplicationMenu, nativeAccelerator,
 } from "@/components/AppMenu";
 import type { Command } from "@/components/CommandMenu";
 
@@ -54,23 +54,6 @@ describe("file menu", () => {
     expect(ids).not.toContain("project-new");
   });
 
-  it("gives every row an SF Symbol, and every title is unique", () => {
-    const pairs = menuSymbols();
-    const actions = actionsIn(APP_MENUS);
-    // Unique: menu_symbols.rs finds each native row by its title.
-    expect(new Set(pairs.map(([title]) => title)).size).toBe(pairs.length);
-    for (const action of actions) {
-      expect(pairs.find(([title]) => title === action.text), action.id).toBeDefined();
-    }
-    expect(Object.fromEntries(pairs)).toMatchObject({
-      "New Tab": "plus.square.on.square", "Open Label…": "folder",
-      "Save Label": "square.and.arrow.down", "Export": "square.and.arrow.up",
-      "Undo": "arrow.uturn.backward", "Settings…": "gear", "Rulers": "ruler",
-      "Add Text Layer": "textformat", "Remove Layer": "trash", "Layers": "sidebar.left",
-      "Appearance": "paintpalette", "Dark": "moon", "Mask": "circle.lefthalf.filled",
-    });
-  });
-
   it("names the .label commands Label and gives Save Master its ellipsis (it opens a review)", () => {
     const file = APP_MENUS.find((menu) => menu.id === "file-menu")!;
     const texts = file.items.flatMap((entry) => entry.kind === "action" ? [entry.text] : []);
@@ -120,7 +103,7 @@ describe("view menu", () => {
     const at = view.items.findIndex((entry) => entry.kind === "submenu" && entry.id === "units-menu");
     expect(view.items[at - 1]).toMatchObject({ id: "guides" });
     const units = view.items[at];
-    expect(units).toMatchObject({ text: "Units", symbol: "ruler" });
+    expect(units).toMatchObject({ text: "Units" });
     expect(units.kind === "submenu" && units.items).toEqual([
       expect.objectContaining({ id: "unit-in", text: "Inches", check: true }),
       expect.objectContaining({ id: "unit-mm", text: "Millimetres", check: true }),
@@ -161,7 +144,6 @@ describe("macOS application menu", () => {
     const api = {
       PredefinedMenuItem: record(made.predefined),
       MenuItem: record(made.items),
-      IconMenuItem: record(made.items),
       Submenu: record([]),
     };
     return { api: api as unknown as Parameters<typeof macApplicationMenu>[0], made };
@@ -177,20 +159,28 @@ describe("macOS application menu", () => {
     await macApplicationMenu(api, [], () => undefined, quit, settingsRow, "#1");
     expect(made.predefined.map((options) => options.item)).not.toContain("Quit");
     const item = made.items.find((options) => options.accelerator === "CmdOrCtrl+Q");
-    expect(item?.text).toBe("Quit Label Lab");
+    expect(item?.text).toBe("Quit Captiva");
     (item?.action as () => void)();
     expect(quit).toHaveBeenCalledOnce();
   });
 
-  // A predefined item given `text` drops muda's own "About Label Lab" /
-  // "Hide Label Lab", so every language must name the app itself.
+  // A predefined item given `text` drops muda's own "About Captiva" /
+  // "Hide Captiva", so every language must name the app itself.
   it("names the app in the About and Hide rows", async () => {
     const { api, made } = fakeApi();
     await macApplicationMenu(api, [], () => undefined, () => undefined, settingsRow, "#1");
     const text = (item: string) => made.predefined.find((options) =>
       options.item === item || (typeof options.item === "object" && item in (options.item as object)))?.text;
-    expect(text("About")).toBe("About Label Lab");
-    expect(text("Hide")).toBe("Hide Label Lab");
+    expect(text("About")).toBe("About Captiva");
+    expect(text("Hide")).toBe("Hide Captiva");
+  });
+
+  it("builds Check for Updates… as a plain row, with no icon", async () => {
+    const { api, made } = fakeApi();
+    await macApplicationMenu(api, [], () => undefined, () => undefined, settingsRow, "#1");
+    const updater = made.items.find((options) => options.id === "check-for-updates#1");
+    expect(updater).toBeDefined();
+    expect(updater).not.toHaveProperty("icon");
   });
 
 });

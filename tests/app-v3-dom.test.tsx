@@ -17,9 +17,9 @@ type PreviewProps = import("react").ComponentProps<typeof import("../src/compone
 const perf = vi.hoisted(() => ({ facesGate: null as Promise<void> | null, fontLoads: 0, fontArgs: [] as unknown[][], source: null as import("../src/canvas/draw").CanvasRenderSource | null, margin: null as null | ((n: number) => void), preview: null as PreviewProps | null }));
 vi.mock("../src/components/Rulers", () => ({ Rulers: (props: { onMarginChange: (n: number) => void }) => { perf.margin = props.onMarginChange; return null; } }));
 vi.mock("../src/fonts", () => ({
+  importedFamilies: () => new Map(), registerImportedFonts: async () => {}, importedFontBundle: () => undefined,
   loadLabelFaces: async (...args: unknown[]) => { perf.fontLoads++; perf.fontArgs.push(args); await perf.facesGate; return (text: string, size: number) => text.length * size * 0.55; },
   labelFontCss: () => "sans-serif",
-  FONT_URLS: { poppins: {}, "barlow-condensed": {} },
   loadFonts: () => new Promise((_resolve, reject) => { exportFonts.rejects.push(reject); }),
 }));
 // Exports wait on loadFonts; the export test holds every call open to read
@@ -35,17 +35,42 @@ async function mountEditor() {
   document.body.appendChild(container);
   const root = createRoot(container);
   const onMeta = vi.fn();
+  const saveSlot: { current: (() => Promise<boolean>) | null } = { current: null };
   await act(async () => {
     root.render(createElement(DocumentEditor, {
       active: true, fileToOpen: null, onOpenSettled: vi.fn(), onMeta,
-      saveSlot: { current: null }, render: { ...DEFAULT_RENDER }, onRenderChange: vi.fn(),
+      saveSlot, render: { ...DEFAULT_RENDER }, onRenderChange: vi.fn(),
       onOpenProject: vi.fn(), onNewTab: vi.fn(), onCloseTab: vi.fn(),
       onCheckForUpdates: vi.fn(), tabStripHost: vi.fn(),
     }));
   });
   const unmount = async () => { await act(async () => { root.unmount(); }); container.remove(); };
-  return { container, onMeta, unmount };
+  return { container, onMeta, saveSlot, unmount };
 }
+
+// #734: the last tab keeps its decoded source (#724), but a hidden tab still
+// hands its preview none, so the plates empty and an in-place session ends.
+it("gives a hidden tab's preview no render source, even one that keeps its source", async () => {
+  perf.source = null;
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const props = {
+    fileToOpen: null, onOpenSettled: vi.fn(), onMeta: vi.fn(),
+    saveSlot: { current: null }, render: { ...DEFAULT_RENDER }, onRenderChange: vi.fn(),
+    onOpenProject: vi.fn(), onNewTab: vi.fn(), onCloseTab: vi.fn(),
+    onCheckForUpdates: vi.fn(), tabStripHost: vi.fn(),
+  } as unknown as import("react").ComponentProps<typeof DocumentEditor>;
+  try {
+    await act(async () => { root.render(createElement(DocumentEditor, { ...props, active: true })); });
+    await vi.waitFor(() => expect(perf.source).not.toBeNull());
+    await act(async () => { root.render(createElement(DocumentEditor, { ...props, active: false, keepSource: true })); });
+    expect(perf.source).toBeNull();
+  } finally {
+    await act(async () => { root.unmount(); });
+    container.remove();
+  }
+});
 
 const pressUndo = () => act(async () => {
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true }));
@@ -89,24 +114,33 @@ it("selects a v3 text layer, edits its content through the inspector, and undoes
 });
 
 // Issue #77: File → Save writes only the .label, so a master edit made before
-// it (an added layer) is still unsaved — the editor must keep reporting it or
-// the close prompt and the updater's dirty check go quiet and the layer is lost.
+// it (a removed master layer) is still unsaved — the editor must keep
+// reporting it or the close prompt and the updater's dirty check go quiet.
 it("still reports an unsaved master edit after the label is saved", async () => {
-  const container = document.createElement("div");
-  document.body.appendChild(container);
-  const root = createRoot(container);
-  const onMeta = vi.fn();
-  const saveSlot: { current: (() => Promise<boolean>) | null } = { current: null };
+  const { container, onMeta, saveSlot, unmount } = await mountEditor();
   try {
-    await act(async () => {
-      root.render(createElement(DocumentEditor, {
-        active: true, fileToOpen: null, onOpenSettled: vi.fn(), onMeta,
-        saveSlot, render: { ...DEFAULT_RENDER }, onRenderChange: vi.fn(),
-        onOpenProject: vi.fn(), onNewTab: vi.fn(), onCloseTab: vi.fn(),
-        onCheckForUpdates: vi.fn(), tabStripHost: vi.fn(),
-      }));
-    });
     expect(onMeta.mock.lastCall?.[0]).toMatchObject({ masterUnsaved: false });
+    const row = container.querySelector('[data-layer-id="volume"] [data-slot="sidebar-menu-button"]') as HTMLElement;
+    await act(async () => { row.click(); });
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
+    });
+    expect(onMeta.mock.lastCall?.[0]).toMatchObject({ edited: true, masterUnsaved: true });
+    let saved = false;
+    await act(async () => { saved = await saveSlot.current!(); });
+    expect(saved).toBe(true);
+    expect(onMeta.mock.lastCall?.[0]).toMatchObject({ dirty: false, edited: true, masterUnsaved: true });
+  } finally {
+    await unmount();
+  }
+});
+
+// A layer added while editing a label goes into the .label, so ⌘S alone
+// saves it — before, it went into the master and was lost on reopen with
+// "Label overrides unknown layer …; skipped." and its value benched.
+it("Add layer is a label edit that the label save keeps", async () => {
+  const { container, onMeta, saveSlot, unmount } = await mountEditor();
+  try {
     // base-ui's menu trigger opens on the full press, not click alone.
     const trigger = container.querySelector('[aria-label="Add layer"]')!;
     await act(async () => {
@@ -118,14 +152,13 @@ it("still reports an unsaved master edit after the label is saved", async () => 
     const text = Array.from(document.querySelectorAll('[role="menuitem"]'))
       .find((el) => el.textContent?.trim() === "Text") as HTMLElement;
     await act(async () => { text.click(); await Promise.resolve(); });
-    expect(onMeta.mock.lastCall?.[0]).toMatchObject({ edited: true, masterUnsaved: true });
+    expect(onMeta.mock.lastCall?.[0]).toMatchObject({ dirty: true, masterUnsaved: false });
     let saved = false;
     await act(async () => { saved = await saveSlot.current!(); });
     expect(saved).toBe(true);
-    expect(onMeta.mock.lastCall?.[0]).toMatchObject({ dirty: false, edited: true, masterUnsaved: true });
+    expect(onMeta.mock.lastCall?.[0]).toMatchObject({ dirty: false, masterUnsaved: false });
   } finally {
-    await act(async () => { root.unmount(); });
-    container.remove();
+    await unmount();
   }
 });
 
@@ -721,9 +754,9 @@ it("names the view-mode group and its keyboard shortcuts", async () => {
   } finally { await unmount(); }
 });
 
-// The inspector edits one layer: on a multi-selection it says which (#1), and
-// on a layer only an off variant adds it reads Off like the row does (#2).
-it("the inspector names its one layer in a multi-selection and reads an off variant's layer as Off", async () => {
+// A layer only an off variant adds reads Off like the row does (#2); a
+// multi-selection is headed by its count.
+it("the inspector reads an off variant's layer as Off and heads a multi-selection with its count", async () => {
   const { container, unmount } = await mountEditor();
   try {
     const rowButton = (id: string) =>
@@ -737,7 +770,69 @@ it("the inspector names its one layer in a multi-selection and reads an off vari
     expect(container.querySelector("#master-picker")!.textContent).toContain("Collab");
     expect(enabled().getAttribute("aria-pressed")).toBe("true");
     await act(async () => rowButton("name").dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })));
-    expect(document.querySelector("#name-selection-note")?.textContent).toBe("Editing Name only (2 selected)");
+    expect(document.querySelector("#name-name")?.textContent).toBe("2 layers");
   } finally { await unmount(); }
 }, 60_000);
 
+// With several layers selected, a change from the inspector reaches every
+// one of them as ONE undo step, and so does power on a selected Layers row
+// (src/model/multiEdit.ts).
+it("an inspector change and a row's power reach every selected layer, one undo step each", async () => {
+  await withCanvasEditor(async (p, container) => {
+    const rowButton = (id: string) =>
+      container.querySelector(`[data-layer-id="${id}"] [data-slot="sidebar-menu-button"]`) as HTMLButtonElement;
+    await act(async () => rowButton("barcode").click());
+    await act(async () => rowButton("name").dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })));
+    const locked = () => ["barcode", "name"].map((id) => !!layerOf(p(), id)?.locked);
+    await act(async () => (document.querySelector('[aria-label="Locked"]') as HTMLButtonElement).click());
+    expect(locked()).toEqual([true, true]);
+    await pressUndo();
+    expect(locked()).toEqual([false, false]);
+
+    const drawn = () => ["barcode", "name"].map((id) => p().layers.some((l) => l.id === id));
+    expect(drawn()).toEqual([true, true]);
+    await act(async () =>
+      (container.querySelector('[data-layer-id="name"] button[aria-label$=": enabled"]') as HTMLButtonElement).click());
+    expect(drawn()).toEqual([false, false]);
+    await pressUndo();
+    expect(drawn()).toEqual([true, true]);
+
+    // Page art picked last (a shift-range ending on Background) has no
+    // Position or Style to share, so the sheet stays on the last layer that does.
+    await act(async () => rowButton("mask").dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })));
+    expect(document.querySelector("#name-name")?.textContent).toBe("3 layers");
+    expect(document.querySelector('[aria-label="Locked"]')).not.toBeNull();
+  });
+}, 60_000);
+
+// The row menu's Reset to Master puts a layer's design back and keeps its
+// content, and the inspector header's Remove takes the whole selection.
+it("Reset to Master clears a layer's overrides, and the header's Remove removes the selection", async () => {
+  await withCanvasEditor(async (p, container) => {
+    const rowButton = (id: string) =>
+      container.querySelector(`[data-layer-id="${id}"] [data-slot="sidebar-menu-button"]`) as HTMLButtonElement;
+    const menuItem = (text: string) => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find((el) => el.textContent?.trim().startsWith(text))!;
+    await act(async () => rowButton("name").click());
+    await act(async () => (document.querySelector('[aria-label="Locked"]') as HTMLButtonElement).click());
+    expect(layerOf(p(), "name").locked).toBe(true);
+    // Right-click another row: it becomes the selection, and has nothing to reset.
+    await act(async () => {
+      rowButton("barcode").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
+      await Promise.resolve();
+    });
+    expect(document.querySelector("#barcode-name")).not.toBeNull();
+    expect(menuItem("Reset to Master").getAttribute("aria-disabled")).toBe("true");
+    await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await act(async () => {
+      rowButton("name").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
+      await Promise.resolve();
+    });
+    await act(async () => { menuItem("Reset to Master").click(); await Promise.resolve(); });
+    expect(layerOf(p(), "name").locked).toBeFalsy();
+
+    await act(async () => rowButton("barcode").dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })));
+    await act(async () => (document.querySelector('[aria-label="Remove layer"]') as HTMLButtonElement).click());
+    expect(p().layers.some((l) => l.id === "name" || l.id === "barcode")).toBe(false);
+  });
+}, 60_000);
