@@ -6,7 +6,7 @@ import type { LabelFile, Layer, Master, Variant } from "./layers";
 import { isPlain, deepEqual, deepMerge, getPath, unsafePath } from "./merge";
 import { valueOf, valuePath, widenValue } from "./resolveLayers";
 import { variantOf, withEntries, type Entry, type LayerPatch } from "./editRecords";
-import { labelOverriddenPaths, leafPaths, ownsBytes, patchLayer, patchLayerIn } from "./editLayers";
+import { labelOverriddenPaths, leafPaths, ownsBytes, reparse, setLayer, setLayerIn, unsetLayerKeys } from "./editLayers";
 import { clearLabelOverride, clearValue, setLabelOverride } from "./editLabel";
 
 /** Dot-path write, creating intermediate objects on the way down. An unsafe
@@ -291,7 +291,7 @@ export function applyPromotions(
   master: Master, label: LabelFile, promote: readonly MasterChange[], target?: string,
   importedFonts?: ReadonlySet<string>,
 ): { master: Master; label: LabelFile } {
-  return promote.reduce((acc, c) => {
+  const result = promote.reduce((acc, c) => {
     if (c.kind !== "promote" || c.path === undefined) return acc;
     // An own-property `undefined` is patchLayer's "delete this key"; null is
     // setLabelOverride's wire spelling of the same thing, and only ever sits
@@ -306,13 +306,18 @@ export function applyPromotions(
     const clears = c.to === null && !c.path.includes(".");
     const patch: Record<string, unknown> = {};
     setPath(patch, c.path, clears && target === undefined ? undefined : c.to);
+    let nextMaster: Master;
+    if (target !== undefined) nextMaster = setLayerIn(acc.master, target, c.layerId, patch as LayerPatch);
+    else if (clears) nextMaster = unsetLayerKeys(acc.master, c.layerId, [c.path]);
+    else nextMaster = setLayer(acc.master, c.layerId, patch as LayerPatch);
     return {
-      master: target === undefined
-        ? patchLayer(acc.master, c.layerId, patch as LayerPatch, importedFonts)
-        : patchLayerIn(acc.master, target, c.layerId, patch as LayerPatch, importedFonts),
+      master: nextMaster,
       label: c.source === "value"
         ? clearValue(acc.label, c.layerId)
         : clearLabelOverride(acc.label, c.layerId, c.path),
     };
   }, { master, label });
+  // Rows can depend on one another: a binding switch clears its old axis,
+  // and hiding a bound target requires hiding its dependents in the same edit.
+  return result.master === master ? result : { ...result, master: reparse(result.master, master, importedFonts) };
 }

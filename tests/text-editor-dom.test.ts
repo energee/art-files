@@ -466,6 +466,30 @@ describe("TextEditor with a vocabulary", () => {
     expect(onChange).toHaveBeenLastCalledWith([{ ...base, text: "Hazy India Pale Ale" }]);
   });
 
+  it("starts ArrowUp at the last choice and wraps back to the first", () => {
+    const { onChange } = renderEditor({ lines: [], choices: STYLES });
+    const box = openList();
+    key(box, "ArrowUp");
+    expect(options().at(-1)?.getAttribute("aria-selected")).toBe("true");
+    key(box, "Enter");
+    expect(onChange).toHaveBeenLastCalledWith([{ ...base, text: "Hazy India Pale Ale" }]);
+    act(() => { box.blur(); box.focus(); });
+    key(box, "ArrowUp");
+    key(box, "ArrowDown");
+    key(box, "Enter");
+    expect(onChange).toHaveBeenLastCalledWith([{ ...base, text: "Ultra Hopped Ale" }]);
+  });
+
+  it("starts ArrowUp at the typed-value option when no choice matches", () => {
+    const { onChange } = renderEditor({ lines: [], choices: STYLES });
+    const box = openList();
+    change(box, "Saison");
+    key(box, "ArrowUp");
+    expect(novel()?.getAttribute("aria-selected")).toBe("true");
+    key(box, "Enter");
+    expect(onChange).toHaveBeenLastCalledWith([{ ...base, text: "Saison" }]);
+  });
+
   // #784: focus stays in the input, so the highlight only reaches a screen
   // reader through aria-activedescendant, and the list takes the field's name.
   it("ties the input to the list, the highlighted option and the field's label", () => {

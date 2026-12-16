@@ -1398,3 +1398,13 @@ no status, no attempts, no delta.
 - delta: fontCatalog.ts holds the font ids, face weights and CSS names free of fonts.ts's ?url imports. render/plates.ts draws the art and white-ink mask plates from a .label against a chosen .master (v3 only; v1/v2 labels and v3 labels with legacy collab folders are refused with "Open and save this label in Label Lab first"). The mask plate is always drawn: with no mask art it floods white ink and knocks metallic elements back out, as Label Lab prints. build:render writes dist-render/label-render.js (122 KB, 37 KB gz) and copies label-render.d.ts beside it; tests/render-bundle.test.ts type-checks the .d.ts against plates.ts.
 - evidence: tests/render-plates.test.ts "with no mask art floods the mask plate…" red on 9a4f6b4c (mask null), green after. npm test 2599/2599, tsc, lint, knip@6.38.0, check-release origin/main clean. Site parity run (headless Chromium, Amethyst label vs the PDF route): base 0.47% px >8, metalness 0.06%. Not driven in the Tauri app (no app change).
 - release: binary-impacting; Unreleased bullet "No visible change to labels…" queued, no version bump.
+
+### Editor and output bug audit — fixed on fix/editor-output-audit
+- scope: file opens and saves, master promotions, editor selection and focus, validation, raster tints, PSD spacing and headless image handling. Kept main's export shutdown behavior (#845). Low-impact findings filed separately as #847, #848 and #849.
+- evidence: reconciled against 2439fce32f. Build, lint and release metadata passed. Targeted Vitest: 892 of 893 passed across 43 files, including serial reruns after timeouts. #767 still failed in isolation (`mine.png` plus an unnamed decode). Orca: Escape restored zoom from 175 to 100; Settings retained focus through a PSD resolution edit. No native desktop run.
+- release: binary-impacting; Fixed bullets queued under Unreleased, no version bump.
+
+## 2026-12-16 open-master-art-767
+- finding: #767 counted unrelated preview bitmap decodes as file opens. The regression now waits for the dropped texture and master switch, then checks the saved master ID, original filename and bytes.
+- evidence: fix/editor-output-audit — focused Vitest run with `--repeats=15` passed, all 103 save-races-dom tests passed, scoped ESLint and `tsc --noEmit` clean.
+- release: tests only; no binary change.

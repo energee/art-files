@@ -61,6 +61,39 @@ it("a cancelled drag leaves the next tap to select", () => {
   expect(onPick).toHaveBeenCalledWith("t", expect.anything());
 });
 
+it.each([false, true])("dragging selects its layer without collapsing an existing group: selected=%s", (alreadySelected) => {
+  const onPick = vi.fn();
+  const onDrag = vi.fn(() => ({ x: null, y: null, dx: 20, dy: 0 }));
+  act(() => {
+    root.render(createElement(PreviewCompare, {
+      canvasRender: source, layers: [layer], editLayerOf: (l) => l,
+      selected: alreadySelected ? ["other", "t"] : ["other"],
+      onPick, onEditText: vi.fn(), onEditUppercase: vi.fn(), onEditCommit: vi.fn(),
+      onDrag, onDragCancel: vi.fn(), onResize: vi.fn(),
+      onEditSession: vi.fn(), cornerRadiusPct: 0, zoom: 1, bleedIn: L.SHIPPED_BLEED_IN, unit: "in",
+    }));
+  });
+  const sheet = container.querySelector<HTMLDivElement>('[data-slot="label-sheet"]')!;
+  sheet.getBoundingClientRect = () => ({
+    x: 0, y: 0, left: 0, top: 0, width: L.PAGE.w, height: L.PAGE.h,
+    right: L.PAGE.w, bottom: L.PAGE.h, toJSON: () => ({}),
+  }) as DOMRect;
+  sheet.setPointerCapture = () => {};
+  const at = { clientX: 100 + L.BLEED_SHIFT + 2, clientY: 50 + L.BLEED_SHIFT + 5 };
+  const fire = (type: string, dx = 0) => act(() => {
+    sheet.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, ...at, clientX: at.clientX + dx }));
+  });
+  fire("pointerdown");
+  fire("pointermove", 1);
+  expect(onPick).not.toHaveBeenCalled();
+  fire("pointermove", 20);
+  expect(onDrag).toHaveBeenCalledWith("t", 20, 0, true);
+  fire("pointerup", 20);
+  act(() => { sheet.dispatchEvent(new MouseEvent("click", { bubbles: true, ...at })); });
+  if (alreadySelected) expect(onPick).not.toHaveBeenCalled();
+  else expect(onPick.mock.calls).toEqual([["t", {}]]);
+});
+
 // A hidden tab's editor passes no render source: both plates give up their
 // backing stores rather than sit at up to plate size behind display:none (#734).
 it("empties both plates while there is no render source", () => {
