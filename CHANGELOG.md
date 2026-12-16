@@ -6,6 +6,9 @@ that section to the new version (see .agents/release-steward.md).
 
 ## [Unreleased]
 
+### Changed
+- Updated the libraries that handle file dialogs, drag and drop, and translations. Label files and export formats are unchanged.
+
 ### Fixed
 - **Opening a label protects edits made while it loads.** Open stops rather than replacing new work. In the browser, picking the same file again while it loads focuses the first tab.
 - **Safer saves.** Desktop Save Master checks for changes to remembered files. Browser write failures now show an error instead of looking like a cancelled picker.

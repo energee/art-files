@@ -1400,3 +1400,8 @@ no status, no attempts, no delta.
 - finding: #767 counted unrelated preview bitmap decodes as file opens. The regression now waits for the dropped texture and master switch, then checks the saved master ID, original filename and bytes.
 - evidence: fix/editor-output-audit — focused Vitest run with `--repeats=15` passed, all 103 save-races-dom tests passed, scoped ESLint and `tsc --noEmit` clean.
 - release: tests only; no binary change.
+
+## 2026-12-16 zxing-852
+- finding: #852's ZXing reader now takes its local WASM as an ArrayBuffer, not a Node Buffer. Read the file as a Blob and pass its exact bytes.
+- evidence: integrate/deps-852 — `tsc --noEmit`, lint and all five qr-print-decode tests passed with zxing-wasm 3.1.9.
+- release: runtime dependencies changed; Changed bullet queued under Unreleased, no version bump.
