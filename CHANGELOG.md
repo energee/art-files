@@ -9,6 +9,7 @@ that section to the new version (see .agents/release-steward.md).
 ### Changed
 - Updated the libraries that handle file dialogs, drag and drop, and translations. Label files and export formats are unchanged.
 - **No visible change to labels.** Font handling was reorganized so labels can later be rendered outside the app.
+- **Cleaner PSD files.** Text boxes no longer carry invalid bounds, and vector masks record their path components the way Photoshop does. Layers, pixels and shapes are unchanged.
 
 ### Fixed
 - **Opening a label protects edits made while it loads.** Open stops rather than replacing new work. In the browser, picking the same file again while it loads focuses the first tab.
@@ -18,9 +19,6 @@ that section to the new version (see .agents/release-steward.md).
 - Text fields added by a variant now remember new suggestions.
 - **Exported colours and spacing match the preview.** Tinting one copy of an image leaves other copies alone. Enlarged PSD headers keep their intended letter spacing.
 - **Editing controls keep the right selection.** Dragging a layer selects it, Settings keeps focus while you type, Escape cancels a zoom edit, and Up Arrow starts at the last suggestion.
-
-### Changed
-- **Cleaner PSD files.** Text boxes no longer carry invalid bounds, and vector masks record their path components the way Photoshop does. Layers, pixels and shapes are unchanged.
 
 ## [0.1.125] - 2026-12-12
 
