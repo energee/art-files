@@ -9,7 +9,7 @@ import { planLayers, type PlacedLayer, type PlacedPage } from "../src/planLayers
 import type { MeasureFace, PlacedBarcode } from "./legacy/planShared";
 import type { BarcodeLayer } from "../src/model/layers";
 import { MASK_BLUE_HEX, PAGE } from "./legacy/layout";
-import { labelFontCss } from "../src/fonts";
+import { labelFontCss } from "../src/fontCatalog";
 import { laurelCustom, lolevLayers, planAssets, type LolevOpts } from "./fixtures";
 
 // drawPlate requires the font family explicitly (no poppins default).

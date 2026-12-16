@@ -1390,6 +1390,14 @@ no status, no attempts, no delta.
 - delta: TabsState.previous became `recent` (hidden tabs shown most recently, newest first, capped at KEPT_SOURCES = 2; closeTab drops the closed and the incoming id). useRenderSource records the asset inputs a committed generation came from and skips assembly when a held tab comes forward with the same inputs. The hidden-tab canvasRender null gate in App.tsx (ends in-place edit sessions) is unchanged.
 - evidence: red first: tabs.test.ts "recent holds the last two hidden tabs shown" and "closing a tab frees its recent slot"; render-source-dom "a kept tab coming back with unchanged inputs doesn't assemble again" (loadLabelFaces 2 calls, expected 1). Green after, plus the guard "inputs changed while hidden assembles at once". tsc, eslint on touched files clean; render-source, tabs*, tabsshell-drop, tabstrip-a11y, app-v3, preview-pointercancel: 14 files, 117 tests. Full suite not run. Not driven in the app; no memory figures measured.
 - release: binary-impacting; Changed bullet queued under Unreleased, no version bump.
+## 2026-12-12 render-export
+- finding: [feature] src/render/plates.ts renderLabelPlates, build:render (vite.render.config.ts) — the site (lolev.beer) renders a beer's label texture, metallic map, beer image and menu sprite from a .label with no PDF; it needs Label Lab's plate drawing as one browser bundle (PR #850, site plan docs/superpowers/plans/2026-12-12-label-render.md)
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/render-export @ feat/render-export, from origin/main 2439fce3
+- delta: fontCatalog.ts holds the font ids, face weights and CSS names free of fonts.ts's ?url imports. render/plates.ts draws the art and white-ink mask plates from a .label against a chosen .master (v3 only; v1/v2 labels and v3 labels with legacy collab folders are refused with "Open and save this label in Label Lab first"). The mask plate is always drawn: with no mask art it floods white ink and knocks metallic elements back out, as Label Lab prints. build:render writes dist-render/label-render.js (122 KB, 37 KB gz) and copies label-render.d.ts beside it; tests/render-bundle.test.ts type-checks the .d.ts against plates.ts.
+- evidence: tests/render-plates.test.ts "with no mask art floods the mask plate…" red on 9a4f6b4c (mask null), green after. npm test 2599/2599, tsc, lint, knip@6.38.0, check-release origin/main clean. Site parity run (headless Chromium, Amethyst label vs the PDF route): base 0.47% px >8, metalness 0.06%. Not driven in the Tauri app (no app change).
+- release: binary-impacting; Unreleased bullet "No visible change to labels…" queued, no version bump.
 
 ### Editor and output bug audit — fixed on fix/editor-output-audit
 - scope: file opens and saves, master promotions, editor selection and focus, validation, raster tints, PSD spacing and headless image handling. Kept main's export shutdown behavior (#845). Low-impact findings filed separately as #847, #848 and #849.
@@ -1400,3 +1408,8 @@ no status, no attempts, no delta.
 - finding: #767 counted unrelated preview bitmap decodes as file opens. The regression now waits for the dropped texture and master switch, then checks the saved master ID, original filename and bytes.
 - evidence: fix/editor-output-audit — focused Vitest run with `--repeats=15` passed, all 103 save-races-dom tests passed, scoped ESLint and `tsc --noEmit` clean.
 - release: tests only; no binary change.
+
+## 2026-12-16 zxing-852
+- finding: #852's ZXing reader now takes its local WASM as an ArrayBuffer, not a Node Buffer. Read the file as a Blob and pass its exact bytes.
+- evidence: integrate/deps-852 — `tsc --noEmit`, lint and all five qr-print-decode tests passed with zxing-wasm 3.1.9.
+- release: runtime dependencies changed; Changed bullet queued under Unreleased, no version bump.
