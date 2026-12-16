@@ -5,13 +5,10 @@
 // forbids embedding or that are bitmap-only. Node-safe on purpose (no ?url
 // imports, no DOM): the headless harness reads imported fonts too.
 import { t } from "@/i18n";
-import type { FontFamily, ImportedFontId } from "./fontCatalog";
+import { FACE_WEIGHT, type FontFamily, type ImportedFontId } from "./fontCatalog";
 import { openFont } from "./fontkit";
 import type { FontAsset, ImportedFont } from "./labelfile";
 import type { Face } from "./plan";
-
-/** Each label face's target OS/2 weight, in the order the id hashes faces. */
-const FACE_WEIGHTS: Record<Face, number> = { regular: 400, semibold: 600, bold: 700 };
 
 /** OS/2 fsType bits (as fontkit names them) that stop a font being imported. */
 type FsType = { noEmbedding: boolean; bitmapOnly: boolean };
@@ -62,9 +59,9 @@ export function placeFaces<T extends { weight: number }>(items: T[]): Record<Fac
     return d < 0 || (d === 0 && r.weight > best.weight) ? r : best;
   });
   return {
-    regular: nearest(FACE_WEIGHTS.regular),
-    semibold: nearest(FACE_WEIGHTS.semibold),
-    bold: nearest(FACE_WEIGHTS.bold),
+    regular: nearest(FACE_WEIGHT.regular),
+    semibold: nearest(FACE_WEIGHT.semibold),
+    bold: nearest(FACE_WEIGHT.bold),
   };
 }
 

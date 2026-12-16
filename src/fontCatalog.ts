@@ -30,6 +30,18 @@ export type FontFamilyId = BundledFontId | ImportedFontId;
  *  name of each face. */
 export type FontFamily = { label: string; ps: Record<Face, string> };
 
+/** CSS weight per plan face. Measure and draw MUST agree on this mapping —
+ *  a mismatch silently mismeasures or misdraws — so it lives once, here, and
+ *  fonts.ts (loadLabelFaces), canvas/draw and fontImport all use it. */
+export const FACE_WEIGHT = { regular: 400, semibold: 600, bold: 700 } as const satisfies Record<Face, number>;
+
+/** The CSS font-family a family's faces register under — one distinct name
+ *  per family, so two families' faces never collide in `document.fonts`.
+ *  Anything but [A-Za-z0-9_-] becomes "-" (`imported:<hex>` gives
+ *  `LabelFont-imported-<hex>`), so the name is a valid unquoted CSS
+ *  identifier whatever id a file carries. */
+export const labelFontCss = (id: FontFamilyId) => "LabelFont-" + id.replace(/[^\w-]/g, "-");
+
 export const isImportedFontId = (id: string): id is ImportedFontId => id.startsWith("imported:");
 
 /** The family behind an id. An imported id missing from `imported` (a file

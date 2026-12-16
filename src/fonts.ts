@@ -18,12 +18,19 @@ import poppinsBold from "./assets/fonts/Poppins-Bold.ttf?url";
 import barlowRegular from "./assets/fonts/BarlowCondensed-Regular.ttf?url";
 import barlowSemiBold from "./assets/fonts/BarlowCondensed-SemiBold.ttf?url";
 import barlowBold from "./assets/fonts/BarlowCondensed-Bold.ttf?url";
-import { isImportedFontId, type BundledFontId, type FontFamily, type FontFamilyId, type ImportedFontId } from "./fontCatalog";
+import {
+  FACE_WEIGHT, isImportedFontId, labelFontCss,
+  type BundledFontId, type FontFamily, type FontFamilyId, type ImportedFontId,
+} from "./fontCatalog";
 import { importedFamily, importedFontId } from "./fontImport";
 import type { ImportedFont } from "./labelfile";
 import type { MeasureFace } from "./plan";
 import type { Assets } from "./pdf/build";
 import { t } from "@/i18n";
+
+// Re-exported so the app's callers keep one import; canvas/draw reads them
+// from fontCatalog directly, since this module's ?url imports are not Node-safe.
+export { FACE_WEIGHT, labelFontCss };
 
 type Face = "regular" | "semibold" | "bold";
 
@@ -33,13 +40,6 @@ const FONT_URLS: Record<BundledFontId, Record<Face, string>> = {
   poppins: { regular: poppinsRegular, semibold: poppinsSemiBold, bold: poppinsBold },
   "barlow-condensed": { regular: barlowRegular, semibold: barlowSemiBold, bold: barlowBold },
 };
-
-/** The CSS font-family a family's faces register under — one distinct name
- *  per family, so two families' faces never collide in `document.fonts`.
- *  Anything but [A-Za-z0-9_-] becomes "-" (`imported:<hex>` gives
- *  `LabelFont-imported-<hex>`), so the name is a valid unquoted CSS
- *  identifier whatever id a file carries. */
-export const labelFontCss = (id: FontFamilyId) => "LabelFont-" + id.replace(/[^\w-]/g, "-");
 
 const importedFonts = new Map<ImportedFontId, ImportedFont>();
 let families: ReadonlyMap<ImportedFontId, FontFamily> = new Map();
@@ -89,11 +89,6 @@ export function importedFontBundle(ids: Iterable<ImportedFontId>): Record<Import
 /** The registered imported families, for fontFamily/fontFamilyOf. A new map
  *  after each registration, the same map otherwise. */
 export const importedFamilies = (): ReadonlyMap<ImportedFontId, FontFamily> => families;
-
-/** CSS weight per plan face. Measure and draw MUST agree on this mapping —
- *  a mismatch silently mismeasures or misdraws — so it lives once, beside
- *  the family it styles, and both loadLabelFaces and canvas/draw import it. */
-export const FACE_WEIGHT = { regular: 400, semibold: 600, bold: 700 } as const;
 
 /** A measurement context with kerning OFF. The PDF is drawn unkerned
  *  (pdf-lib's drawText places raw glyph advances), and canvas/draw paints

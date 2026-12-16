@@ -19,3 +19,5 @@ pnpm-workspace.yaml
 # Session memory from the `remember` agent plugin — local scratch. ESLint's
 # flat config does not read this file, so eslint.config.js ignores it too.
 .remember/
+# Output of npm run build:render (vite.render.config.ts).
+dist-render/
