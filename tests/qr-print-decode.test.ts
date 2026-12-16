@@ -4,18 +4,20 @@
 // ordinary names (the black keyline makes the gold module centres read
 // light); the shipped master's Q decodes every one, so a name corpus guards it.
 import { expect, it } from "vitest";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, openAsBlob, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { PNG } from "pngjs";
 import { prepareZXingModule, readBarcodes } from "zxing-wasm/reader";
 import { createRequire } from "node:module";
-const require = createRequire(import.meta.url);
-prepareZXingModule({ overrides: { wasmBinary: readFileSync(require.resolve("zxing-wasm/reader/zxing_reader.wasm")) } });
 import { buildArtPdf } from "../src/pdf/build";
 import { lolevMaster, lolevQrUrl } from "./fixtures/lolevMaster";
 import { assets, lolevPlan } from "./fixtures";
+
+const require = createRequire(import.meta.url);
+const wasm = await openAsBlob(require.resolve("zxing-wasm/reader/zxing_reader.wasm"));
+prepareZXingModule({ overrides: { wasmBinary: await wasm.arrayBuffer() } });
 
 /** Ordinary beer names of every length the shipped layout takes. */
 const NAMES = ["Audit Labradorite", "Lupula", "Hazy", "Obsidian Stout", "Double Dry Hopped Citra",
