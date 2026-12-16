@@ -6,6 +6,9 @@ that section to the new version (see .agents/release-steward.md).
 
 ## [Unreleased]
 
+### Changed
+- **No visible change to labels.** Font handling was reorganized so labels can later be rendered outside the app.
+
 ### Fixed
 - **Opening a label protects edits made while it loads.** Open stops rather than replacing new work. In the browser, picking the same file again while it loads focuses the first tab.
 - **Safer saves.** Desktop Save Master checks for changes to remembered files. Browser write failures now show an error instead of looking like a cancelled picker.
