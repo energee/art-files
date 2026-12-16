@@ -464,7 +464,7 @@ async function newDoc(assets: Assets, items: readonly PlacedLayer[]): Promise<{ 
   if (items.some((r) => r.kind === "text" && r.tracking)) fonts.tracked = await embedAll({ liga: false });
   // Provenance for the printer's preflight: the release version, never a
   // build time, so identical input still builds identical bytes.
-  doc.setProducer(`Label Lab ${version}`);
+  doc.setProducer(`Captiva ${version}`);
   const page = atGeometry(assets, () => {
     const added = doc.addPage([L.PAGE.w, L.PAGE.h]);
     // Printer boxes: the 8x5in die (ART, the trim inside the bleed) and the

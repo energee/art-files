@@ -1,4 +1,4 @@
-// main.rs — Label Lab's desktop shell: the updater gate, the OS
+// main.rs — Captiva's desktop shell: the updater gate, the OS
 // file-open delivery (.label paths from Finder / Explorer / argv), the
 // installed-font listing and reading (system_fonts.rs), and the macOS app-quit hook
 // (terminate.rs).

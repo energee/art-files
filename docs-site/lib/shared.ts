@@ -1,4 +1,4 @@
-export const appName = 'Label Lab';
+export const appName = 'Captiva';
 export const docsRoute = '/docs';
 export const docsImageRoute = '/og/docs';
 export const docsContentRoute = '/llms.mdx/docs';

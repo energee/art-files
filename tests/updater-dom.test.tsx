@@ -96,7 +96,7 @@ it("leaves the status bar empty when up to date, and a manual check answers in i
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     await act(async () => root.render(<DesktopUpdater checkRequest={1} statusHost={bar} />));
     const dialog = document.querySelector('[role="dialog"]')!;
-    expect(dialog.textContent).toContain("Label Lab is up to date");
+    expect(dialog.textContent).toContain("Captiva is up to date");
     const close = [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Close")!;
     await act(async () => close.click());
     expect(bar.textContent).toBe("");
@@ -201,7 +201,7 @@ it("a manual check during a download shows the download, and Restart Now reports
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     // Check for Updates… while downloading: a titled dialog, not a blank one.
     await act(async () => root.render(<DesktopUpdater checkRequest={1} statusHost={bar} />));
-    expect(dialog()).toContain("Installing Label Lab 0.2.0");
+    expect(dialog()).toContain("Installing Captiva 0.2.0");
     await act(async () => button("Close").click());
     expect(bar.textContent).toContain("Installing 0.2.0");
     await act(async () => { finish(); });

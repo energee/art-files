@@ -122,6 +122,26 @@ describe("resolveLayers", () => {
     expect(byId<BarcodeLayer>(r.layers, "barcode").value).toBe("850051366224");
   });
 
+  it.each(["number", "code"] as const)("a hidden %s input keeps its invalid value without blocking export", (input) => {
+    const master = lolevMaster();
+    const abv = byId<TextLayer>(master.layers, "abv");
+    abv.input = input;
+    abv.symbology = "upc-a";
+    const values = { abv: "not valid" };
+    for (const source of ["master", "variant", "label"] as const) {
+      abv.enabled = source !== "master";
+      master.variants.push({ id: "hidden", name: "Hidden", layers: { abv: { enabled: false } } });
+      const variants = source === "variant" ? ["hidden"] : [];
+      const overrides = source === "label" ? { abv: { enabled: false } } : undefined;
+      const hidden = resolveLayers(master, variants, values, overrides, { keepDisabled: true });
+      expect(hidden.errors).toEqual({});
+      expect(byId<TextLayer>(hidden.layers, "abv").lines[0].text).toBe("not valid");
+      expect(resolveLayers(master, variants, values, overrides).layers.some((l) => l.id === "abv")).toBe(false);
+      expect(resolveLayers(master, variants, values, { abv: { enabled: true } }).errors.abv).toBeTruthy();
+      master.variants.pop();
+    }
+  });
+
   it("a wrong-shaped value is an error", () => {
     const r = resolveLayers(lolevMaster(), ["collab"], { name: 5 as never, collabLeft: [line("x")] });
     expect(r.errors.name).toMatch(/text/i);

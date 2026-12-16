@@ -5,6 +5,10 @@
 // identical input builds byte-identical output and a sha256 IS byte
 // identity.
 //
+// PDF hashes re-baselined 2026-12-11 (Captiva rename): the Producer reads
+// "Captiva <version>" instead of "Label Lab <version>"; nothing else moved
+// (the old digests still match with the old Producer). PSD hashes unchanged.
+//
 // PDF hashes re-baselined 2026-11-12 (#776): a label with letter-spaced text
 // (the shipped master has some) embeds its faces a second time without
 // ligatures, and tracked runs draw from that set. Poppins has no ligatures,
@@ -133,8 +137,8 @@ const digests = (r: Awaited<ReturnType<typeof shipped>>) => ({
 describe("collab byte-identity goldens — Collab variant OFF, both slots loaded", () => {
   it("art PDF, mask PDF and PSD are byte-for-byte the re-baselined goldens", async () => {
     expect(digests(await shipped([]))).toEqual({
-      art: "e2153406ddb634c8123f56a601cf440c17d9ab7c19b7d8e7b6c89e8754c5195c", artLen: 74989,
-      mask: "7362f1a9ec087a81cdac935154e4165e8691cc9518a4ae92d8ccca41866496af", maskLen: 75097,
+      art: "c83c6b9a232aa4e78da4e998103b56e321ff70106f7cf54e63595bc40d5664cf", artLen: 74998,
+      mask: "eb70a4792c0640d87bda15584d0c4474a473febbd8b84c8971171cc44487756c", maskLen: 75117,
       psd: "4fe3b1b28b2822389ee437c48aaee81fbd73fdd4046220a7fc5925c724f782f4", psdLen: 1169316,
     });
   });
@@ -143,8 +147,8 @@ describe("collab byte-identity goldens — Collab variant OFF, both slots loaded
 describe("collab byte-identity goldens — Collab variant ON, both slots loaded", () => {
   it("art PDF, mask PDF and PSD are byte-for-byte the re-baselined goldens", async () => {
     expect(digests(await shipped(["collab"]))).toEqual({
-      art: "848fda23cb46e67fc28e3b6e81e1274280111e5aa52b43210bdcf93e6378a5fa", artLen: 76955,
-      mask: "1160ffe879f6138eea001c80ebe1ab07937131e809f180cf79d2b2041259f47f", maskLen: 77436,
+      art: "0ebb66d399f0d518f9a6bfffaa685f305570004f8dacedbf48ae7502e64ce25f", artLen: 76969,
+      mask: "44fc6ab53d88945c967b4bd979088dd0d558e192abb34aa717946b10843752c2", maskLen: 77449,
       psd: "8fa9894c061bd463496d54edbfb8b936e65b3071bf5827afdb7c3aba60821aaa", psdLen: 1179336,
     });
   });

@@ -11,11 +11,11 @@ const inter = Inter({
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: 'Label Lab',
-    template: '%s | Label Lab',
+    default: 'Captiva',
+    template: '%s | Captiva',
   },
   description:
-    'How to use Label Lab: fill a master, check the preview, export the print PDF.',
+    'How to use Captiva: fill a master, check the preview, export the print PDF.',
 };
 
 export default function Layout({ children }: LayoutProps<'/'>) {

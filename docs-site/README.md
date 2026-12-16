@@ -1,6 +1,6 @@
-# Label Lab user guide
+# Captiva user guide
 
-The Fumadocs site for using Label Lab: masters, layers, preview, export, the generate CLI.
+The Fumadocs site for using Captiva: masters, layers, preview, export, the generate CLI.
 
 ```bash
 # from the repository root. Always `npm ci`: an install that drifted from

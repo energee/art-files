@@ -63,7 +63,7 @@ function applyValue(l: Layer, v: LayerValue): Result {
   if (!layer) {
     return { error: l.kind === "text" ? "Expected text." : l.kind === "image" ? "Expected an image." : "Expected a code value." };
   }
-  if (layer.kind === "text") {
+  if (layer.kind === "text" && layer.enabled !== false) {
     const r = validateLayerInput(layer, plainText(layer.lines));
     if (!r.ok) return { error: r.error! };
   }

@@ -157,7 +157,7 @@ it("keeps keyboard focus on the strip when Enter on + adds a tab", async () => {
 it("refocuses the strip once the unsaved-close dialog is cancelled", async () => {
   await act(async () => { mocks.newTab?.(); });
   await act(async () => {
-    mocks.onMeta?.({ title: "Draft", dirty: true, edited: true, masterUnsaved: false, filePath: null, exporting: false, exportFailures: 0 });
+    mocks.onMeta?.({ title: "Draft", dirty: true, edited: true, masterUnsaved: false, filePath: null });
   });
   expect(tabs()[1].getAttribute("aria-label")).toBe("Draft (unsaved changes)");
   await act(async () => { pressOn(tabs()[1], "Delete"); });
@@ -219,7 +219,7 @@ it("gives a × that takes taps a 44px box on touch, and leaves an inactive tab's
 it("on touch, an inactive unsaved tab's • takes no taps; once active its control shows the × beside the •", async () => {
   await act(async () => { mocks.newTab?.(); });
   await act(async () => {
-    mocks.onMeta?.({ title: "Draft", dirty: true, edited: true, masterUnsaved: false, filePath: null, exporting: false, exportFailures: 0 });
+    mocks.onMeta?.({ title: "Draft", dirty: true, edited: true, masterUnsaved: false, filePath: null });
   });
   await act(async () => { mocks.newTab?.(); }); // the unsaved Draft is now inactive
   const draft = () => closeButtons()[1];

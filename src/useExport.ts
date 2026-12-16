@@ -5,13 +5,14 @@
 // (saved, left half-saved, failed, or saved beside a stale mask — a cancel
 // reports nothing), and where this tab's desktop exports were last written (so
 // a repeat export needs no dialog).
-import { useEffect, useId, useReducer, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { exportBegan, exportEnded } from "@/exportsRunning";
 import { nativeExists, saveThrough, type FileTarget } from "@/files";
 import { baseName, errMsg } from "@/lib/utils";
 import { notify } from "@/notify";
 import { revealAction } from "@/reveal";
 import { t } from "@/i18n";
-import type { Fill } from "@/types";
+import { prepareRasterTints, type RasterTint } from "@/exportRasters";
 import { PAGE_ART_ID, type Layer } from "@/model/layers";
 import { planLayers, type PlacedLayer } from "@/planLayers";
 import type { PlanAssets } from "@/plan";
@@ -114,7 +115,6 @@ export function useExport({
   // the files being built (#401), and blocks a second export.
   /** What is building, for the overlay: one file ("pdf") or a pair ("pdfs"). */
   const [exporting, setExporting] = useState<"pdf" | "psd" | "pdfs" | "psds" | null>(null);
-  const [exportFailures, countFailure] = useReducer((n: number) => n + 1, 0);
   // Each export run reports under its own toast id (runToastId), and a new run
   // dismisses only the previous run's. Sonner keeps a dismissed id for ~250 ms
   // and folds a toast shown under it into the dying one (useOwnedToast.ts makes
@@ -192,20 +192,16 @@ export function useExport({
     }, saveBytes);
   }
 
-  /** Every image asset's embed bytes, tinted where a layer asks
-   *  (`tintRaster`): what the exports embed. Async because a tinted raster
-   *  has to be decoded and re-encoded; SVG and untinted rasters pass through.
-   *  The preview decodes liveImages as-is and tints at draw time instead
-   *  (the plan's image items carry `tint`), so it never calls this (#414). */
-  async function imageAssets(): Promise<Record<string, CollabImage>> {
-    const tints = new Map<string, Fill>(drawLayers.flatMap((l) =>
-      l.kind === "image" && l.tintRaster && l.asset ? [[l.asset, l.style.fill] as const] : []));
+  /** Original images plus each placed source/fill pair's embed bytes.
+   *  Tinting belongs to a layer, never to its shared upload. The preview
+   *  instead tints the original bitmap at draw time (#414). */
+  async function imageAssets(tints: RasterTint[]): Promise<Record<string, CollabImage>> {
     const out: Record<string, CollabImage> = {};
-    for (const [id, c] of Object.entries(liveImages)) {
-      const fill = tints.get(id);
-      out[id] = c.image.kind !== "svg" && fill
-        ? { kind: "png", bytes: await tintedPng(c.image.bytes, fill) }
-        : c.image;
+    for (const [id, c] of Object.entries(liveImages)) out[id] = c.image;
+    for (const { source, target, fill } of tints) {
+      const image = liveImages[source]?.image;
+      if (image && image.kind !== "svg")
+        out[target] = { kind: "png", bytes: await tintedPng(image.bytes, fill) };
     }
     return out;
   }
@@ -223,10 +219,12 @@ export function useExport({
     ]);
     const packs = Object.fromEntries(loaded) as Record<FontFamilyId, Assets["fonts"]>;
     const measure = await pdfMeasureFace(packs, family);
-    const plan = withGeometry(geometry, () => planLayers(drawLayers, measure, planAssets(), { output: true }));
+    const { plan, tints } = prepareRasterTints(
+      withGeometry(geometry, () => planLayers(drawLayers, measure, planAssets(), { output: true })),
+    );
     const families = new Set(plan.flatMap((run) => run.kind === "text" && run.fontFamily ? [run.fontFamily] : []));
     const fontFamilies = Object.fromEntries([...families].map((id) => [id, packs[id]]));
-    return { plan, images: await imageAssets(), fontFamilies };
+    return { plan, images: await imageAssets(tints), fontFamilies };
   }
 
   const exportRunning = useRef(false);
@@ -243,6 +241,8 @@ export function useExport({
     const defaultName = labelPath != null ? withSuffix(labelPath, `.${extension}`) : `${exportBase}.${extension}`;
     const saved: string[] = [];
     let pending = defaultName;
+    exportBegan(); // a quit waits for it, even once this tab is closed (#765)
+    let failed = false;
     try {
       const pair = await build(geometry);
       // The art file: the remembered one, written with no dialog unless
@@ -288,7 +288,7 @@ export function useExport({
         id: toastId, action: revealAction(artPath),
       });
     } catch (error) {
-      countFailure();
+      failed = true;
       notify.error(t("Couldn't save {{file}}", { file: baseName(pending) }), {
         id: toastId,
         description: saved.length ? `${t("Saved {{files}}.", { files: saved.join(", ") })} ${errMsg(error)}` : errMsg(error),
@@ -296,6 +296,7 @@ export function useExport({
     } finally {
       exportRunning.current = false;
       setExporting(null);
+      exportEnded(failed);
     }
   }
 
@@ -338,6 +339,8 @@ export function useExport({
     const suffix = `${mode === "mask" ? "-mask" : ""}.${format}`;
     const type = format === "pdf" ? "application/pdf" : "image/vnd.adobe.photoshop";
     const name = remembered ?? (labelPath != null ? withSuffix(labelPath, suffix) : `${exportBase}${suffix}`);
+    exportBegan(); // a quit waits for it, even once this tab is closed (#765)
+    let failed = false;
     try {
       const target = !request.ask && remembered ? { path: remembered } : undefined;
       const result = await saveVia(await build(geometry), name, type, target);
@@ -351,11 +354,12 @@ export function useExport({
         if (format === "pdf") void warnIfStaleMask(path, result.name);
       }
     } catch (error) {
-      countFailure();
+      failed = true;
       notify.error(t("Couldn't save {{file}}", { file: baseName(name) }), { id: toastId, description: errMsg(error) });
     } finally {
       exportRunning.current = false;
       setExporting(null);
+      exportEnded(failed);
     }
   }
 
@@ -457,7 +461,7 @@ export function useExport({
   }
 
   return {
-    exporting, exportFailures, exportStale, forgetExportPaths,
+    exporting, exportStale, forgetExportPaths,
     buildFull, exportPdfPlate, exportPsd,
   };
 }

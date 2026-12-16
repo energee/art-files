@@ -37,7 +37,7 @@ const handle = (name: string): Handle => {
   const self: Handle = { name, isSameEntry: async (other) => other.name === self.name };
   return self;
 };
-const touched: DocumentMeta = { title: "A", dirty: false, edited: true, masterUnsaved: false, filePath: null, exporting: false, exportFailures: 0 };
+const touched: DocumentMeta = { title: "A", dirty: false, edited: true, masterUnsaved: false, filePath: null };
 
 let container: HTMLDivElement;
 let root: Root;
@@ -68,6 +68,14 @@ it("picking a file a tab already holds focuses that tab", async () => {
   await pick("a.label");
   expect(mocks.editors.map((e) => e.active)).toEqual([true, false]);
   expect(mocks.editors.map((e) => e.fileToOpen)).toEqual([null, null]);
+});
+
+it("picking a file again while it loads focuses the pending tab", async () => {
+  await pick("b.label");
+  await act(async () => { mocks.editors[1].onNewTab(); });
+  await pick("b.label");
+  expect(mocks.editors.map((e) => e.active)).toEqual([false, true, false]);
+  expect(mocks.editors[2].fileToOpen).toBeNull();
 });
 
 it("picking any other file opens it", async () => {
