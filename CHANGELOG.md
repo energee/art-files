@@ -8,6 +8,7 @@ that section to the new version (see .agents/release-steward.md).
 
 ### Changed
 - Updated the libraries that handle file dialogs, drag and drop, and translations. Label files and export formats are unchanged.
+- **No visible change to labels.** Font handling was reorganized so labels can later be rendered outside the app.
 
 ### Fixed
 - **Opening a label protects edits made while it loads.** Open stops rather than replacing new work. In the browser, picking the same file again while it loads focuses the first tab.
