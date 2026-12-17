@@ -1296,8 +1296,9 @@ export const DocumentEditor = memo(function DocumentEditor({
     active: active && viewMode === "2d" && !settingsOpen && !covered,
     layer: inspected?.layer, selected, rows, layers: settledLayers, guides, shift: BLEED_SHIFT,
     // Each guide choice, move or removal is a distinct undo step, even
-    // when it immediately follows another edit.
-    shared, patchMany: (entries) => patchMany(entries, false), rowBoxes, waitForBoxes,
+    // when it immediately follows another edit; only a held arrow key's
+    // repeats fold into the step its first press opened.
+    shared, patchMany: (entries, held = false) => patchMany(entries, held), rowBoxes, waitForBoxes,
   });
   const { previewLayers, picker } = anchors;
   /** Every layer's resolved box for the current draw list — one full place
@@ -1308,10 +1309,16 @@ export const DocumentEditor = memo(function DocumentEditor({
     : undefined, [canvasAssets, previewLayers]);
   /** Layers drawn past the die (#607): dotted in Layers like an invalid value,
    *  with a line in the inspector, but they do NOT block export. */
-  const pastDie = useMemo(() => drawBoxes
-    ? outsideGuides(drawBoxes,
-      guideLines({ physical: master.physical, guides: { left: null, center: null, right: null, top: null, bottom: null } }))
-    : new Set<string>(), [drawBoxes, master.physical]);
+  const pastDie = useMemo(() => {
+    // A guide preview moves only the drawing; the warning describes the
+    // document, so it measures the committed layers while one is showing.
+    const boxes = previewLayers === settledLayers ? drawBoxes
+      : canvasAssets && layerBoxes(settledLayers, canvasAssets.m, canvasAssets.planAssets);
+    return boxes
+      ? outsideGuides(boxes,
+        guideLines({ physical: master.physical, guides: { left: null, center: null, right: null, top: null, bottom: null } }))
+      : new Set<string>();
+  }, [drawBoxes, previewLayers, settledLayers, canvasAssets, master.physical]);
   // Keyed on the ids, not the Set: pastDie is rebuilt on every keystroke, and a
   // new Map each time would re-render the memoized LayerList per key (#605).
   const pastDieKey = [...pastDie].join("\0");
@@ -2671,7 +2678,7 @@ export const DocumentEditor = memo(function DocumentEditor({
           back on return) so a confirm can only write the visible tab's master. */}
       {pendingSave && (
         <Suspense fallback={active ? <DialogLoading /> : null}>
-          <MasterSaveReview open={active} as={pendingSave.as} changes={masterChangeList}
+          <MasterSaveReview open={active} as={pendingSave.as} changes={masterChangeList} unit={unit}
             target={master.variants.find((v) => v.id === version)?.name}
             onCancel={() => { settleReview(false); setPendingSave(null); }}
             onConfirm={(promote) => {
@@ -3107,6 +3114,8 @@ export const DocumentEditor = memo(function DocumentEditor({
                   if (!twoD) show2d("art");
                   anchors.start();
                 }}
+                onResetGuide={anchors.resetSelected}
+                onMatchGuide={anchors.matchSelected}
                 onDetachGuide={anchors.detachSelected}
                 onUnbind={() => onUnbind(inspected.layer.id)}
                 onBind={(to, side) => {

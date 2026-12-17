@@ -71,8 +71,8 @@ import { useStableCallback } from "@/useStableCallback";
 /** Position's badge path groups, for page art that hides Position but may
  *  still carry an override from before (see `stalePosition`). */
 const STALE_POSITION = [
-  [["x"], "X"], [["y"], "Y"], [["guideX", "anchor"], "Horizontal guide"],
-  [["guideY", "vAnchor"], "Vertical guide"], [["binding"], "Binding"],
+  [["x"], "X"], [["y"], "Y"], [["guideX", "anchor"], "Vertical guide"],
+  [["guideY", "vAnchor"], "Horizontal guide"], [["binding"], "Binding"],
 ] as const;
 
 /** Every section's More rows hidden: the default without view prefs. */
@@ -96,7 +96,9 @@ export function LayerInspector(props: {
   layerNames: { id: string; name: string }[];
   /** Dotted paths, relative to the layer ("x", "style.fill", "binding"), that
    *  a variant/label override currently wins on → a reset badge beside the
-   *  control that writes that path. */
+   *  control that writes that path. Show and Lock in the header carry only a
+   *  mixed mark, no badge: toggling either back to the master's value drops
+   *  the label's override and an enabled variant's (patchLayers). */
   overridden: Overridden;
   /** Every edit is one minimal partial patch; the parent decides where it
    *  lands. See the file header for the two patches that need care. */
@@ -104,8 +106,14 @@ export function LayerInspector(props: {
   onReset: (path: string, source: "variant" | "label") => void;
   /** Unbind: the parent freezes the resolved coordinates before clearing the binding. */
   onUnbind: () => void; onBind?: (to: string, side: BindingSide) => void;
-  /** Opens the visual guide picker; detach freezes the resolved position. */
+  /** Opens the visual guide picker; reset zeroes the offset and detach
+   *  freezes the resolved position, each on the selected layers anchored on
+   *  that axis only. */
   onPickGuide?: () => void;
+  onResetGuide?: (axis: "x" | "y") => void;
+  /** The guide row's ≠: anchor every selected layer to this layer's guide
+   *  on `axis` without moving it. */
+  onMatchGuide?: (axis: "x" | "y") => void;
   onDetachGuide?: (axis: "x" | "y") => void;
   /** The kind's content editor (rich text, image drop, code value), built by
    *  the parent and rendered under the header. */
@@ -150,6 +158,8 @@ export function LayerInspector(props: {
   const onUnbind = useStableCallback(props.onUnbind);
   const onBind = useStableCallback((to: string, side: BindingSide) => props.onBind?.(to, side));
   const onPickGuide = useStableCallback(() => props.onPickGuide?.());
+  const onResetGuide = useStableCallback((axis: "x" | "y") => props.onResetGuide?.(axis));
+  const onMatchGuide = useStableCallback((axis: "x" | "y") => props.onMatchGuide?.(axis));
   const onDetachGuide = useStableCallback((axis: "x" | "y") => props.onDetachGuide?.(axis));
   const onMore = useStableCallback((section: Parameters<Ctx["onMore"]>[0]) => props.onMore?.(section));
   // App builds new Sets with every edit; only new contents should reach `badge`.
@@ -164,10 +174,16 @@ export function LayerInspector(props: {
   const peersKey = multi ? JSON.stringify([layer, props.others]) : "";
   // eslint-disable-next-line react-hooks/exhaustive-deps -- peersKey is layer and props.others by value
   const peers = useMemo(() => (multi ? { layer, others: props.others! } : null), [peersKey]);
+  // A guide's ≠ goes to the parent, which re-anchors each layer in place:
+  // copying the guide alone would read each layer's x/y against a new line.
   const mixedMark = useCallback((paths: readonly string[], label: string) =>
     peers && isMixed(peers.layer, peers.others, paths) && (
-      <MixedMark label={label} onMatch={() => set(pickPaths(peers.layer, paths))} />
-    ), [peers, set]);
+      <MixedMark label={label} onMatch={() => {
+        if (paths.includes("guideX")) onMatchGuide("x");
+        else if (paths.includes("guideY")) onMatchGuide("y");
+        else set(pickPaths(peers.layer, paths));
+      }} />
+    ), [peers, set, onMatchGuide]);
   const badge = useCallback((paths: readonly string[], label: string) => (
     <>
       {mixedMark(paths, label)}
@@ -339,7 +355,7 @@ export function LayerInspector(props: {
       {!page && (
         <div id={`${layer.id}-position`} hidden={!position}>
           <Position layer={layer} layerNames={props.layerNames} onUnbind={onUnbind} onBind={props.onBind && onBind}
-            onPickGuide={props.onPickGuide && onPickGuide} onDetachGuide={props.onDetachGuide && onDetachGuide} multi={multi} {...ctx} />
+            onPickGuide={props.onPickGuide && onPickGuide} onResetGuide={props.onResetGuide && onResetGuide} onDetachGuide={props.onDetachGuide && onDetachGuide} multi={multi} {...ctx} />
         </div>
       )}
       {!floating && !page && <InspectorInk layer={layer} rasterArt={props.rasterArt} {...ctx} />}

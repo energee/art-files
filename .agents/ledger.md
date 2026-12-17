@@ -1664,3 +1664,34 @@ no status, no attempts, no delta.
 - delta: highlight original out-of-gamut RGB in magenta on art previews using the picker's profile map, independently of soft proofing. Leave direct CMYK vector inks, the mask and export data alone.
 - evidence: energee/edit-label-text-in — 206 tests across 16 suites, scoped ESLint, production build and release metadata against origin/main passed. Orca production preview with default_cmyk.icc showed magenta over saturated green and blue, unchanged mid-grey with proof off, proofed mid-grey with both toggles on and unchanged mask pixels. Switching warnings off restored proof-only colours; disabling both restored original pixels.
 - release: binary-impacting; queued preview gamut warning under Unreleased, no version bump.
+
+## 2026-12-17 review-guides-857
+- finding: [correctness/high] scripts/generate-lib.ts:389, src/model/layers.ts:49, src/components/LayerInspectorSections.tsx:144, src/model/editGestures.ts:26, src/components/Rulers.tsx:428, src/components/GuidePicker.tsx:172, src/useGuideAnchors.ts:33 — #857 review findings 3, 5, 6 (guide reset half), 7, 10, 13, 14, plus the #857 cutlist items (guideAnchor.ts:35, useGuideAnchors.ts:92, inspector.mdx:11, LayerInspectorSections.tsx:87 PRE, and the #857 nits).
+- status: done
+- attempts: 1/3
+- delta: each finding reproduced red first (generate, model-master-changes, model-edit, model-guide-anchor, gesture-boxes-dom, rulers-dom, mastersave-review-dom tests), then fixed; 2881 tests green.
+- attempted-in: .agents/worktrees/fix-guides @ fix/review-guides
+- evidence: fix/review-guides — npx tsc --noEmit clean; npm test 243 files / 2881 tests passed; npm run lint clean; npx knip@6.38.0 clean; node scripts/check-release.mjs origin/main passed.
+- status-detail: done except the deferrals below.
+- ruling: not changed, with reasons in the PR: layers.ts:111 (an out-of-repo vendored renderer, not reproducible here); LayerInspector.tsx:292 (clearOverride is still the variant reset for every other control, but #857 deliberately took the badges off Show and Lock, pinned by layerinspector-dom's #name-actions test, so a variant's Show/Lock override has no inspector reset; a design call for the user); useGuideAnchors.ts:83 (reproduced: a dragged guide saves pointer noise; rounding in model space needs two exact page-space assertions in gesture-boxes-dom changed, because BLEED_SHIFT is off the 0.01pt grid); useGuideAnchors.ts:102 (needs a new five-locale failure message); ScrubField.tsx:174 (touch layout, needs on-device measurement first); the guideX "Horizontal guide" badge naming (a copy decision for the user). Known gap: undoing a guide move leaves the tab's free copy at the moved point.
+- release: binary-impacting; Fixed bullets queued under Unreleased, no version bump.
+
+## 2026-12-17 review-guides-857-decisions
+- finding: [UX/med] src/components/LayerInspector.tsx, src/model/editLabel.ts, src/useGuideAnchors.ts — the user's rulings on three #866 deferrals: the guide ≠ match keeps layers in place, toggling Show/Lock back to the master clears a variant's override, dragged guides snap to output pixels.
+- status: done
+- attempts: 1/3
+- delta: match re-anchors via attachInPlacePatch (replaces the offset copy); patchLayers clears an enabled variant's enabled/locked override that lands on the master's value; add/move store guide points on 72/OUTPUT_DPI pt. Each reproduced red first (gesture-boxes-dom, model-edit).
+- attempted-in: .agents/worktrees/fix-guides @ fix/review-guides
+- evidence: see the validation line in PR #866 for this revision.
+- ruling: the guideX badge wording still waits on the user.
+- release: binary-impacting; Fixed bullets under Unreleased, no version bump.
+
+## 2026-12-17 review-guides-857-badge-names
+- finding: [UX/low] src/components/LayerInspectorSections.tsx:88, src/components/LayerInspector.tsx:74 — guideX (a vertical line) was labelled "Horizontal guide" and guideY "Vertical guide" in the reset badge and mixed mark, the reverse of the picker's "Vertical guide at …".
+- status: done
+- attempts: 1/3
+- delta: swapped the two labels in both places (the locale keys already exist in all five locales, unchanged); guideX/guideY doc comments in layers.ts name the line direction. Red first: layerinspector-dom "names guideX the vertical guide and guideY the horizontal guide"; four existing assertions updated to the approved wording.
+- attempted-in: .agents/worktrees/fix-guides @ fix/review-guides
+- evidence: npx tsc --noEmit clean; npm test 243 files / 2892 tests passed; npm run lint clean; npx knip@6.38.0 clean; node scripts/check-release.mjs origin/main passed.
+- ruling: user approved item 7 (name guides by line direction everywhere).
+- release: binary-impacting; Fixed bullet under Unreleased, no version bump.
