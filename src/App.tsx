@@ -2896,7 +2896,8 @@ export const DocumentEditor = memo(function DocumentEditor({
               selected={selected}
               onPick={pick}
               // Live per-keystroke updates so the canvas render IS the edit
-              // feedback, folded into one undo step per session. Keystrokes
+              // feedback, folded into one undo step per session (inPlaceStep;
+              // an undo or another edit mid-session starts a new one). Keystrokes
               // learn no choice (every prefix would join the list); the
               // session's final value is learned once, on commit, inside
               // that same undo step.

@@ -27,15 +27,15 @@ import type { CanvasAssets } from "@/canvas/draw";
 
 /** An in-place field's painter for a text layer: plain runs in the layer's
  *  base face, bold runs / header lines in its bold face (facesOf — the same
- *  pair planLayers draws with), white-ink lines white (the layer's proofed
- *  ink while proofing), everything else in the layer's ink. FACE_WEIGHT is
+ *  pair planLayers draws with), white-ink runs as inkOf paints a white-ink
+ *  layer, everything else in the layer's ink. FACE_WEIGHT is
  *  the one face→CSS-weight table measure and draw already share. Lines and
  *  runs inherit wrapping from the field. */
 function paintFor(faces: { base: Face; bold: Face }, st: Style, proof?: CanvasAssets["proof"]): LinePaint {
   const plainWeight = String(FACE_WEIGHT[faces.base]);
   const boldWeight = String(FACE_WEIGHT[faces.bold]);
   const ink = inkOf(st, proof);
-  const white = proof ? ink : "#FFFFFF";
+  const white = inkOf({ ...st, layer: "white" }, proof);
   return (el, l) => {
     el.className = "outline-none";
     el.style.fontWeight = l.bold || l.header ? boldWeight : plainWeight;
