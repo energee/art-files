@@ -160,7 +160,8 @@ it("keeps the proof cache across a tab switch", async () => {
 });
 
 // Review #860 useSoftProof.ts:108 (user decision): a gamut map that fails
-// turns off only the warning, with its own message; Proof colors keep working.
+// turns off only the warning; Proof colors keep working and no "Showing
+// original colors" error claims otherwise.
 it("keeps Proof colors when only the gamut check fails", async () => {
   vi.mocked(readPrinterProfile).mockResolvedValue({ name: profile.name, bytes: new Uint8Array([1]) });
   mount();
@@ -172,6 +173,5 @@ it("keeps Proof colors when only the gamut check fails", async () => {
   expect(result.enabled).toBe(true);
   expect(result.pending).toBe(false);
   expect(result.canvasSource?.drawAssets.proof?.color("#00ff00")).toBe("#113355");
-  expect(notify.error).toHaveBeenCalledWith("Could not check colors against this printer profile. Gamut warning is off.");
   expect(notify.error).not.toHaveBeenCalledWith(expect.stringContaining("Showing original colors"));
 });

@@ -109,7 +109,6 @@ const de: Record<keyof typeof en, string> = {
   "Use Proof colors in the preview toolbar to compare.": "Zum Vergleichen in der Vorschauleiste „Farbproof“ wählen.",
   "Proof colors": "Farbproof",
   "Gamut warning": "Farbraum-Warnung",
-  "Could not check colors against this printer profile. Gamut warning is off.": "Farben konnten nicht mit diesem Druckprofil geprüft werden. Die Farbraum-Warnung ist aus.",
   "Highlight colors outside {{profile}} in magenta": "Farben außerhalb von {{profile}} in Magenta markieren",
   "Checking gamut…": "Farbraum prüfen…",
   "Gamut unavailable": "Farbraum nicht verfügbar",

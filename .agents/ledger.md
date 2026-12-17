@@ -1691,3 +1691,12 @@ no status, no attempts, no delta.
 - attempted-in: .agents/worktrees/fix-color @ fix/review-color
 - evidence: red-then-green tests/soft-proof-preview-dom.test.tsx (gamut-only failure) and tests/pdf-cmyk.test.ts (image stream 8.2x before; after 1.25x profiled, ~1.6x unprofiled on a noisy 4:2:0 fixture; mean ink error < 4 vs the Flate output via Ghostscript's decoder). Existing JPEG sample tests moved to a Ghostscript oracle with a 4-level tolerance.
 - release: binary-impacting; two Fixed bullets under Unreleased, no version bump.
+
+## 2026-12-17 review-color-hold
+- finding: [process] Gamut warning (#860) is on hold while the user reconsiders the feature.
+- status: done
+- attempts: 1/3
+- delta: reverted the stripes commit (cf367439, by 311cefd9). Trimmed the useSoftProof.ts:108 fix to its Proof-colors part: a gamut-map failure turns off only the warning, with no toast and no new locale string.
+- attempted-in: .agents/worktrees/fix-color @ fix/review-color
+- evidence: tests/soft-proof-preview-dom.test.tsx "keeps Proof colors when only the gamut check fails" still asserts warning off, proof on, and no "Showing original colors" error.
+- release: binary-impacting; Fixed bullet reworded, no version bump.

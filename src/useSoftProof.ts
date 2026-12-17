@@ -120,8 +120,8 @@ export function useSoftProof(source: CanvasRenderSource | null, active: boolean,
       if (signal.aborted) return;
       if (error instanceof GamutUnavailable) {
         // Only the warning needs the map: Proof colors, if on, carry on.
+        // ponytail: no message of its own while the Gamut warning feature is on hold.
         setWarning(false);
-        notify.error(t("Could not check colors against this printer profile. Gamut warning is off."));
         return;
       }
       setEnabled(false);
