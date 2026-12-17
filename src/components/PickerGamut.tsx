@@ -82,7 +82,13 @@ function Suggestion({ map, hex, onApply }: { map: PrinterGamut; hex: `#${string}
   const label = t("Use suggested in-gamut color {{color}}", { color: match });
   return (
     <Button type="button" variant="outline" size="xs" title={label} aria-label={label}
-      className="gap-1.5 px-1.5 font-mono text-foreground" onClick={() => onApply(match)}>
+      className="gap-1.5 px-1.5 font-mono text-foreground" onClick={(e) => {
+        // Applying makes the colour printable, which removes this button.
+        // Keep focus in the picker instead of letting it fall to <body>.
+        const picker = e.currentTarget.closest<HTMLElement>('[role="dialog"]');
+        onApply(match);
+        picker?.focus();
+      }}>
       <span aria-hidden="true" className="size-4 rounded-sm border border-foreground/15" style={{ background: match }} />
       {match}
     </Button>
