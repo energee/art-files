@@ -37,6 +37,9 @@ async function proofBitmap(bitmap: ImageBitmap, proof: SoftProof, signal: AbortS
 
 type Mode = "proof" | "warning" | "both";
 
+/** The gamut map failed while the proof itself may still work. */
+class GamutUnavailable extends Error {}
+
 // Retain only the last preview mode's converted pixels for each bitmap.
 function proofCache(id: string, name: string) {
   const images = new WeakMap<CanvasImageSource, { mode: Mode; canvas: HTMLCanvasElement }>();
@@ -49,7 +52,10 @@ function proofCache(id: string, name: string) {
   return async (assets: CanvasAssets, signal: AbortSignal, profile: ProfileSelection, mode: Mode): Promise<CanvasAssets> => {
     const base = mode === "warning" ? undefined : await softProof();
     signal.throwIfAborted();
-    const proof = mode === "proof" ? base! : (await gamutFor(profile)).highlight(base);
+    const gamut = mode === "proof" ? undefined : await gamutFor(profile).catch((error: unknown) => {
+      throw new GamutUnavailable("Gamut map unavailable", { cause: error });
+    });
+    const proof = gamut ? gamut.highlight(base) : base!;
     const proofImages: NonNullable<CanvasAssets["images"]> = {};
     for (const [key, bitmap] of Object.entries(assets.images ?? {})) {
       if (!bitmap || key === PAGE_ART_ID.mask) continue;
@@ -110,8 +116,14 @@ export function useSoftProof(source: CanvasRenderSource | null, active: boolean,
     const { signal } = controller;
     prepare(assets, signal, profile, mode).then((result) => {
       if (!signal.aborted) setReady({ prepare, mode, original: assets, converted: result });
-    }).catch(() => {
+    }).catch((error: unknown) => {
       if (signal.aborted) return;
+      if (error instanceof GamutUnavailable) {
+        // Only the warning needs the map: Proof colors, if on, carry on.
+        setWarning(false);
+        notify.error(t("Could not check colors against this printer profile. Gamut warning is off."));
+        return;
+      }
       setEnabled(false);
       setWarning(false);
       notify.error(t("Could not preview this printer profile. Showing original colors."));

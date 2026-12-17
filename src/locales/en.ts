@@ -108,6 +108,7 @@ const en = {
   "Use Proof colors in the preview toolbar to compare.": "Use Proof colors in the preview toolbar to compare.",
   "Proof colors": "Proof colors",
   "Gamut warning": "Gamut warning",
+  "Could not check colors against this printer profile. Gamut warning is off.": "Could not check colors against this printer profile. Gamut warning is off.",
   "Highlight colors outside {{profile}} in magenta": "Highlight colors outside {{profile}} in magenta",
   "Checking gamut…": "Checking gamut…",
   "Gamut unavailable": "Gamut unavailable",

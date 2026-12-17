@@ -14,10 +14,11 @@ import { measure } from "./fixtures";
 
 vi.mock("../src/printerProfiles", () => ({ readPrinterProfile: vi.fn() }));
 vi.mock("../src/notify", () => ({ notify: { error: vi.fn() } }));
-const gamut = vi.hoisted(() => ({ finish: undefined as undefined | (() => void) }));
+const gamut = vi.hoisted(() => ({ finish: undefined as undefined | (() => void), fail: undefined as undefined | (() => void) }));
 vi.mock("../src/profileGamut", () => ({
-  gamutFor: () => new Promise((resolve) => {
+  gamutFor: () => new Promise((resolve, reject) => {
     gamut.finish = () => resolve({ highlight: () => ({ color: () => "#ff00ff", rgba: () => {} }) });
+    gamut.fail = () => reject(new Error("no reverse table"));
   }),
 }));
 vi.mock("../src/softProof", () => ({
@@ -156,4 +157,21 @@ it("keeps the proof cache across a tab switch", async () => {
   expect(readPrinterProfile).toHaveBeenCalledTimes(1);
   expect(result.pending).toBe(false);
   expect(result.canvasSource?.drawAssets).toBe(proofed?.drawAssets);
+});
+
+// Review #860 useSoftProof.ts:108 (user decision): a gamut map that fails
+// turns off only the warning, with its own message; Proof colors keep working.
+it("keeps Proof colors when only the gamut check fails", async () => {
+  vi.mocked(readPrinterProfile).mockResolvedValue({ name: profile.name, bytes: new Uint8Array([1]) });
+  mount();
+  await toggle();
+  await act(async () => { result.toggleWarning(); });
+  await act(async () => { gamut.fail!(); });
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(result.warning).toBe(false);
+  expect(result.enabled).toBe(true);
+  expect(result.pending).toBe(false);
+  expect(result.canvasSource?.drawAssets.proof?.color("#00ff00")).toBe("#113355");
+  expect(notify.error).toHaveBeenCalledWith("Could not check colors against this printer profile. Gamut warning is off.");
+  expect(notify.error).not.toHaveBeenCalledWith(expect.stringContaining("Showing original colors"));
 });

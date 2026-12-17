@@ -109,6 +109,7 @@ const fr: Record<keyof typeof en, string> = {
   "Use Proof colors in the preview toolbar to compare.": "Pour comparer, utilisez « Couleurs d’épreuve » dans la barre d’aperçu.",
   "Proof colors": "Couleurs d’épreuve",
   "Gamut warning": "Alerte de gamut",
+  "Could not check colors against this printer profile. Gamut warning is off.": "Impossible de vérifier les couleurs avec ce profil d’impression. L’alerte de gamut est désactivée.",
   "Highlight colors outside {{profile}} in magenta": "Afficher en magenta les couleurs hors du gamut de {{profile}}",
   "Checking gamut…": "Vérification du gamut…",
   "Gamut unavailable": "Gamut indisponible",
