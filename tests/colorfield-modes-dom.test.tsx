@@ -211,3 +211,25 @@ it("does not take focus when a CMYK value arrives from outside", () => {
   field.reset("cmyk(10,20,30,40)");
   expect(document.activeElement).toBe(document.body);
 });
+
+// Review #855/#858 (ColorField.tsx:76): inputMode="decimal" gives comma
+// locales a "," key, so a percentage typed with it must be accepted.
+it("accepts a decimal comma in a percentage", async () => {
+  const field = mount("cmyk(10,20,30,40)");
+  await open();
+  type(channel("cyan"), "12,5");
+  expect(channel("cyan").getAttribute("aria-invalid")).toBeNull();
+  expect(parseFill(field.value()).cmyk?.[0]).toBe(12.5);
+});
+
+// Review #858 (ColorField.tsx:67): an invalid draft must not come back when
+// the colour it was typed over returns.
+it("drops an invalid percentage draft once the value changes", async () => {
+  const field = mount("cmyk(10,20,30,40)");
+  await open();
+  type(channel("cyan"), "abc");
+  act(() => channel("cyan").blur());
+  field.reset("cmyk(50,20,30,40)");
+  field.reset("cmyk(10,20,30,40)");
+  expect(channel("cyan").value).toBe("10");
+});

@@ -47,6 +47,7 @@ that section to the new version (see .agents/release-steward.md).
 - White-ink text you edit on the label stays white with only Gamut warning on, unless its colour is flagged.
 - **Smaller mask PDFs.** The separate mask no longer carries an unused copy of each image layer's artwork.
 - CMYK export handles large JPEG photos up to about 80 megapixels instead of failing at about 40.
+- CMYK percentages accept a decimal comma, as typed on phones set to comma locales, and a rejected entry no longer reappears when the colour returns.
 
 ## [0.1.125] - 2026-12-12
 

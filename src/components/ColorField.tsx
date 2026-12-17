@@ -38,8 +38,11 @@ function cmykFill(channels: Cmyk): Fill {
   return `cmyk(${channels.map(formatInk).join(",")})`;
 }
 
-function validPercentage(text: string): boolean {
-  return /^(?:\d+\.?\d*|\.\d+)$/.test(text) && Number(text) <= 100;
+/** A typed percentage as a number, or undefined. inputMode="decimal" gives
+ *  comma locales a "," key, so a decimal comma reads as a point. */
+function percentage(text: string): number | undefined {
+  const point = text.replace(",", ".");
+  return /^(?:\d+\.?\d*|\.\d+)$/.test(point) && Number(point) <= 100 ? Number(point) : undefined;
 }
 
 /** Editing one ink preserves every other ink's exact percentage. */
@@ -54,8 +57,11 @@ function CmykChannel(props: {
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<{ fill: Fill; text: string } | null>(null);
+  // A draft belongs to the value it was typed over; once that changes it is
+  // dropped, so an invalid entry can't return with the colour.
+  if (draft && draft.fill !== props.value) setDraft(null);
   const text = draft?.fill === props.value ? draft.text : null;
-  const valid = text === null || validPercentage(text);
+  const valid = text === null || percentage(text) !== undefined;
   const finish = () => { if (valid) setDraft(null); };
   return (
     <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
@@ -71,9 +77,10 @@ function CmykChannel(props: {
         onChange={(e) => {
           const text = e.target.value;
           let fill = props.value;
-          if (validPercentage(text)) {
+          const value = percentage(text);
+          if (value !== undefined) {
             const channels: Cmyk = [...props.channels];
-            channels[props.index] = Number(text);
+            channels[props.index] = value;
             fill = cmykFill(channels);
             props.onChange(fill);
           }
