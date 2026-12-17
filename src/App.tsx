@@ -89,6 +89,8 @@ import { overlayTitlebar } from "@/titlebar";
 import { useFileBaseline, useProjectSave, useSaveTurns } from "@/useProjectSave";
 import { useOwnedToast } from "@/useOwnedToast";
 import { useAdaptivePreviewPreparation } from "@/useAdaptivePreviewPreparation";
+import { useOpeningFrame } from "@/useOpeningFrame";
+import { startPreviewAssets } from "@/three/previewAssets";
 // setBleed is aliased so the call site reads as what it writes: the
 // document's actual geometry (layout.ts), not a view option.
 import {
@@ -140,7 +142,8 @@ type CanViewComponent = typeof import("@/components/CanView").CanView;
 type CanViewProps = ComponentPropsWithRef<CanViewComponent>;
 const loadCanView = () => import("@/components/CanView");
 
-function useCanView(active: boolean, visible: boolean, ready: boolean, onError: (message: string) => void) {
+function useCanView(active: boolean, mode: CanViewProps["mode"], ready: boolean, onError: (message: string) => void) {
+  const visible = mode !== null;
   const [View, setView] = useState<CanViewComponent | null>(null);
   const [intent, setIntent] = useState<CanViewProps["mode"]>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -161,6 +164,7 @@ function useCanView(active: boolean, visible: boolean, ready: boolean, onError: 
     if (!active || visible || !ready || document.visibilityState !== "visible" || !document.hasFocus()) return;
     cancel();
     const ticket = generation.current;
+    startPreviewAssets(mode);
     void loadCanView().then(m => {
       if (ticket === generation.current) return m.preloadCanAssets(mode);
     }).catch(error => console.warn("Could not preload 3D preview:", error));
@@ -172,6 +176,7 @@ function useCanView(active: boolean, visible: boolean, ready: boolean, onError: 
   });
   useEffect(() => {
     if ((!visible && !intent) || View) return;
+    if (mode) startPreviewAssets(mode);
     let cancelled = false;
     void loadCanView().then(
       m => { if (!cancelled) setView(() => m.CanView); },
@@ -180,7 +185,7 @@ function useCanView(active: boolean, visible: boolean, ready: boolean, onError: 
       },
     );
     return () => { cancelled = true; };
-  }, [visible, intent, View, onError]);
+  }, [visible, mode, intent, View, onError]);
   return { CanView: View, intent, prepare, cancel };
 }
 
@@ -1289,7 +1294,8 @@ export const DocumentEditor = memo(function DocumentEditor({
     && !editSession && !transforming && !panning && !settingsOpen && !covered
     && !missingMaster && !pendingSave;
   const { CanView, intent, prepare, cancel: cancelPreparation } =
-    useCanView(active, active && viewMode !== "2d", preparationReady, setRenderError);
+    useCanView(active, active && viewMode !== "2d" ? canSceneMode : null, preparationReady, setRenderError);
+  const opening = useOpeningFrame(active && viewMode !== "2d", active ? proof.canvasSource : null, drawLayers, render.bleedIn);
   const preparationRevision = useMemo(() => ({ doc, source: proof.canvasSource, render }),
     [doc, proof.canvasSource, render]);
   const stopIdlePreparation = useAdaptivePreviewPreparation({
@@ -2931,6 +2937,7 @@ export const DocumentEditor = memo(function DocumentEditor({
                 ...(showRulers && { paddingTop: RULER_SIZE, paddingLeft: RULER_SIZE }),
               }}>
             <PreviewCompare ref={previewRef} unit={unit} hover={layerHover}
+              painted={opening.frame}
               canvasRender={active && viewMode === "2d" ? proof.canvasSource : null}
               bleedIn={render.bleedIn}
               layers={previewLayers}
@@ -2961,8 +2968,10 @@ export const DocumentEditor = memo(function DocumentEditor({
               zoom={zoom}
               onRenderError={setRenderError} />
             </div>
+            {active && !twoD && !renderError && <div ref={opening.cover} aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center empty:hidden" />}
             {active && CanView && (
-              <CanView ref={canView}
+              <CanView ref={canView} opening={opening.frame} onFirstFrame={opening.dismiss}
                 initialView={carried.current}
                 onZoom={onCameraChange}
                 layers={drawLayers} source={proof.canvasSource} bleedIn={render.bleedIn}

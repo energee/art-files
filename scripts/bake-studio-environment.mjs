@@ -42,12 +42,12 @@ if (mode === "--check") {
         }, null, 2)}\n`);
         verifyStudioEnvironment();
         response.end("Baked");
-      } else if (url.pathname === assetUrl && url.search === "?url") {
+      } else if ([assetUrl, "/src/three/assets/can.bin"].includes(url.pathname) && url.search === "?url") {
         response.setHeader("Content-Type", "text/javascript");
-        response.end(`export default ${JSON.stringify(assetUrl)};`);
-      } else if (url.pathname === "/src/three/studioEnvironment.js" || url.pathname === "/src/three/foilMask.js") {
+        response.end(`export default ${JSON.stringify(url.pathname)};`);
+      } else if (["/src/three/studioEnvironment.js", "/src/three/foilMask.js", "/src/three/previewAssets"].includes(url.pathname)) {
         response.setHeader("Content-Type", "text/javascript");
-        const source = url.pathname.slice(1, -3) + ".ts";
+        const source = url.pathname.slice(1).replace(/\.js$/, "") + ".ts";
         response.end(transpileModule(readFileSync(new URL(source, root), "utf8"), {
           compilerOptions: { module: ModuleKind.ESNext, target: ScriptTarget.ES2022 },
         }).outputText);

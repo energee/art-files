@@ -14,8 +14,13 @@ interface MaskPlate {
 
 export interface LabelTextures {
   art: HTMLCanvasElement;
-  /** Only the first, smaller paint has a pending full-size replacement. */
-  refine?: () => HTMLCanvasElement;
+  /** Both plates promote together, never a full-size wrap with a draft mask. */
+  detail?: {
+    plan: readonly PlacedLayer[];
+    width: number;
+    height: number;
+    finish: (pair?: { art: HTMLCanvasElement; mask: HTMLCanvasElement | null }) => LabelTextures;
+  };
   /** Null is a solid white-ink flood, not an unpainted metallic page. */
   mask: MaskPlate | null;
 }
@@ -68,36 +73,49 @@ function sameMaskItem(a: PlacedLayer, b: PlacedLayer, assets: CanvasAssets, prev
 export function buildLabelTextures(
   plan: readonly PlacedLayer[], assets: CanvasAssets, fontCss: string, previous: LabelTextures | null,
   begin?: (art: HTMLCanvasElement, foil: boolean) => number,
+  opening?: { art: HTMLCanvasElement; mask: HTMLCanvasElement | null },
 ): LabelTextures {
   const scale = Math.min(4, 4096 / Math.max(PAGE.w, PAGE.h));
-  const paint = (canvas: HTMLCanvasElement, mode: "art" | "mask", density = scale) => {
-    canvas.width = Math.round(PAGE.w * density);
-    canvas.height = Math.round(PAGE.h * density);
+  const width = Math.round(PAGE.w * scale), height = Math.round(PAGE.h * scale);
+  const paint = (mode: "art" | "mask", w: number, h: number, canvas = document.createElement("canvas")) => {
+    canvas.width = w;
+    canvas.height = h;
     drawPlate(canvas.getContext("2d")!, plan, assets, mode, fontCss);
     return canvas;
   };
   const foil = plan.some(item => needsMask(item, assets));
-  const art = document.createElement("canvas");
-  // Start the exact material variant before painting either plate. Only make
-  // a second pass when the opening upload saves at least half the pixels.
-  const width = begin?.(art, foil);
-  const textures: LabelTextures = { art, mask: null };
-  if (width && width < PAGE.w * scale * Math.SQRT1_2) {
-    paint(art, "art", width / PAGE.w);
-    textures.refine = () => paint(document.createElement("canvas"), "art");
-  } else {
-    paint(art, "art");
-  }
-  if (!foil) return textures;
-
-  // Keep foil classification, bump and softness at final resolution throughout.
+  const plate = (canvas: HTMLCanvasElement): MaskPlate => ({ canvas, plan, assets, fontCss, bleedShift: BLEED_SHIFT });
+  // Detached 2D canvases are immutable from here on. Never retain a zoomed
+  // backing store larger than the final textures or borrow an active editor.
+  const saved = opening && opening.art.width <= width && opening.art.height <= height ? opening : null;
+  const art = saved?.art ?? document.createElement("canvas");
+  const requested = begin?.(art, foil);
   const old = previous?.mask;
-  if (old && old.bleedShift === BLEED_SHIFT && old.fontCss === fontCss && old.plan.length === plan.length
-      && plan.every((item, i) => sameMaskItem(item, old.plan[i], assets, old.assets))) {
-    textures.mask = old;
-  } else {
-    const canvas = paint(document.createElement("canvas"), "mask");
-    textures.mask = { canvas, plan, assets, fontCss, bleedShift: BLEED_SHIFT };
+  const reuseMask = foil && old && !previous.detail && old.bleedShift === BLEED_SHIFT && old.fontCss === fontCss
+    && old.plan.length === plan.length
+    && plan.every((item, i) => sameMaskItem(item, old.plan[i], assets, old.assets)) ? old : null;
+
+  // Reusing an existing paint costs no raster pass. Without one, only paint
+  // twice when doing so at least halves the opening upload.
+  if (requested && (saved || requested < width * Math.SQRT1_2)) {
+    if (!saved) paint("art", requested, Math.round(PAGE.h * requested / PAGE.w), art);
+    if (art.width !== width || art.height !== height) {
+      const mask = foil ? reuseMask ?? plate(saved?.mask ?? paint("mask", art.width, art.height)) : null;
+      return {
+        art, mask,
+        detail: {
+          width, height, plan,
+          finish: pair => ({
+            art: pair?.art ?? paint("art", width, height),
+            mask: foil ? reuseMask ?? plate(pair?.mask ?? paint("mask", width, height)) : null,
+          }),
+        },
+      };
+    }
   }
-  return textures;
+  const exact = saved?.art.width === width && saved.art.height === height;
+  return {
+    art: exact ? art : paint("art", width, height, saved ? undefined : art),
+    mask: foil ? reuseMask ?? plate((exact && saved.mask) || paint("mask", width, height)) : null,
+  };
 }

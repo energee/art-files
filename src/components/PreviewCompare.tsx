@@ -21,6 +21,7 @@ import { ChevronsLeftRight } from "lucide-react";
 import { useTranslation } from "@/i18n";
 import { useStableCallback } from "@/useStableCallback";
 import { drawPlate, type CanvasRenderSource } from "@/canvas/draw";
+import type { PaintedFrame } from "@/useOpeningFrame";
 import { planLayerScene } from "@/planLayers";
 import { hitBoxesFromLayout, hitTestBoxes, selectionBounds, type LayerBox } from "@/hittestLayers";
 import type { ResizeHandle } from "@/model/edit";
@@ -85,6 +86,7 @@ export const PreviewCompare = forwardRef<
      *  "not ready yet / a 3D view is up / a hidden tab" — nothing shows, so
      *  the canvases empty, and hit-testing is skipped rather than guessed. */
     canvasRender: CanvasRenderSource | null;
+    painted?: React.RefObject<PaintedFrame | null>;
     /** The resolved layers that draw (enabled, values applied), in draw
      *  order — what the display list, the hit boxes and the drag targets are
      *  all computed from, so they cannot disagree. A QR's value trails the
@@ -159,7 +161,7 @@ export const PreviewCompare = forwardRef<
   }
 >(function PreviewCompare(
   {
-    canvasRender, layers, editLayerOf, selected, hover, onPick, onEditText, onEditCommit, onEditUppercase, onEditType, fontFamily, onDrag,
+    canvasRender, painted, layers, editLayerOf, selected, hover, onPick, onEditText, onEditCommit, onEditUppercase, onEditType, fontFamily, onDrag,
     onDragCancel, onResize, onEditSession, onTransforming, liveView, onOpenProperties, onTabOut, onSplit, bleed, cornerRadiusPct, zoom, bleedIn, onRenderError, unit,
   },
   ref,
@@ -214,6 +216,7 @@ export const PreviewCompare = forwardRef<
     if (!canvasRender || !plan) return;
     const raf = requestAnimationFrame(() => {
       try {
+        if (painted) painted.current = null;
         if (plan instanceof Error) throw plan;
         // Long-edge guard: rasterScale alone would let a user-expanded bleed
         // grow the backing store past PREVIEW_RASTER_MAX_EDGE. PAGE.w and
@@ -232,6 +235,10 @@ export const PreviewCompare = forwardRef<
           }
           drawPlate(canvas.getContext("2d")!, plan.items, canvasRender.drawAssets, mode, canvasRender.fontCss);
         }
+        if (painted && artCanvas.current) painted.current = {
+          source: canvasRender, layers, bleedIn, plan: plan.items, art: artCanvas.current,
+          mask: maskShown ? maskCanvas.current : null,
+        };
         onRenderError?.("");
       } catch (err) {
         // Routed to App's error strip; the canvases keep whatever frame
@@ -242,7 +249,7 @@ export const PreviewCompare = forwardRef<
     return () => cancelAnimationFrame(raf);
     // onRenderError is a useState setter in App — identity-stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasRender, plan, rasterScale, bleedIn, maskShown]);
+  }, [canvasRender, plan, rasterScale, bleedIn, maskShown, layers, painted]);
 
   // Which layer under the event, or null — undefined means "can't tell":
   // source not assembled, not laid out, or the click was really the divider.
@@ -413,12 +420,14 @@ export const PreviewCompare = forwardRef<
       }}
       onPointerLeave={() => hover?.set(null)}
     >
-      <canvas ref={artCanvas} className="absolute inset-0 h-full w-full" />
-      <canvas
-        ref={maskCanvas}
-        className="absolute inset-0 h-full w-full"
-        style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}
-      />
+      {(canvasRender || !painted) && <>
+        <canvas ref={artCanvas} className="absolute inset-0 h-full w-full" />
+        <canvas
+          ref={maskCanvas}
+          className="absolute inset-0 h-full w-full"
+          style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}
+        />
+      </>}
       <div role="separator" tabIndex={0} aria-label={t("White ink comparison")} title={t("White ink comparison")}
         aria-orientation="vertical" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(split)}
         data-slot="resizable-handle"

@@ -8,6 +8,8 @@ import { useTranslation } from "@/i18n";
 import { CanScene, type CanSceneMode } from "@/three/canScene";
 import { buildLabelTextures, type LabelTextures } from "@/three/labelTextures";
 import type { CanvasRenderSource } from "@/canvas/draw";
+import type { PaintedFrame } from "@/useOpeningFrame";
+import { refinePreview } from "@/three/previewDetail";
 import { planLayers } from "@/planLayers";
 import type { Layer } from "@/model/layers";
 import { cn, errMsg } from "@/lib/utils";
@@ -46,6 +48,8 @@ export const CanView = forwardRef<CanViewHandle, {
   /** The render source: fonts + decoded bitmaps for drawPlate, assembled
    *  from the display list. Null means "not ready yet". */
   source: CanvasRenderSource | null;
+  opening?: React.RefObject<PaintedFrame | null>;
+  onFirstFrame?: () => void;
   /** Repaint trigger only — see PreviewCompare's prop of the same name. */
   bleedIn: number;
   /** Null while the foreground document is showing Label or Mask. */
@@ -70,7 +74,7 @@ export const CanView = forwardRef<CanViewHandle, {
    *  corner this view's "rendering…" spinner uses, so the spinner stands down. */
   exporting?: boolean;
 }>(function CanView({
-  layers, source, bleedIn, mode, prepare = null, cornerRadiusPct,
+  layers, source, opening, onFirstFrame, bleedIn, mode, prepare = null, cornerRadiusPct,
   edgeSoftnessPct, curvePct, lightDeg, onZoom, initialView, onRenderError, exporting,
 }, ref) {
   const { t } = useTranslation();
@@ -141,9 +145,11 @@ export const CanView = forwardRef<CanViewHandle, {
     const scene = sceneRef.current;
     if (!running || !source || !scene) return;
     let cancelIdle: (() => void) | undefined;
+    let pending: AbortController | undefined;
     const cancelDetail = () => {
       scene.onDraw = undefined;
       cancelIdle?.();
+      pending?.abort();
     };
     const failed = (err: unknown) => {
       if (visible) onRenderError(errMsg(err));
@@ -152,24 +158,33 @@ export const CanView = forwardRef<CanViewHandle, {
     const show = (textures: LabelTextures) => {
       scene.applyTextures(textures);
       if (visible) onRenderError("");
-      const refine = textures.refine;
-      if (!refine) return;
-
-      const finish = () => {
-        cancelDetail();
-        try {
-          const full = { art: refine(), mask: textures.mask };
-          scene.applyTextures(full);
-          if (lastBuilt?.textures === textures) lastBuilt.textures = full;
-        } catch (err) {
-          failed(err);
-        }
+      const { detail } = textures;
+      const apply = (full: LabelTextures) => {
+        scene.onDraw = undefined;
+        scene.applyTextures(full);
+        if (lastBuilt?.textures === textures) lastBuilt.textures = full;
       };
-      // Do not let the high-resolution paint compete with the first frame,
-      // even when WebKit spends a long time compiling. Zoom takes priority.
+      let first = visible;
       scene.onDraw = zoom => {
-        if (Math.round(zoom * 100) > 100) return finish();
+        if (first) {
+          first = false;
+          onFirstFrame?.();
+        }
+        if (!detail) {
+          scene.onDraw = undefined;
+          return;
+        }
+        // An explicit zoom should not wait on a cache read or worker startup.
+        if (Math.round(zoom * 100) > 100) {
+          cancelDetail();
+          try { apply(detail.finish()); } catch (err) { failed(err); }
+          return;
+        }
         if (cancelIdle) return;
+        const finish = () => {
+          pending = new AbortController();
+          void refinePreview(detail, source, !!textures.mask, pending.signal, apply).catch(failed);
+        };
         if (window.requestIdleCallback) {
           const id = window.requestIdleCallback(finish, { timeout: 300 });
           cancelIdle = () => window.cancelIdleCallback(id);
@@ -188,13 +203,14 @@ export const CanView = forwardRef<CanViewHandle, {
     const timer = setTimeout(() => {
       started.current = true;
       try {
-        const plan = planLayers(layers, source.m, source.planAssets, { skip: source.skip });
+        const frame = visible ? opening?.current : null;
+        const plan = frame?.plan ?? planLayers(layers, source.m, source.planAssets, { skip: source.skip });
         const textures = buildLabelTextures(plan, source.drawAssets, source.fontCss, lastBuilt?.textures ?? null,
           (art, foil) => {
             const width = scene.beginArtwork(art, foil);
             // Hidden preparation has no first frame to race. Paint only once.
             return visible ? width : 0;
-          });
+          }, frame ?? undefined);
         show(textures);
         lastBuilt = { source, layers, bleedIn, textures };
       } catch (err) {
@@ -206,7 +222,7 @@ export const CanView = forwardRef<CanViewHandle, {
     return () => { clearTimeout(timer); cancelDetail(); setLoading(false); };
     // onRenderError is a useState setter in App — identity-stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [running, visible, source, layers, bleedIn]);
+  }, [running, visible, source, layers, bleedIn, opening, onFirstFrame]);
 
   useEffect(() => {
     if (target) sceneRef.current?.setMode(target);

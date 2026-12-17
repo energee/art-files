@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { CustomFile, LoadedRaster } from "@/assets/io";
 import { createBitmapCache } from "@/canvas/bitmapCache";
 import type { CanvasAssets, CanvasRenderSource } from "@/canvas/draw";
+import { previewIdentities } from "@/canvas/previewIdentity";
 import type { FontFamilyId } from "@/fontCatalog";
 import { loadLabelFaces, labelFontCss } from "@/fonts";
 import { errMsg } from "@/lib/utils";
@@ -80,10 +81,13 @@ export function useRenderSource(p: {
         // keep or close. A cancelled run asks for nothing more, so it can't
         // add bitmaps after that settling already ran (#413).
         const sources: Uint8Array[] = [];
-        const bitmap = (bytes: Uint8Array | undefined) => {
+        const imageBytes = new Map<CanvasImageSource, Uint8Array>();
+        const bitmap = async (bytes: Uint8Array | undefined) => {
           if (!bytes || cancelled) return null;
           sources.push(bytes);
-          return bitmaps.get(bytes);
+          const image = await bitmaps.get(bytes);
+          imageBytes.set(image, bytes);
+          return image;
         };
         const art = p.pageArt(true);
         // Raster bytes become a bitmap for the canvas to draw; an SVG
@@ -100,8 +104,10 @@ export function useRenderSource(p: {
         if (maskBmp) customBitmaps[PAGE_ART_ID.mask] = maskBmp;
         // Superseded: a newer run, a background tab or unmount settles the cache.
         if (cancelled) return;
+        const drawAssets: CanvasAssets = { images: customBitmaps };
+        previewIdentities.set(drawAssets, { family: p.family, images: imageBytes });
         setDecodedAssets({
-          m, planAssets: p.planAssets(), drawAssets: { images: customBitmaps }, fontCss: labelFontCss(p.family), sources,
+          m, planAssets: p.planAssets(), drawAssets, fontCss: labelFontCss(p.family), sources,
         });
         assembledFrom.current = inputs;
         assetError.clear();

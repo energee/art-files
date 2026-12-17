@@ -164,8 +164,8 @@ it.each(["idle", "zoom", "park", "edit"] as const)("only refines the current fir
   vi.stubGlobal("requestIdleCallback", undefined);
   const view = editor();
   const detail = document.createElement("canvas");
-  const refine = vi.fn(() => detail);
-  const draft = { art: document.createElement("canvas"), refine, mask: null };
+  const refine = vi.fn(() => ({ art: detail, mask: null }));
+  const draft = { art: document.createElement("canvas"), detail: { finish: refine, plan: [], width: 300, height: 150 }, mask: null };
   buildLabelTextures.mockReturnValueOnce(draft);
   try {
     await view.show("flat");
@@ -187,7 +187,8 @@ it.each(["idle", "zoom", "park", "edit"] as const)("only refines the current fir
       await view.show(null);
       await view.show("can");
       expect(applied.at(-1)).toEqual({ art: detail, mask: null });
-      expect(active.scene!.onDraw).toBeUndefined();
+      active.scene!.onDraw?.(1);
+      expect(refine).toHaveBeenCalledTimes(1);
     }
   } finally {
     view.close();

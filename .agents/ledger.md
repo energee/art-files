@@ -1684,3 +1684,11 @@ no status, no attempts, no delta.
 - status: done — perf/preview-idle. Windows CI builds NSIS, checks baked inputs and exercises the production executable via CDP with SwiftShader. Preserve LF for byte-hashed source inputs.
 - verification: actionlint, ESLint, lockfile dry run, studio verification, release gate and 12 Node pin/model tests passed. Same harness passed on the energee/simplify production browser build under Chromium/SwiftShader. Native WebView2 and NSIS await Windows CI; no hardware coverage.
 - release: CI-only tooling and checkout rules, no installed runtime change or version bump.
+
+## 2026-12-17 Windows runner and preview entry 27–32
+
+- status: done. CI-only fix on perf/preview-idle (179975a9): install NSIS and launch its installed app on windows-2022. Server 2025 still refused CDP after installation. All six #862 checks passed, including the four WebView2 captures in job 154226460528. Software rendering, not physical GPU coverage.
+- branch: perf/preview-plates over perf/preview-idle. Reuse detached 2D artwork, mask and plan only for matching inputs, hold that artwork through the first draw, overlap asset reads with importing Three.js, and refine both plates via a worker or the original painter. Versioned local cache with eight entries / 64 MiB total. Proofed assets bypass worker and disk.
+- evidence: Starter WKWebView at 1440 × 960 @2x, direct click to rAF after textured draw, three fresh processes per condition, shared driver cache and site storage. Median Rendered 297 → 284 ms and Can 287 → 269 ms, warm Mask returns 47 → 53 and 52 → 49 ms. No sub-150 ms claim. Art and mask 1800 × 1136 → 2341 × 1477. Final plate hashes matched the previous renderer and across worker and persistent-cache paths. No early asset fetches. Ignored out/preview-27-32.json.
+- verification: 281 tests in 38 suites including PDF/PSD (spinner suite rerun uncached after shared cache ENOENT), TypeScript/Vite, lint, Knip, baked assets and native studio parity passed. Orca and Chromium SwiftShader exercised Rendered, Can, pack and return via Mask. Windows CI result applies to parent only.
+- release: binary-impacting preview changes; Changed under Unreleased, no version bump. Release steward: Main.

@@ -1,14 +1,12 @@
 import * as THREE from "three";
-import canUrl from "./assets/can.bin?url";
 import can from "./assets/can.json";
+import { readCanBytes } from "./previewAssets";
 
 /** Fresh geometry ownership; the scene decides whether to cache or share it.
  * Positions/normals remain authored float32 bits. Apply can.json's transform
  * to the mesh, not its attributes, to avoid a second precision conversion. */
 export async function loadCanGeometry(): Promise<THREE.BufferGeometry> {
-  const response = await fetch(canUrl);
-  if (!response.ok) throw new Error(`Failed to load can model: ${response.status}`);
-  const bytes = await response.arrayBuffer();
+  const bytes = await readCanBytes();
   if (bytes.byteLength < 16) throw new Error("Invalid can model header");
   const header = new DataView(bytes, 0, 16);
   if (header.getBigUint64(0, true) !== 0x0031444f4d4e4143n) throw new Error("Invalid can model format"); // CANMOD1\0

@@ -25,17 +25,30 @@ it("omits the mask only for a flood with no visible knockouts", () => {
   expect(mask({ ...paths, layer: "metallic" })).not.toBeNull();
 });
 
-it("paints a small opening plate without losing mask resolution or changing settled dimensions", () => {
+it("refines both small opening plates and never reuses a draft mask on edits", () => {
   const plan = [{ ...paths, layer: "metallic" as const }];
   const full = buildLabelTextures(plan, {}, "serif", null);
   const first = buildLabelTextures(plan, {}, "serif", null, () => 800);
   expect(first.art.width).toBe(800);
-  expect(first.mask!.canvas.width).toBe(full.art.width);
-  const refined = first.refine!();
-  expect([refined.width, refined.height]).toEqual([full.art.width, full.art.height]);
+  expect(first.mask!.canvas.width).toBe(800);
+  const refined = first.detail!.finish();
+  expect([refined.art.width, refined.art.height]).toEqual([full.art.width, full.art.height]);
+  expect(refined.mask!.canvas.width).toBe(full.art.width);
+  expect(buildLabelTextures(plan, {}, "serif", first).mask!.canvas.width).toBe(full.art.width);
   const large = buildLabelTextures(plan, {}, "serif", null, () => full.art.width);
   expect(large.art.width).toBe(full.art.width);
-  expect(large.refine).toBeUndefined();
+  expect(large.detail).toBeUndefined();
+});
+
+it("reuses both detached plates for the opening but never overwrites them at zoom", () => {
+  const plan = [{ ...paths, layer: "metallic" as const }];
+  const pair = { art: document.createElement("canvas"), mask: document.createElement("canvas") };
+  const draft = buildLabelTextures(plan, {}, "serif", null, () => 900, pair);
+  expect(draft.art).toBe(pair.art);
+  expect(draft.mask!.canvas).toBe(pair.mask);
+  const zoomed = buildLabelTextures(plan, {}, "serif", null, () => 0, pair);
+  expect(zoomed.art).not.toBe(pair.art);
+  expect(zoomed.mask!.canvas.width).toBeGreaterThan(pair.mask.width);
 });
 
 it("distinguishes unavailable, replaced and background-only page bitmaps", () => {
