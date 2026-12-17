@@ -306,13 +306,16 @@ export function applyPromotions(
     // only holds a diff, where a missing key means "inherit from the master" —
     // deleting there would hand back the very value the clear removed — so the
     // variant keeps the null tombstone and resolveLayers' applyDiff strips the
-    // key after merging.
+    // key after merging. A layer the variant ADDED is the exception: its entry
+    // is the whole layer, with nothing under it to inherit, so it clears by
+    // deletion like the base master (unsetLayerKeys routes there).
     const clears = c.to === null && !c.path.includes(".");
+    const owned = target === undefined || !acc.master.layers.some((l) => l.id === c.layerId);
     const patch: Record<string, unknown> = {};
-    setPath(patch, c.path, clears && target === undefined ? undefined : c.to);
+    setPath(patch, c.path, clears && owned ? undefined : c.to);
     let nextMaster: Master;
-    if (target !== undefined) nextMaster = setLayerIn(acc.master, target, c.layerId, patch as LayerPatch);
-    else if (clears) nextMaster = unsetLayerKeys(acc.master, c.layerId, [c.path]);
+    if (clears && owned) nextMaster = unsetLayerKeys(acc.master, c.layerId, [c.path]);
+    else if (target !== undefined) nextMaster = setLayerIn(acc.master, target, c.layerId, patch as LayerPatch);
     else nextMaster = setLayer(acc.master, c.layerId, patch as LayerPatch);
     return {
       master: nextMaster,

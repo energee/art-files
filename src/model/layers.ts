@@ -46,14 +46,14 @@ export function guideOf<G extends string | object>(g: G | "none" | undefined): E
  *  shared by placement and resize — the y axis has had `vAnchorOf` all along,
  *  and resize reading `anchor` raw instead is what made the two disagree. */
 export function hAnchorOf(l: { guideX?: LayerBase["guideX"]; anchor: Anchor }): Anchor {
-  return typeof l.guideX === "object" ? l.guideX.edge : guideOf(l.guideX) ?? l.anchor;
+  return l.guideX && typeof l.guideX === "object" ? l.guideX.edge : guideOf(l.guideX) ?? l.anchor;
 }
 
 /** The edge a layer's numeric y places: its guide attachment's edge when it
  *  has one, else its vAnchor, else the top. The ONE
  *  precedence rule, shared by placement and resize. */
 export function vAnchorOf(l: { guideY?: LayerBase["guideY"]; vAnchor?: LayerBase["vAnchor"] }): "top" | "middle" | "bottom" {
-  return typeof l.guideY === "object" ? l.guideY.edge : guideOf(l.guideY) ?? l.vAnchor ?? "top";
+  return l.guideY && typeof l.guideY === "object" ? l.guideY.edge : guideOf(l.guideY) ?? l.vAnchor ?? "top";
 }
 
 /** Legacy below bindings and new edge bindings share one placement path. */

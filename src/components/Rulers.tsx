@@ -155,7 +155,9 @@ export const Rulers = memo(function Rulers(props: {
   onMarginChange: (points: number) => void;
   manual: readonly ManualGuide[];
   onAddManual: (axis: GuideAxis, point: number) => void;
-  onMoveManual: (id: number, point: number) => void;
+  /** `held`: an auto-repeat of the arrow key that started this move, which
+   *  folds into that press's undo step. */
+  onMoveManual: (id: number, point: number, held?: boolean) => void;
   onRemoveManual: (id: number) => void;
   /** Where a dragged guide should actually land: App snaps it to the layers,
    *  the master's guides and the other manual guides. Identity when nothing
@@ -428,10 +430,11 @@ export const Rulers = memo(function Rulers(props: {
               onKeyDown={(event) => {
                 if (event.key === "Delete" || event.key === "Backspace") {
                   event.preventDefault(); event.stopPropagation(); onRemoveManual(guide.id);
-                } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
+                } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)
+                  && !event.metaKey && !event.ctrlKey && !event.altKey) { // ⌘← is the app's, not a move
                   event.preventDefault(); event.stopPropagation();
                   const forward = event.key === "ArrowRight" || event.key === "ArrowDown";
-                  onMoveManual(guide.id, guide.point + (forward ? 1 : -1) * (event.shiftKey ? 10 : 1));
+                  onMoveManual(guide.id, guide.point + (forward ? 1 : -1) * (event.shiftKey ? 10 : 1), event.repeat);
                 }
               }}
               onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={cancelDrag}

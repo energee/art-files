@@ -118,9 +118,14 @@ export function GuidePicker({ picker, manual, unit, geometry }: {
     if (!overlay) return;
     overlay.focus();
     // Pane zoom uses a native listener, which runs before React's bubbling
-    // wheel handler. Stop it here without preventing the guide list scrolling.
-    const stopWheel = (event: WheelEvent) => event.stopPropagation();
-    overlay.addEventListener("wheel", stopWheel, { passive: true });
+    // wheel handler. Stop it here without preventing the guide list scrolling,
+    // but cancel a ctrl wheel (a pinch): with the pane's handler skipped,
+    // nothing else stops the browser zooming the whole page.
+    const stopWheel = (event: WheelEvent) => {
+      event.stopPropagation();
+      if (event.ctrlKey) event.preventDefault();
+    };
+    overlay.addEventListener("wheel", stopWheel, { passive: false });
     return () => overlay.removeEventListener("wheel", stopWheel);
   }, []);
   useLayoutEffect(() => {
@@ -167,8 +172,10 @@ export function GuidePicker({ picker, manual, unit, geometry }: {
         if (!event.relatedTarget?.closest("[data-picker-hit], [data-slot=guide-edge-picker]")) preview(null);
       }}
       onKeyDown={(event) => {
-        // Escape belongs to App, which also restores the inspector's focus.
-        if (event.key === "Escape") return;
+        // Escape belongs to App, which also restores the inspector's focus,
+        // and so do the ⌘/Ctrl/Alt shortcuts (Undo, Save, the panels). Only
+        // bare keys, which would act on the canvas underneath, stop here.
+        if (event.key === "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
         event.stopPropagation();
         if (event.key !== "Tab") return;
         const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];

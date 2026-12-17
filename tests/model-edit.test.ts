@@ -488,6 +488,18 @@ it("detaches at the measured position on the 0.01pt grid", () => {
   expect(bindingPatch(bound, "logo", "top", box)).toMatchObject({ x: 80.12, y: 140 });
 });
 
+// A variant's diff entry for a master layer holds only what it changes: the
+// binding, not the anchor. Detaching must place by the anchor the layer
+// RESOLVES to, or a centre-anchored layer lands half a width off.
+it("deleting a variant-added binding target detaches a master layer's variant entry in place", () => {
+  const m = setLayerIn(lolevMaster(), "collab", "name", { binding: { to: "collabLeft", side: "right", gap: 4 } });
+  const boxes = new Map([["name", { x: 123, y: 45, w: 80, h: 20 }]]);
+  const removed = removeLayer(m, "collabLeft", boxes);
+  const name = resolveLayers(removed, ["collab"], {}).layers.find((l) => l.id === "name")!;
+  expect(name.binding ?? null).toBeNull();
+  expect(placeLayers([name], () => ({ w: 80, h: 20 })).get("name")!.x).toBe(123);
+});
+
 it.each(["top", "left", "right", "bottom"] as const)("dragging a %s binding edits its signed gap and preserves the free axis", (side) => {
   const l = { ...byId(lolevMaster(), "volume"), binding: { to: "logo", side, gap: 10 }, locked: false };
   const patch = moveBy(l, 3, 4);

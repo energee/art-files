@@ -8,6 +8,7 @@ import type { GuideLines } from "@/model/position";
 import type { LayerRow } from "@/model/rows";
 import type { GuideAxis, ManualGuide } from "@/rulers";
 import { useStableCallback } from "@/useStableCallback";
+import { PT_STEP } from "@/numeric";
 
 type Entries = [string, LayerPatch][];
 type AttachedGuide = ManualGuide & { layers: Layer[] };
@@ -28,9 +29,11 @@ function attachedGuides(rows: readonly LayerRow[]) {
       found ??= new Map();
       // Resetting just one layer to its master can restore a different
       // position for the same id. Keep both lines independently selectable.
+      // Points within half the model's 0.01pt grid are one line: a bleed
+      // change's page/document round trip can leave float noise behind.
       let id = line.id;
       let guide = found.get(id);
-      while (guide && (guide.axis !== axis || guide.point !== line.point)) {
+      while (guide && (guide.axis !== axis || Math.abs(guide.point - line.point) >= PT_STEP / 2)) {
         id = id === Number.MAX_SAFE_INTEGER ? 1 : id + 1;
         guide = found.get(id);
       }
@@ -60,7 +63,8 @@ export function useGuideAnchors({
   guides: GuideLines;
   shift: number;
   shared: (layer: Layer, patch: LayerPatch) => Entries;
-  patchMany: (entries: Entries) => boolean;
+  /** `coalesce` folds the edit into the previous undo step (a held key). */
+  patchMany: (entries: Entries, coalesce?: boolean) => boolean;
   rowBoxes: () => Map<string, Box> | undefined;
   waitForBoxes: () => void;
 }) {
@@ -79,7 +83,7 @@ export function useGuideAnchors({
     const id = crypto.getRandomValues(new Uint32Array(1))[0] + 1;
     setFree((old) => [...old, { id, axis, point: point - shift }]);
   });
-  const move = useStableCallback((id: number, pagePoint: number) => {
+  const move = useStableCallback((id: number, pagePoint: number, held = false) => {
     const point = pagePoint - shift;
     const guide = attached.get(id);
     if (!guide) {
@@ -94,7 +98,7 @@ export function useGuideAnchors({
       return [owner.id, target.axis === "x"
         ? { guideX: { line, edge: target.edge } }
         : { guideY: { line, edge: target.edge } }];
-    }));
+    }), held);
   });
 
   function detach(owners: readonly Layer[], axis: GuideAxis) {
@@ -107,8 +111,15 @@ export function useGuideAnchors({
     if (guide && !detach(guide.layers, guide.axis)) return;
     setFree((old) => old.filter((g) => g.id !== id));
   });
+  /** The selected layers anchored to a guide on `axis`: the guide row's
+   *  actions reach only these, never a peer positioned some other way. */
+  const selectedOwners = (axis: GuideAxis) =>
+    rows.filter((r) => selected.includes(r.layer.id) && layerTarget(r.layer, axis)).map((r) => r.layer);
+  const resetSelected = useStableCallback((axis: GuideAxis) => {
+    patchMany(selectedOwners(axis).map((owner) => [owner.id, axis === "x" ? { x: 0 } : { y: 0 }]));
+  });
   const detachSelected = useStableCallback((axis: GuideAxis) => {
-    const owners = rows.filter((r) => selected.includes(r.layer.id) && layerTarget(r.layer, axis)).map((r) => r.layer);
+    const owners = selectedOwners(axis);
     if (!detach(owners, axis)) return;
     // Detach is not Delete: the released line stays available in this tab.
     const released = [...attached.values()].filter((g) => g.axis === axis && g.layers.every((l) => selected.includes(l.id)));
@@ -155,17 +166,25 @@ export function useGuideAnchors({
     const patch = preview.get(l.id);
     return patch ? { ...l, ...patch } as Layer : l;
   }), [layers, preview]);
+  /** The patch for a picked target. A custom line other layers already use
+   *  is written exactly as they store it: the picker's point went through
+   *  page space and back, and any drift would split the line in two. */
+  const pickedPatch = (target: GuideTarget) => {
+    const line = typeof target.line === "object" ? attached.get(target.line.id) : undefined;
+    const stored = line?.axis === target.axis ? { ...target, line: { id: line.id, point: line.point } } as GuideTarget : target;
+    return shared(pick!.layer, anchorPatch(stored));
+  };
   const onPreview = useStableCallback((target: GuideTarget | null) => {
     if (!pick || (!target && !pick.preview)) return;
-    setPick({ ...pick, preview: target ? new Map(shared(pick.layer, anchorPatch(target))) : null });
+    setPick({ ...pick, preview: target ? new Map(pickedPatch(target)) : null });
   });
   const onChoose = useStableCallback((target: GuideTarget) => {
     if (!pick) return;
-    patchMany(shared(pick.layer, anchorPatch(target)));
+    patchMany(pickedPatch(target));
     // Unmount the focused picker rather than returning focus to the inspector:
     // the next arrow belongs to the canvas, not a control in the sheet.
     setPick(null);
   });
   const picker = pick ? { axes: pick.axes, guides, onPreview, onChoose, onCancel: cancel } : undefined;
-  return { manual, attached, add, move, remove, start, detachSelected, picker, previewLayers };
+  return { manual, attached, add, move, remove, start, resetSelected, detachSelected, picker, previewLayers };
 }

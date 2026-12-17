@@ -104,8 +104,11 @@ export function LayerInspector(props: {
   onReset: (path: string, source: "variant" | "label") => void;
   /** Unbind: the parent freezes the resolved coordinates before clearing the binding. */
   onUnbind: () => void; onBind?: (to: string, side: BindingSide) => void;
-  /** Opens the visual guide picker; detach freezes the resolved position. */
+  /** Opens the visual guide picker; reset zeroes the offset and detach
+   *  freezes the resolved position, each on the selected layers anchored on
+   *  that axis only. */
   onPickGuide?: () => void;
+  onResetGuide?: (axis: "x" | "y") => void;
   onDetachGuide?: (axis: "x" | "y") => void;
   /** The kind's content editor (rich text, image drop, code value), built by
    *  the parent and rendered under the header. */
@@ -150,6 +153,7 @@ export function LayerInspector(props: {
   const onUnbind = useStableCallback(props.onUnbind);
   const onBind = useStableCallback((to: string, side: BindingSide) => props.onBind?.(to, side));
   const onPickGuide = useStableCallback(() => props.onPickGuide?.());
+  const onResetGuide = useStableCallback((axis: "x" | "y") => props.onResetGuide?.(axis));
   const onDetachGuide = useStableCallback((axis: "x" | "y") => props.onDetachGuide?.(axis));
   const onMore = useStableCallback((section: Parameters<Ctx["onMore"]>[0]) => props.onMore?.(section));
   // App builds new Sets with every edit; only new contents should reach `badge`.
@@ -339,7 +343,7 @@ export function LayerInspector(props: {
       {!page && (
         <div id={`${layer.id}-position`} hidden={!position}>
           <Position layer={layer} layerNames={props.layerNames} onUnbind={onUnbind} onBind={props.onBind && onBind}
-            onPickGuide={props.onPickGuide && onPickGuide} onDetachGuide={props.onDetachGuide && onDetachGuide} multi={multi} {...ctx} />
+            onPickGuide={props.onPickGuide && onPickGuide} onResetGuide={props.onResetGuide && onResetGuide} onDetachGuide={props.onDetachGuide && onDetachGuide} multi={multi} {...ctx} />
         </div>
       )}
       {!floating && !page && <InspectorInk layer={layer} rasterArt={props.rasterArt} {...ctx} />}

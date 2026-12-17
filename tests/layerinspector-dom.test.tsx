@@ -63,7 +63,7 @@ function render(layer: Layer, over: Partial<Parameters<typeof LayerInspector>[0]
   const props: Parameters<typeof LayerInspector>[0] = {
     layer, layerNames: NAMES, overridden: { variant: new Set<string>(), label: new Set<string>() },
     onChange: vi.fn(), onReset: vi.fn(), onUnbind: vi.fn(), onBind: vi.fn(),
-    onPickGuide: vi.fn(), onDetachGuide: vi.fn(),
+    onPickGuide: vi.fn(), onResetGuide: vi.fn(), onDetachGuide: vi.fn(),
     ...over,
   };
   act(() => { root.render(createElement(LayerInspector, props)); });
@@ -749,7 +749,7 @@ describe("LayerInspector override badges", () => {
 
 describe("LayerInspector guide relationships", () => {
   it("names legacy relationships and keeps offset resets separate from detaching", () => {
-    const { onChange, onDetachGuide } = render(text({
+    const { onChange, onResetGuide, onDetachGuide } = render(text({
       guideX: "right", anchor: "right", x: 6,
       guideY: "middle", vAnchor: "top", y: -4,
     }));
@@ -757,17 +757,18 @@ describe("LayerInspector guide relationships", () => {
     expect(container.textContent).toContain("Y: Vertical center to Middle guide");
     expect($('label[for="name-x"]')?.textContent).toBe("X offset");
     expect($('label[for="name-y"]')?.textContent).toBe("Y offset");
+    // The parent resets only the selected layers anchored on that axis.
     click(byLabel("Reset X offset to zero")!);
-    expect(onChange).toHaveBeenLastCalledWith({ x: 0 });
+    expect(onResetGuide).toHaveBeenLastCalledWith("x");
     click(byLabel("Reset Y offset to zero")!);
-    expect(onChange).toHaveBeenLastCalledWith({ y: 0 });
+    expect(onResetGuide).toHaveBeenLastCalledWith("y");
     const detachX = byLabel("Detach X from guide")!;
     expect(detachX.getAttribute("title")).toBe("Detach X from guide");
     click(detachX);
     expect(onDetachGuide).toHaveBeenLastCalledWith("x");
     click(byLabel("Detach Y from guide")!);
     expect(onDetachGuide).toHaveBeenLastCalledWith("y");
-    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("names custom guide coordinates from the trim origin in the active unit", () => {
@@ -798,9 +799,10 @@ describe("LayerInspector guide relationships", () => {
   });
 
   it("disables actions without their optional parent handlers", () => {
-    render(text({ guideX: "left" }), { onPickGuide: undefined, onDetachGuide: undefined, onBind: undefined });
+    render(text({ guideX: "left", x: 4 }), { onPickGuide: undefined, onResetGuide: undefined, onDetachGuide: undefined, onBind: undefined });
     const anchor = [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Anchor to guide")!;
     expect(anchor.disabled).toBe(true);
+    expect((byLabel("Reset X offset to zero") as HTMLButtonElement).disabled).toBe(true);
     expect((byLabel("Detach X from guide") as HTMLButtonElement).disabled).toBe(true);
     expect((byLabel("Bind to layer…") as HTMLButtonElement).disabled).toBe(true);
   });

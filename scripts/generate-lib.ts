@@ -1,4 +1,5 @@
 import { isPlain } from "../src/model/merge";
+import { ATOMIC_KEYS } from "../src/model/editLayers";
 // generate-lib.ts — DOM-free headless generate: argv, inspect, coerce, build.
 // Lives under scripts/ so it is not a desktop binary input (src/ is).
 import { readFileSync } from "node:fs";
@@ -375,7 +376,11 @@ export function inspectMaster(master: Master): InspectReport {
  *  after the enabled variants, before the label's overrides: every field the
  *  layer already has keeps its type. Catches a hand-edited `size: "big"` here,
  *  with the layer id, instead of deep inside planning with no id at all.
- *  Fields the layer lacks pass — resolveLayers merges those as-is. A patch
+ *  Fields the layer lacks pass — resolveLayers merges those as-is. An
+ *  attachment (editLayers' ATOMIC_KEYS: guideX, guideY, binding, y) is one
+ *  setting that legitimately switches between a string or number and an
+ *  object, so it skips the walk; patchProblem and validateLayer check the
+ *  whole value instead. A patch
  *  carrying `kind` for an id the master lacks is a whole label-only layer.
  *  Colours get patchProblem's check, which widens a 3-digit hex in place.
  *  An imported fontFamily only has to be well-formed here. */
@@ -395,7 +400,8 @@ export function checkOverrides(
   for (const [id, patch] of Object.entries(overrides ?? {})) {
     const layer = layers.get(id) ?? (patch?.kind ? ({} as Layer) : undefined);
     if (!layer) { errors.push(`Unknown layer "${id}".`); continue; }
-    walk(id, layer, patch);
+    for (const [k, v] of Object.entries(patch ?? {}))
+      if (!Object.hasOwn(ATOMIC_KEYS, k)) walk(`${id}.${k}`, (layer as unknown as Record<string, unknown>)[k], v);
     // The .label rule (files.ts's parseOverrides): a short hex is widened in
     // the stored patch, not just the merged copy validateLayer sees, so the
     // PDF prints the colour the preview shows; a "gold" is refused.

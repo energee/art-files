@@ -50,6 +50,8 @@ import {
 export const Position = memo(function Position(props: Ctx & {
   layer: Layer; layerNames: readonly { id: string; name: string }[]; onUnbind: () => void; onBind?: (to: string, side: BindingSide) => void;
   onPickGuide?: () => void;
+  /** Zero the guide offset on the selected layers anchored on `axis`. */
+  onResetGuide?: (axis: "x" | "y") => void;
   onDetachGuide?: (axis: "x" | "y") => void;
   /** Several layers are selected: a binding is one layer's, so its rows and
    *  the Bind button are hidden. */
@@ -141,9 +143,9 @@ export const Position = memo(function Position(props: Ctx & {
         <BadgeSlot badge={<>{!xTarget && xBadge}{!yTarget && yBadge}</>} />
       </div>
       {showX && xTarget && <GuideRelationship target={xTarget} unit={props.unit} badge={xBadge}
-        offset={layer.x} onResetOffset={() => set({ x: 0 })} onDetach={props.onDetachGuide} />}
+        offset={layer.x} onResetOffset={props.onResetGuide} onDetach={props.onDetachGuide} />}
       {showY && typeof y === "number" && yTarget && <GuideRelationship target={yTarget} unit={props.unit} badge={yBadge}
-        offset={y} onResetOffset={() => set({ y: 0 })} onDetach={props.onDetachGuide} />}
+        offset={y} onResetOffset={props.onResetGuide} onDetach={props.onDetachGuide} />}
       {(rotation || bind) && (
         <div className="flex flex-wrap items-center gap-2 border-t pt-2">
           {rotation}
@@ -194,7 +196,7 @@ const GUIDE_LINE_NAMES = {
 /** The guide relationship is separate from the offset and its source resets. */
 function GuideRelationship(props: {
   target: GuideTarget; unit: LengthUnit; badge: ReactNode; offset: number;
-  onResetOffset: () => void; onDetach?: (axis: "x" | "y") => void;
+  onResetOffset?: (axis: "x" | "y") => void; onDetach?: (axis: "x" | "y") => void;
 }) {
   const { t } = useTranslation();
   const { target } = props;
@@ -213,7 +215,7 @@ function GuideRelationship(props: {
       <span className="min-w-0 flex-1 text-xs text-pretty text-muted-foreground">{relationship}</span>
       <BadgeSlot badge={props.badge} />
       <Button variant="ghost" size="xs" aria-label={reset} title={reset}
-        disabled={props.offset === 0} onClick={props.onResetOffset}>
+        disabled={props.offset === 0 || !props.onResetOffset} onClick={() => props.onResetOffset?.(target.axis)}>
         {t("Reset")}
       </Button>
       <Button variant="ghost" size="icon-xs" aria-label={detach} title={detach}

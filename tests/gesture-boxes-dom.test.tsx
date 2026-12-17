@@ -162,3 +162,61 @@ it("detaches a selection at each layer's own dragged position and keeps the cust
   expect(measured("name").y).toBeCloseTo(nameY + 15, 1);
   expect(measured("volume").y).toBeCloseTo(volumeY + 15, 1);
 });
+
+// Reset offset belongs to the guide row: a selected peer with no guide on
+// that axis keeps its position (detachSelected's filter), not x: 0.
+it("resets the guide offset only on selected layers anchored on that axis", async () => {
+  await mountEditor();
+  await act(async () => probe.preview!.onPick("name", {}));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click());
+  const picker = await startPicking();
+  await act(async () => picker.onChoose({ axis: "x", line: "center", edge: "center" }));
+  await act(async () => { probe.preview!.onDrag("name", 12, 0, true); });
+  const volumeX = measured("volume").x;
+  await act(async () => probe.preview!.onPick("volume", {}));
+  await act(async () => probe.preview!.onPick("name", { toggle: true }));
+  expect(probe.preview!.selected).toEqual(["volume", "name"]);
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Reset X offset to zero"]')!.click());
+  expect(measured("name").x + measured("name").w / 2).toBeCloseTo(picker.guides.center);
+  expect(measured("volume").x).toBeCloseTo(volumeX);
+});
+
+// A held arrow on a guide handle auto-repeats; like a nudge, the repeats fold
+// into the press's one undo step instead of flooding the 100-step history.
+it("folds a held guide key's repeats into one undo step", async () => {
+  await mountEditor();
+  await act(async () => probe.rulers!.onAddManual("x", 220));
+  const { id, point } = probe.rulers!.manual[0];
+  await act(async () => probe.preview!.onPick("name", {}));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click());
+  const picker = await startPicking();
+  await act(async () => picker.onChoose({ axis: "x", line: { id, point: point - BLEED_SHIFT }, edge: "left" }));
+  const start = measured("name").x;
+  for (let i = 1; i <= 5; i++) await act(async () => probe.rulers!.onMoveManual(id, point + i, i > 1));
+  expect(measured("name").x).toBeCloseTo(start + 5);
+  await act(async () => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true }));
+  });
+  expect(measured("name").x).toBeCloseTo(start);
+});
+
+// A bleed change sends a custom guide's point through a page/document round
+// trip, which can come back one ulp off. Two layers on what is visibly one
+// line must stay one guide that drags them together, under the stored id.
+it("keeps layers on one custom guide when their stored points differ by float noise", async () => {
+  await mountEditor();
+  await act(async () => probe.rulers!.onAddManual("x", 220));
+  const { id, point } = probe.rulers!.manual[0];
+  const line = { id, point: point - BLEED_SHIFT };
+  const drifted = { id, point: line.point * (1 + Number.EPSILON) };
+  expect(drifted.point).not.toBe(line.point);
+  await act(async () => probe.preview!.onPick("name", {}));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click());
+  await act(async () => (await startPicking()).onChoose({ axis: "x", line, edge: "left" }));
+  await act(async () => probe.preview!.onPick("volume", {}));
+  await act(async () => (await startPicking()).onChoose({ axis: "x", line: drifted, edge: "left" }));
+  expect(probe.rulers!.manual.map((g) => g.id)).toEqual([id]);
+  await act(async () => probe.rulers!.onMoveManual(id, point + 15));
+  expect(measured("name").x).toBeCloseTo(line.point + 15);
+  expect(measured("volume").x).toBeCloseTo(line.point + 15);
+});

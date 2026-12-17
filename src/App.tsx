@@ -1296,8 +1296,9 @@ export const DocumentEditor = memo(function DocumentEditor({
     active: active && viewMode === "2d" && !settingsOpen && !covered,
     layer: inspected?.layer, selected, rows, layers: settledLayers, guides, shift: BLEED_SHIFT,
     // Each guide choice, move or removal is a distinct undo step, even
-    // when it immediately follows another edit.
-    shared, patchMany: (entries) => patchMany(entries, false), rowBoxes, waitForBoxes,
+    // when it immediately follows another edit; only a held arrow key's
+    // repeats fold into the step its first press opened.
+    shared, patchMany: (entries, held = false) => patchMany(entries, held), rowBoxes, waitForBoxes,
   });
   const { previewLayers, picker } = anchors;
   /** Every layer's resolved box for the current draw list — one full place
@@ -3107,6 +3108,7 @@ export const DocumentEditor = memo(function DocumentEditor({
                   if (!twoD) show2d("art");
                   anchors.start();
                 }}
+                onResetGuide={anchors.resetSelected}
                 onDetachGuide={anchors.detachSelected}
                 onUnbind={() => onUnbind(inspected.layer.id)}
                 onBind={(to, side) => {

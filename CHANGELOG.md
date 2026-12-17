@@ -25,6 +25,12 @@ that section to the new version (see .agents/release-steward.md).
 - **No visible change to labels.** Font handling was reorganized so labels can later be rendered outside the app.
 
 ### Fixed
+- **Labels with guide anchors generate again.** `npm run generate` no longer refuses a label whose anchor switches between a built-in guide and a guide-and-edge choice.
+- **Reset offset acts only on anchored layers.** With several layers selected, layers without a guide on that axis stay where they are.
+- **Removing a layer keeps its neighbours in place.** A layer bound to a layer a variant adds no longer shifts by its own width when that layer is removed.
+- **Saved variants clear a guide cleanly.** Clearing a guide on a layer a variant adds no longer leaves a value that made later removals, unbinds or detaches fail.
+- **Custom guides stay one guide.** Layers anchored to the same custom guide keep moving together after a bleed change.
+- **Holding an arrow on a guide is one undo step.** It works like nudging a layer. ⌘ and Ctrl shortcuts reach the app while the guide picker is open, and pinching over it no longer zooms the whole page.
 - The toolbar’s stroke preview stays centered as you adjust the width.
 - Style, ABV and other single-line fields keep their floating controls while you edit them on the label. You can open Style suggestions without reselecting the layer.
 - Text keeps its outline while you edit it on the label, including Style and ABV.
