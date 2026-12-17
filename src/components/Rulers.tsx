@@ -3,9 +3,11 @@
 // guide kind here (margin, center, manual) and for creating new ones; a manual
 // guide is removed from the × that appears in the ruler when its handle is
 // hovered or selected (pressed or tabbed to, so a tap shows it on touch), by
-// dragging it back into a ruler, or with Delete while focused. All of that is
-// session view state; the settings popover's margin inset is the exception —
-// it writes the master's guides, so it sits locked under a "Master" heading.
+// dragging it back into a ruler, or with Delete while focused. A free manual
+// guide is session view state; one that layers are anchored to is part of the
+// document, so moving or removing it is an undoable edit of those layers
+// (useGuideAnchors). The settings popover's margin inset also writes the
+// master's guides, so it sits locked under a "Master" heading.
 import {
   memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type MouseEvent, type PointerEvent, type RefObject,
@@ -155,7 +157,10 @@ export const Rulers = memo(function Rulers(props: {
   onMarginChange: (points: number) => void;
   manual: readonly ManualGuide[];
   onAddManual: (axis: GuideAxis, point: number) => void;
-  onMoveManual: (id: number, point: number) => void;
+  /** `held` marks an arrow-key move, which steps by exact points; true on an
+   *  auto-repeat, which folds into the press's undo step. A pointer drop
+   *  passes none and snaps to whole output pixels. */
+  onMoveManual: (id: number, point: number, held?: boolean) => void;
   onRemoveManual: (id: number) => void;
   /** Where a dragged guide should actually land: App snaps it to the layers,
    *  the master's guides and the other manual guides. Identity when nothing
@@ -428,10 +433,11 @@ export const Rulers = memo(function Rulers(props: {
               onKeyDown={(event) => {
                 if (event.key === "Delete" || event.key === "Backspace") {
                   event.preventDefault(); event.stopPropagation(); onRemoveManual(guide.id);
-                } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
+                } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)
+                  && !event.metaKey && !event.ctrlKey && !event.altKey) { // ⌘← is the app's, not a move
                   event.preventDefault(); event.stopPropagation();
                   const forward = event.key === "ArrowRight" || event.key === "ArrowDown";
-                  onMoveManual(guide.id, guide.point + (forward ? 1 : -1) * (event.shiftKey ? 10 : 1));
+                  onMoveManual(guide.id, guide.point + (forward ? 1 : -1) * (event.shiftKey ? 10 : 1), event.repeat);
                 }
               }}
               onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={cancelDrag}

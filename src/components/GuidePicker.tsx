@@ -1,3 +1,8 @@
+// GuidePicker.tsx — the "Anchor to guide" overlay. While picking it replaces
+// the ruler controls over the preview pane: every built-in and custom guide on
+// the requested axes is a hit strip, hovering or focusing one previews the
+// suggested edge, and a strip of three edge buttons chooses another. It only
+// reports targets (onPreview / onChoose); useGuideAnchors writes the layers.
 import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical,
@@ -7,7 +12,7 @@ import { useTranslation } from "@/i18n";
 import { ART, BLEED_SHIFT, PAGE } from "@/layout";
 import type { GuideTarget } from "@/model/guideAnchor";
 import { anchorFraction, type GuideLines } from "@/model/position";
-import { lengthLabel, pointToScreen, type GuideAxis, type LengthUnit, type ManualGuide } from "@/rulers";
+import { guidePositionLabel, pointToScreen, type GuideAxis, type LengthUnit, type ManualGuide } from "@/rulers";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
@@ -90,7 +95,7 @@ export function GuidePicker({ picker, manual, unit, geometry }: {
   add("middle", t("Middle guide"), { axis: "y", line: "middle", edge: "middle" }, (guides.top + guides.bottom) / 2 + BLEED_SHIFT);
   add("bottom", t("Bottom guide"), { axis: "y", line: "bottom", edge: "bottom" }, guides.bottom + BLEED_SHIFT);
   for (const guide of manual) {
-    const position = lengthLabel(guide.point - (guide.axis === "x" ? ART.x : ART.y), unit);
+    const position = guidePositionLabel(guide.axis, guide.point, unit);
     add(`custom-${guide.id}`, t(guide.axis === "x" ? "Vertical guide at {{position}}" : "Horizontal guide at {{position}}", { position }),
       suggestedTarget(guide), guide.point, position);
   }
@@ -118,9 +123,14 @@ export function GuidePicker({ picker, manual, unit, geometry }: {
     if (!overlay) return;
     overlay.focus();
     // Pane zoom uses a native listener, which runs before React's bubbling
-    // wheel handler. Stop it here without preventing the guide list scrolling.
-    const stopWheel = (event: WheelEvent) => event.stopPropagation();
-    overlay.addEventListener("wheel", stopWheel, { passive: true });
+    // wheel handler. Stop it here without preventing the guide list scrolling,
+    // but cancel a ctrl wheel (a pinch): with the pane's handler skipped,
+    // nothing else stops the browser zooming the whole page.
+    const stopWheel = (event: WheelEvent) => {
+      event.stopPropagation();
+      if (event.ctrlKey) event.preventDefault();
+    };
+    overlay.addEventListener("wheel", stopWheel, { passive: false });
     return () => overlay.removeEventListener("wheel", stopWheel);
   }, []);
   useLayoutEffect(() => {
@@ -167,8 +177,10 @@ export function GuidePicker({ picker, manual, unit, geometry }: {
         if (!event.relatedTarget?.closest("[data-picker-hit], [data-slot=guide-edge-picker]")) preview(null);
       }}
       onKeyDown={(event) => {
-        // Escape belongs to App, which also restores the inspector's focus.
-        if (event.key === "Escape") return;
+        // Escape belongs to App, which also restores the inspector's focus,
+        // and so do the ⌘/Ctrl/Alt shortcuts (Undo, Save, the panels). Only
+        // bare keys, which would act on the canvas underneath, stop here.
+        if (event.key === "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
         event.stopPropagation();
         if (event.key !== "Tab") return;
         const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
