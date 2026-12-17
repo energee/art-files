@@ -106,9 +106,16 @@ export function useZoomPan(
   // not through a render. The readout leaves a focused field alone: that is
   // the operator's draft, and the settled zoom corrects it on blur.
   useLayoutEffect(() => {
+    let paintedZoom: number | undefined;
     const paint = () => {
       const { z, x, y } = liveView.get();
-      if (zoomLayer.current) zoomLayer.current.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+      if (zoomLayer.current) {
+        zoomLayer.current.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+        if (z !== paintedZoom) {
+          zoomLayer.current.style.setProperty("--preview-zoom", String(z));
+          paintedZoom = z;
+        }
+      }
       const field = zoomField.current;
       if (field && field !== document.activeElement) field.value = String(Math.round(z * 100));
     };

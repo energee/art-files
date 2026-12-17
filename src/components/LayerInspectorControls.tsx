@@ -62,7 +62,7 @@ const clampedPoints = (value: number, b: { unit: LengthUnit; step: number; min: 
  *  the drift in #131 — but 50 already stores 141.73, so 50 is what shows. A
  *  value that needs the last decimal (1pt is 0.353mm; 0.35 would store
  *  0.99pt) still gets it. Points show the value at `step`. */
-function displayValue(points: number, unit: LengthUnit, step: number): number {
+export function displayValue(points: number, unit: LengthUnit, step: number): number {
   if (unit === "pt") return roundToStep(points, step);
   const exact = points / unitPt(unit);
   const stored = roundToStep(points, step);
@@ -368,6 +368,8 @@ export function SelectField<T extends string>(props: {
  *  factory bound to this layer's overridden set, and the More state. The
  *  functions keep their identity across renders (see sameProps). */
 export interface Ctx {
+  /** Quick fields live on the bar instead of being repeated in the panel. */
+  floating?: boolean;
   unit: LengthUnit;
   set: (patch: Patch) => void;
   badge: (paths: readonly string[], label: string) => ReactNode;

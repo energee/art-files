@@ -5,8 +5,8 @@
 // the label-side twin of parseMaster's binding check.
 import type { LabelFile, Layer, LayerValue, Master } from "./layers";
 import { validateBindings } from "./layers";
-import { deepEqual, deepMerge, getPath, type DeepPartial } from "./merge";
-import { applyDiff, resolveLayers } from "./resolveLayers";
+import { deepEqual, getPath, type DeepPartial } from "./merge";
+import { applyDiff, mergeLayer, resolveLayers } from "./resolveLayers";
 import { validateFor } from "../barcode";
 import { upcDigits } from "../upc";
 import { fieldRefs } from "./format";
@@ -39,7 +39,7 @@ export function setLabelOverride(label: LabelFile, id: string, patch: LayerPatch
   const withNulls = Object.fromEntries(
     Object.entries(p).map(([k, v]) => [k, v === undefined ? null : v]),
   ) as DeepPartial<Entry>;
-  return { ...label, overrides: { ...overrides, [id]: deepMerge(overrides[id] ?? {}, withNulls) } };
+  return { ...label, overrides: { ...overrides, [id]: mergeLayer(overrides[id] ?? {}, withNulls) } };
 }
 
 /** The FILL CONTRACT: the keys that declare what a filler may put in a layer.
@@ -118,9 +118,12 @@ export function patchLayers(doc: Doc, entries: [string, LayerPatch][]): Doc {
         resolves = resolvable(label);
       }
     }
-    if (rest.length && resolves.has(id))
-      label = labelOnly ? setLabelOverride(label, id, pick(rest))
-        : dropRedundant(d.master, setLabelOverride(label, id, pick(rest)), id);
+    if (rest.length && resolves.has(id)) {
+      const overridden = setLabelOverride(label, id, pick(rest));
+      const next = labelOnly ? overridden : dropRedundant(d.master, overridden, id);
+      // Re-selecting the current value must not consume the next Undo.
+      if (!deepEqual(label.overrides?.[id], next.overrides?.[id])) label = next;
+    }
     return master === d.master && label === d.label ? d : { master, label };
   }, doc);
 }

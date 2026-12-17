@@ -66,7 +66,7 @@ async function mountWithNameSelected() {
   await vi.waitFor(() => expect(fontTrigger()).not.toBeNull());
 }
 
-const fontTrigger = () => document.querySelector('[aria-label="Font"]') as HTMLElement | null;
+const fontTrigger = () => document.querySelector('[aria-label="Quick Font"]') as HTMLElement | null;
 const shownFont = () => fontTrigger()!.querySelector('[data-slot="font-value"]')!.textContent;
 const options = () => Array.from(document.querySelectorAll('[role="option"]'));
 const systemRows = () => Array.from(Array.from(document.querySelectorAll("[cmdk-group]"))
@@ -117,7 +117,7 @@ it("a cancelled picker changes nothing", async () => {
   await choose("Import Font…");
   expect(pick).toHaveBeenCalledWith(expect.objectContaining({ multiple: true }));
   await settle();
-  expect(shownFont()).toBe("Default (Poppins)");
+  expect(shownFont()).toBe("Poppins");
   expect(toastTitles()).toEqual([]);
 }, 30_000);
 
@@ -126,7 +126,7 @@ it("a refused file leaves the layer unchanged and says why", async () => {
   picker([{ name: "notes.ttf", bytes: new TextEncoder().encode("not a font at all") }]);
   await choose("Import Font…");
   await shown("Could not import font: notes.ttf is not a TTF or OTF font file.");
-  expect(shownFont()).toBe("Default (Poppins)");
+  expect(shownFont()).toBe("Poppins");
 }, 30_000);
 
 it("imports a picked font onto the selected layer, lists it, and undoes in one step", async () => {
@@ -142,7 +142,7 @@ it("imports a picked font onto the selected layer, lists it, and undoes in one s
   await choose("SVN-Poppins"); // closes the menu without an Escape, which would clear the selection
 
   await pressUndo();
-  expect(shownFont()).toBe("Default (Poppins)");
+  expect(shownFont()).toBe("Poppins");
 }, 30_000);
 
 it("on desktop lists system families, filters by typing, and imports a picked one in one undo step", async () => {
@@ -191,5 +191,5 @@ it("on desktop lists system families, filters by typing, and imports a picked on
   expect(reads.sort()).toEqual(["/Library/Fonts/SVN-Poppins-Bold.ttf", "/Library/Fonts/SVN-Poppins-Regular.ttf"]);
 
   await pressUndo();
-  expect(shownFont()).toBe("Default (Poppins)");
+  expect(shownFont()).toBe("Poppins");
 }, 30_000);

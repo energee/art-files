@@ -7,9 +7,11 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PreviewCompare } from "../src/components/PreviewCompare";
+import { paneBounds, toolbarPosition } from "../src/components/inspectorPlacement";
 import type { CanvasRenderSource } from "../src/canvas/draw";
 import { PAGE } from "../src/layout";
 import type { Layer, TextLine } from "../src/model/layers";
+import type { Patch } from "../src/components/LayerInspectorControls";
 import { boxOfLayer, lolevLayers, measure, planAssets } from "./fixtures";
 
 let container: HTMLDivElement;
@@ -38,6 +40,8 @@ function openEditor(id: string, opts: {
   layers?: Layer[]; editLayerOf?: (l: Layer) => Layer;
   onEditText?: (id: string, lines: TextLine[], first: boolean) => void;
   onEditCommit?: (id: string) => void;
+  onTabOut?: (id: string) => boolean;
+  onEditType?: (id: string, patch: Patch, first: boolean) => void;
 } = {}) {
   const layers = opts.layers ?? lolevLayers();
   const source: CanvasRenderSource = {
@@ -45,15 +49,18 @@ function openEditor(id: string, opts: {
   };
   const noop = () => {};
   const snap = () => ({ x: null, y: null, dx: 0, dy: 0 });
-  act(() => {
+  const render = (nextLayers: Layer[]) => act(() => {
     root.render(createElement(PreviewCompare, {
-      canvasRender: source, layers, editLayerOf: opts.editLayerOf ?? ((l) => l), selected: [], onPick: noop,
+      canvasRender: source, layers: nextLayers, editLayerOf: opts.editLayerOf ?? ((l) => l), selected: [], onPick: noop,
       onEditText: opts.onEditText ?? noop, onEditUppercase: noop,
       onEditCommit: opts.onEditCommit ?? noop,
+      onEditType: opts.onEditType,
+      onTabOut: opts.onTabOut,
       onDrag: snap, onDragCancel: noop, onResize: snap, onEditSession: noop,
       cornerRadiusPct: 0, zoom: 1, bleedIn: 0, unit: "in",
     } as Parameters<typeof PreviewCompare>[0]));
   });
+  render(layers);
   const sheet = container.querySelector<HTMLDivElement>('[data-slot="label-sheet"]')!;
   sheet.getBoundingClientRect = () => rect;
   const b = boxOfLayer(id, layers, measure, planAssets)!;
@@ -64,7 +71,203 @@ function openEditor(id: string, opts: {
       clientY: ((b.y + b.h / 2) / PAGE.h) * H,
     }));
   });
+  return render;
 }
+
+describe("rich session type controls", () => {
+  const withName = (layer: Layer) => layer.kind === "text"
+    ? { ...layer, lines: [{ ...layer.lines[0], text: "Aurora" }] } : layer;
+  const selectText = (field: HTMLElement, start: number, end: number) => act(() => {
+    const node = document.createTreeWalker(field.firstElementChild!, NodeFilter.SHOW_TEXT).nextNode()!;
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges(); sel.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+
+  it("types size without replacing text nodes, then formats the remembered selection in the same undo session", () => {
+    const onEditText = vi.fn(), onEditType = vi.fn(), onEditCommit = vi.fn();
+    openEditor("name", {
+      onEditText, onEditType, onEditCommit,
+      editLayerOf: withName,
+    });
+    const field = container.querySelector<HTMLElement>("[contenteditable]")!;
+    const node = field.firstElementChild!.firstChild!;
+    selectText(field, 1, 4);
+    const size = document.querySelector<HTMLInputElement>("#inline-name-size")!;
+    act(() => {
+      size.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse", button: 0, isPrimary: true }));
+      size.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(size, "42");
+      size.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(document.activeElement).toBe(size);
+    expect(field.firstElementChild!.firstChild).toBe(node);
+    expect(onEditType.mock.lastCall).toEqual(["name", { size: 42 }, true]);
+    expect(onEditCommit).not.toHaveBeenCalled();
+    act(() => { document.querySelector<HTMLButtonElement>('[aria-label="Toggle bold"]')!.click(); });
+    expect(document.activeElement).toBe(field);
+    expect(window.getSelection()!.toString()).toBe("uro");
+    expect(onEditText.mock.lastCall?.[1][0].text).toBe("A**uro**ra");
+    expect(onEditText.mock.lastCall?.[2]).toBe(false);
+    act(() => { document.querySelector<HTMLButtonElement>('[aria-label="Toggle bold"]')!.click(); });
+    expect(window.getSelection()!.toString()).toBe("uro");
+    expect(onEditText.mock.lastCall?.[1][0].text).toBe("Aurora");
+    act(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(onEditCommit.mock.calls).toEqual([["name"]]);
+  });
+
+  it("keeps portaled font choices inside the session and restores the text selection after choosing", async () => {
+    const onEditType = vi.fn(), onEditCommit = vi.fn();
+    openEditor("name", {
+      onEditType, onEditCommit,
+      editLayerOf: withName,
+    });
+    const field = container.querySelector<HTMLElement>("[contenteditable]")!;
+    selectText(field, 1, 4);
+    act(() => {
+      const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Quick Font"]')!;
+      trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse", button: 0, isPrimary: true }));
+      trigger.click();
+    });
+    const popup = document.querySelector<HTMLElement>('[data-slot="inline-font-list"]')!;
+    expect(popup).not.toBeNull();
+    const option = Array.from(popup.querySelectorAll<HTMLElement>('[role="option"]'))
+      .find((el) => el.textContent === "Barlow Condensed")!;
+    act(() => {
+      option.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse", button: 0, isPrimary: true }));
+      option.click();
+    });
+    expect(container.querySelector("[contenteditable]")).toBe(field);
+    expect(onEditType.mock.lastCall).toEqual(["name", { fontFamily: "barlow-condensed" }, true]);
+    expect(onEditCommit).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(document.activeElement).toBe(field));
+    expect(window.getSelection()!.toString()).toBe("uro");
+    act(() => { document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
+    expect(onEditCommit.mock.calls).toEqual([["name"]]);
+  });
+
+  it("Escape dismisses the font list before it ends the rich session", async () => {
+    const onEditCommit = vi.fn();
+    openEditor("name", { onEditType: vi.fn(), onEditCommit, editLayerOf: withName });
+    const field = container.querySelector<HTMLElement>("[contenteditable]")!;
+    selectText(field, 0, 2);
+    act(() => { document.querySelector<HTMLButtonElement>('[aria-label="Quick Font"]')!.click(); });
+    const popup = document.querySelector<HTMLElement>('[data-slot="inline-font-list"]')!;
+    const search = popup.querySelector<HTMLInputElement>("input")!;
+    act(() => {
+      search.focus();
+      search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(field));
+    expect(container.querySelector("[contenteditable]")).toBe(field);
+    expect(window.getSelection()!.toString()).toBe("Au");
+    expect(onEditCommit).not.toHaveBeenCalled();
+    act(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(container.querySelector("[contenteditable]")).toBeNull();
+  });
+
+  it("places the caret at the clicked point when continuing into another text layer", () => {
+    openEditor("name");
+    const original = document.caretPositionFromPoint;
+    let queried: { x: number; y: number } | undefined;
+    document.caretPositionFromPoint = ((x: number, y: number) => {
+      queried = { x, y };
+      const field = container.querySelector<HTMLElement>('[aria-label="Edit description text"]')!;
+      const node = document.createTreeWalker(field, NodeFilter.SHOW_TEXT).nextNode()!;
+      return { offsetNode: node, offset: 3 };
+    }) as typeof document.caretPositionFromPoint;
+    try {
+      const b = boxOfLayer("description", lolevLayers(), measure, planAssets)!;
+      const x = ((b.x + b.w / 2) / PAGE.w) * W;
+      const y = ((b.y + b.h / 2) / PAGE.h) * H;
+      const sheet = container.querySelector<HTMLElement>('[data-slot="label-sheet"]')!;
+      const init = { bubbles: true, clientX: x, clientY: y, pointerType: "mouse", button: 0, isPrimary: true };
+      act(() => { sheet.dispatchEvent(new PointerEvent("pointerdown", init)); });
+      act(() => { sheet.dispatchEvent(new PointerEvent("pointerup", init)); });
+      act(() => { sheet.dispatchEvent(new MouseEvent("click", init)); });
+      const field = container.querySelector<HTMLElement>('[aria-label="Edit description text"]')!;
+      expect(document.activeElement).toBe(field);
+      expect(queried).toEqual({ x, y });
+      expect(field.contains(window.getSelection()!.anchorNode)).toBe(true);
+      expect(window.getSelection()!.anchorOffset).toBe(3);
+    } finally {
+      document.caretPositionFromPoint = original;
+    }
+  });
+
+  it("repaints face weights without replacing the focused run or its selection", () => {
+    const layers = lolevLayers().filter((layer) => layer.id === "name").map((layer) => layer.kind === "text"
+      ? { ...layer, lines: [{ ...layer.lines[0], text: "Aurora", bold: false, header: false }] } : layer);
+    const render = openEditor("name", { layers });
+    const field = container.querySelector<HTMLElement>("[contenteditable]")!;
+    const line = field.firstElementChild as HTMLElement;
+    const node = line.firstChild!;
+    selectText(field, 0, 2);
+    render(layers.map((layer) => layer.kind === "text"
+      ? { ...layer, fontFamily: "barlow-condensed" as const, faces: { base: "regular", bold: "bold" } as const } : layer));
+    expect(field.firstElementChild).toBe(line);
+    expect(line.firstChild).toBe(node);
+    expect(line.style.fontWeight).toBe("400");
+    expect(field.parentElement!.style.fontFamily).toBe("LabelFont-barlow-condensed");
+    expect(window.getSelection()!.toString()).toBe(node.textContent!.slice(0, 2));
+  });
+});
+
+describe("soft wrapping in the in-place editor", () => {
+  it.each([0, 90] as const)("keeps a justified paragraph editable as one value at %i degrees", (rotation) => {
+    const warning = lolevLayers().find((l) => l.id === "warning")!;
+    if (warning.kind !== "text") throw new Error("Expected a text warning");
+    const onEditText = vi.fn();
+    const layer = { ...warning, rotation, width: 100, x: 100, y: 180 };
+    openEditor(layer.id, { layers: [layer], onEditText });
+    const field = container.querySelector<HTMLElement>("[contenteditable]")!;
+    const paragraph = field.firstElementChild!;
+    for (const part of [paragraph, paragraph.querySelector("span")!]) {
+      expect(getComputedStyle(part).whiteSpace).toBe("pre-wrap");
+      expect(getComputedStyle(part).textAlign).toBe("justify");
+    }
+    act(() => {
+      paragraph.append(" More text.");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(onEditText.mock.lastCall?.[1].map((line: TextLine) => line.text))
+      .toEqual([`${warning.lines[0].text} More text.`]);
+  });
+
+  it("does not wrap a layer with no width at the sheet edge", () => {
+    openEditor("description");
+    const field = container.querySelector<HTMLElement>("[contenteditable]")!;
+    expect(getComputedStyle(field.firstElementChild!).whiteSpace).toBe("pre");
+  });
+});
+
+it("shows the opening line's formatting and toggles it before any caret movement", () => {
+  const onEditText = vi.fn();
+  openEditor("name", {
+    editLayerOf: (layer) => layer.kind === "text"
+      ? { ...layer, lines: [{ ...layer.lines[0], text: "Aurora", bold: true }] } : layer,
+    onEditText,
+  });
+  const bold = document.querySelector<HTMLButtonElement>('[aria-label="Toggle bold"]')!;
+  expect(bold.getAttribute("aria-pressed")).toBe("true");
+  act(() => { bold.click(); });
+  expect(bold.getAttribute("aria-pressed")).toBe("false");
+  const line = onEditText.mock.lastCall?.[1][0];
+  expect(line.text).toBe("Aurora");
+  expect(line.bold).toBeFalsy();
+});
+
+it("keeps the touch toolbar below top-edge text and inside the right edge", () => {
+  const sheet = new DOMRect(window.innerWidth - PAGE.w, 0, PAGE.w, PAGE.h);
+  const layer = { x: PAGE.w - 40, y: 10, w: 36, h: 25 };
+  const pill = new DOMRect(0, 0, 194, 54);
+  const pos = toolbarPosition(sheet, layer, paneBounds(), pill.width, pill.height);
+  expect(pos.top).toBeGreaterThan(layer.y + layer.h);
+  expect(pos.left + pill.width).toBeLessThan(window.innerWidth);
+});
 
 describe("in-place text editor kerning (#144)", () => {
   it("the rich-text field sets its type unkerned", () => {
@@ -89,6 +292,19 @@ describe("in-place number/code field validation", () => {
   const holding = (text: string, extra: Partial<Layer> = {}) => (l: Layer): Layer =>
     l.id === "abv" && l.kind === "text"
       ? { ...l, ...extra, lines: [{ ...l.lines[0], text }] } as Layer : l;
+
+  it("selects the number, keeps its fraction on arrow steps and tabs to the next layer", () => {
+    const onEditText = vi.fn(), onTabOut = vi.fn(() => true);
+    openEditor("abv", { editLayerOf: holding("5.8"), onEditText, onTabOut });
+    const input = container.querySelector<HTMLInputElement>('[aria-label="Edit abv text"]')!;
+    act(() => { input.focus(); });
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 3]);
+    act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })); });
+    expect(onEditText.mock.lastCall?.[1][0].text).toBe("6.8");
+    act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })); });
+    expect(onTabOut).toHaveBeenCalledWith("abv");
+    expect(input.isConnected).toBe(false);
+  });
 
   it("flags an out-of-range number under the box, like the sidebar", () => {
     openEditor("abv", { editLayerOf: holding("150") });

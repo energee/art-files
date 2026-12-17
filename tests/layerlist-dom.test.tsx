@@ -75,8 +75,11 @@ const rowIds = () =>
 const rowFor = (id: string) => container.querySelector(`[data-layer-id="${id}"]`) as HTMLLIElement;
 const byLabel = (label: string) => container.querySelector(`[aria-label="${label}"]`) as HTMLButtonElement;
 const click = (el: Element) => act(() => { (el as HTMLElement).click(); });
-const keydown = (el: Element, key: string, init: KeyboardEventInit = {}) =>
-  act(() => { el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...init })); });
+const keydown = (el: Element, key: string, init: KeyboardEventInit = {}) => {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+  act(() => { el.dispatchEvent(event); });
+  return event;
+};
 const dblclick = (el: Element) =>
   act(() => { el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
 
@@ -155,27 +158,38 @@ describe("LayerList", () => {
     expect(button.className).not.toMatch(/active:text-sidebar-accent-foreground/);
   });
 
-  // A lock is a state mark: only a locked row shows one. Locking is in the
-  // row menu and the inspector header.
-  it("shows a lock only on a locked row; clicking it unlocks and keeps focus on the row", () => {
+  it("locks and unlocks from the desktop row without selecting it or replacing its eye", () => {
     const props = baseProps();
     props.rows = props.rows.map((row) => row.layer.id === "wordmark"
-      ? { ...row, layer: { ...row.layer, locked: true } } : row.layer.id === "name"
-        ? { ...row, layer: { ...row.layer, locked: false } } : row);
+      ? { ...row, layer: { ...row.layer, locked: false } } : row);
     props.onToggle = vi.fn((id, prop, value) => {
       props.rows = props.rows.map((row) => row.layer.id === id
         ? { ...row, layer: { ...row.layer, [prop]: value } } : row);
       render(props);
     });
     render(props);
-    expect(byLabel("Name: locked")).toBeNull();
+    const name = rowFor("wordmark").querySelector<HTMLElement>('[data-slot="sidebar-menu-button"]')!;
+    const eye = byLabel("Brand: enabled");
     const lock = byLabel("Brand: locked");
-    expect(lock.getAttribute("aria-pressed")).toBe("true");
-    lock.focus();
+    expect(lock.getAttribute("aria-pressed")).toBe("false");
+    expect(lock.title).toBe("Lock");
+    act(() => lock.focus());
+    expect(document.activeElement).toBe(lock);
     click(lock);
-    expect(props.onToggle).toHaveBeenCalledWith("wordmark", "locked", false);
-    expect(byLabel("Brand: locked")).toBeNull();
-    expect(document.activeElement).toBe(rowFor("wordmark").querySelector('[data-slot="sidebar-menu-button"]'));
+    expect(props.onToggle).toHaveBeenLastCalledWith("wordmark", "locked", true);
+    expect(byLabel("Brand: locked").getAttribute("aria-pressed")).toBe("true");
+    expect(byLabel("Brand: locked").title).toContain("Unlock on canvas.");
+    expect(byLabel("Brand: enabled")).toBe(eye);
+    expect(document.activeElement).toBe(name);
+
+    // A separate render preserves the model's locked state, not a local hover state.
+    render({ ...props, selected: ["name"] });
+    expect(byLabel("Brand: locked").getAttribute("aria-pressed")).toBe("true");
+    click(byLabel("Brand: locked"));
+    expect(props.onToggle).toHaveBeenLastCalledWith("wordmark", "locked", false);
+    expect(byLabel("Brand: locked").getAttribute("aria-pressed")).toBe("false");
+    expect(byLabel("Brand: enabled")).toBe(eye);
+    expect(document.activeElement).toBe(name);
     expect(props.onSelect).not.toHaveBeenCalled();
   });
 
@@ -248,6 +262,60 @@ describe("LayerList", () => {
     expect(byLabel("Brand: fillable")).toBeNull();
     expect(byLabel("ABV: fillable")).toBeNull();
     expect(byLabel("Background: enabled")).not.toBeNull();
+  });
+
+  it.each(["wordmark", "barcode", "qr", "warning"])("Enter on the sole selected %s row edits its value once without reselecting", (id) => {
+    const props = render(baseProps({ selected: [id], onEditContent: vi.fn() }));
+    const name = rowFor(id).querySelector<HTMLElement>('[data-slot="sidebar-menu-button"]')!;
+    act(() => name.focus());
+    const outside = vi.fn();
+    document.addEventListener("keydown", outside);
+    try {
+      expect(keydown(name, "Enter").defaultPrevented).toBe(true);
+      expect(props.onEditContent).toHaveBeenCalledExactlyOnceWith(id);
+      expect(props.onSelect).not.toHaveBeenCalled();
+      expect(outside).not.toHaveBeenCalled();
+      expect(rowFor(id).querySelector("input")).toBeNull();
+    } finally { document.removeEventListener("keydown", outside); }
+  });
+
+  it.each([
+    ["unselected", [], "wordmark", true],
+    ["multiple selected", ["wordmark", "name"], "wordmark", true],
+    ["image", ["logo"], "logo", true],
+    ["no value editor", ["wordmark"], "wordmark", false],
+  ] as const)("leaves Enter untouched for %s rows", (_case, selected, id, hasEditor) => {
+    const edit = vi.fn();
+    render(baseProps({ selected, onEditContent: hasEditor ? edit : undefined }));
+    const name = rowFor(id).querySelector('[data-slot="sidebar-menu-button"]')!;
+    expect(keydown(name, "Enter").defaultPrevented).toBe(false);
+    expect(edit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { altKey: true }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true },
+    { repeat: true }, { isComposing: true },
+  ])("does not capture modified, repeated or composing Enter (%j)", (init) => {
+    const props = render(baseProps({ selected: ["wordmark"], onEditContent: vi.fn() }));
+    const name = rowFor("wordmark").querySelector('[data-slot="sidebar-menu-button"]')!;
+    expect(keydown(name, "Enter", init).defaultPrevented).toBe(false);
+    expect(props.onEditContent).not.toHaveBeenCalled();
+  });
+
+  it("does not edit a value from row controls or steal the rename field's keys", () => {
+    const props = render(baseProps({ selected: ["wordmark"], onEditContent: vi.fn() }));
+    expect(keydown(byLabel("Brand: enabled"), "Enter").defaultPrevented).toBe(false);
+    expect(keydown(byLabel("Brand: locked"), "Enter").defaultPrevented).toBe(false);
+    dblclick(rowFor("wordmark").querySelector('[data-slot="sidebar-menu-button"]')!);
+    const input = rowFor("wordmark").querySelector("input")!;
+    input.value = "New brand";
+    keydown(input, "Backspace");
+    keydown(input, "ArrowUp", { altKey: true });
+    keydown(input, "Enter");
+    expect(props.onRename).toHaveBeenCalledExactlyOnceWith("wordmark", "New brand");
+    expect(props.onEditContent).not.toHaveBeenCalled();
+    expect(props.onRemove).not.toHaveBeenCalled();
+    expect(props.onReorder).not.toHaveBeenCalled();
   });
 
   it("clicking a row selects it with the modifier keys", () => {
@@ -765,6 +833,30 @@ describe("on a touch screen", () => {
     el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, clientX: 40, clientY: y, pointerType }));
   });
   const menuItems = () => Array.from(document.querySelectorAll('[role="menuitem"]')).map((el) => el.textContent?.trim());
+
+  it("keeps unlocked rows uncluttered on touch and locks through the long-press menu", async () => {
+    const props = baseProps();
+    props.rows = props.rows.map((row) => row.layer.id === "wordmark"
+      ? { ...row, layer: { ...row.layer, locked: false } } : row);
+    props.onToggle = vi.fn((id, prop, value) => {
+      props.rows = props.rows.map((row) => row.layer.id === id
+        ? { ...row, layer: { ...row.layer, [prop]: value } } : row);
+      render(props);
+    });
+    render(props);
+    expect(byLabel("Brand: locked")).toBeNull();
+    finger(nameButton("wordmark"), "touchstart");
+    await wait(500);
+    expect(menuItems()).toContain("Lock");
+    finger(nameButton("wordmark"), "touchend");
+    await act(async () => { menuItem("Lock").click(); await Promise.resolve(); });
+    expect(props.onToggle).toHaveBeenLastCalledWith("wordmark", "locked", true);
+    expect(byLabel("Brand: locked").getAttribute("aria-pressed")).toBe("true");
+    click(byLabel("Brand: locked"));
+    expect(props.onToggle).toHaveBeenLastCalledWith("wordmark", "locked", false);
+    expect(byLabel("Brand: locked")).toBeNull();
+    expect(document.activeElement).toBe(nameButton("wordmark"));
+  });
 
   it("a long-press on a row selects it and opens its menu", async () => {
     const props = render(baseProps());

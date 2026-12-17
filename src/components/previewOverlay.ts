@@ -1,7 +1,7 @@
 // previewOverlay.ts — PreviewCompare's overlay geometry: label-space points
 // mapped onto the preview frame (pageBox, corner, cqh), the trim guide's
 // dashed stroke and die-cut corners, the selection/resize ticks and their
-// padding, a click's page point and the in-place pill's spot, the snap
+// padding, a click's page point, the snap
 // marks a drag reports (SnapMark, SnapLines) and their colours, the
 // readout's inch format, and the on-screen ink of a style.
 // Values, style objects and layout reads (the sheet's rect, the window's
@@ -25,15 +25,16 @@ import type { Style } from "@/types";
 export const HANDLES = ([-1, 0, 1] as const).flatMap((hy) => ([-1, 0, 1] as const)
   .filter((hx) => hx || hy)
   .map((hx) => {
-    const at = `${hy < 0 ? "-top-[3px]" : hy > 0 ? "-bottom-[3px]" : "top-1/2 -translate-y-1/2"} ${
-      hx < 0 ? "-left-[3px]" : hx > 0 ? "-right-[3px]" : "left-1/2 -translate-x-1/2"}`;
+    const at = `${hy < 0 ? "top-0" : hy > 0 ? "top-full" : "top-1/2"} ${
+      hx < 0 ? "left-0" : hx > 0 ? "left-full" : "left-1/2"}`;
     const reach = `touch:after:absolute touch:after:size-tap touch:after:content-[''] ${
-      hx < 0 ? "touch:after:right-1" : hx > 0 ? "touch:after:left-1" : "touch:after:left-1/2 touch:after:-translate-x-1/2"} ${
-      hy < 0 ? "touch:after:bottom-1" : hy > 0 ? "touch:after:top-1" : "touch:after:top-1/2 touch:after:-translate-y-1/2"}${
+      hx < 0 ? "touch:after:right-1/2" : hx > 0 ? "touch:after:left-1/2" : "touch:after:left-1/2 touch:after:-translate-x-1/2"} ${
+      hy < 0 ? "touch:after:bottom-1/2" : hy > 0 ? "touch:after:top-1/2" : "touch:after:top-1/2 touch:after:-translate-y-1/2"}${
       hx && hy ? " touch:z-1" : ""}`;
     const cursor = !hx ? "cursor-ns-resize" : !hy ? "cursor-ew-resize" : hx === hy ? "cursor-nwse-resize" : "cursor-nesw-resize";
-    const base = `absolute size-2 rounded-[1px] border border-sky-400 bg-background ${at}`;
-    return { handle: { hx, hy } as ResizeHandle, key: `${hx},${hy}`, cls: `${base} pointer-events-auto touch-none ${cursor} ${reach}`, clsLocked: base };
+    // The visible grip follows the edge; its hit target stays square.
+    const grip = !hx ? "before:h-[5px] before:w-[10px]" : !hy ? "before:h-[10px] before:w-[5px]" : "before:size-[7px]";
+    return { handle: { hx, hy } as ResizeHandle, key: `${hx},${hy}`, cls: `${at} ${grip} ${cursor} ${reach}` };
   }));
 
 /** Blue for a page guide (the master's margins/centre, or a manual one),
@@ -130,19 +131,6 @@ export function pagePointOf(
   return {
     xPt: ((clientX - r.left) / r.width) * PAGE.w,
     yPt: ((clientY - r.top) / r.height) * PAGE.h,
-  };
-}
-
-/** Where the in-place pill toolbar goes, in viewport px: over the top-left
- *  of box `b` (label points), mapped off the sheet's client rect `r` (the
- *  rect the click math uses), kept 8px inside the window. */
-export function pillPos(r: DOMRect, b: { x: number; y: number }): { left: number; top: number } {
-  const boxLeft = r.left + (b.x / PAGE.w) * r.width;
-  const boxTop = r.top + (b.y / PAGE.h) * r.height;
-  // ponytail: fixed clamp for four toggles; measure if the toolbar grows.
-  return {
-    left: Math.max(8, Math.min(boxLeft, window.innerWidth - 188)),
-    top: Math.max(8, boxTop - 48),
   };
 }
 

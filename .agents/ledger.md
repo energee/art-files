@@ -1424,6 +1424,84 @@ no status, no attempts, no delta.
 - evidence: integrate/deps-852 — `tsc --noEmit`, lint and all five qr-print-decode tests passed with zxing-wasm 3.1.9.
 - release: runtime dependencies changed; Changed bullet queued under Unreleased, no version bump.
 
+## 2026-12-16 in-place-soft-wrap
+- finding: [ux/med] src/components/InPlaceRichField.tsx:30 — editing a single paragraph with a wrap width forced every line and run onto a single row.
+- status: done
+- attempts: 1/3
+- delta: the 2D editor inherits wrapping and justification through styled runs, preserves the outline and places the caret at the opening pointer. Soft wraps do not add stored paragraph breaks.
+- evidence: energee/edit-label-text-in — 136 tests across seven focused preview, gesture and app suites passed (happy-dom logged localhost:3000 connection refusals). Scoped ESLint, npm run build and check-release origin/main passed. Orca: one warning paragraph across 13 rows in Label, Mask and Compare, caret on the clicked row, 13 columns after rotation, Enter produced a second paragraph.
+- release: binary-impacting; Fixed bullet queued under Unreleased, no version bump.
+
+## 2026-12-16 single-rich-editor
+- finding: [ux/med] src/App.tsx:2437 — the inspector repeated the rich text box even while editing the same layer on the sheet.
+- status: done
+- attempts: 1/3
+- delta: the type icon opens the sheet editor in 2D; Tab advances through layers. The inspector keeps specialized inputs and provides an alternative for 3D, hidden or clipped text and unavailable previews.
+- evidence: energee/edit-label-text-in — 397 tests across 20 targeted suites passed. Scoped ESLint, npm run build and check-release origin/main passed. Orca: edited an empty Name, tabbed to Description, checked the Warning in Label, Mask and Compare, inspector content in Rendered and Can, ABV and Style inputs, and focused fallback at 250% zoom.
+- release: binary-impacting; Changed bullet queued under Unreleased, no version bump.
+
+## 2026-12-16 text-formatting-toolbar
+- finding: [a11y/med] src/components/TextEditor.tsx:493 — active formatting looked like hover; a formatting click could also select the layer underneath or deselect the current layer.
+- status: done
+- attempts: 1/3
+- delta: distinct pressed colors and larger formatting icons, initial caret inside the line, measured placement anchored to the sheet, and toolbar presses isolated from canvas selection.
+- evidence: energee/edit-label-text-in — 432 tests across 12 focused suites before the final color adjustment. Orca: all four toggles active together, focus and selection retained, toolbar centered across a viewport resize. After changing the pressed fill to neutral, scoped ESLint, npm run build and check-release origin/main passed; Orca confirmed Bold and Uppercase retained their neutral fill and inset outline, distinct from hover.
+- release: binary-impacting; Fixed bullet queued under Unreleased, no version bump.
+
+## 2026-12-16 floating-inspector
+
+- finding: selecting a layer on desktop displaced the artwork and moved controls away from the selection.
+- status: done
+- attempts: 1
+- delta: floating layer-specific tools, expandable properties and actions, drag and keyboard placement, and automatic placement beside the selection when an expanded panel cannot fit above or below. Inline edits and canvas gestures hide the bar; phone sheets keep their layouts and drafts.
+- evidence: energee/edit-label-text-in — 508 tests passed in 33 focused suites, scoped ESLint passed, npm run build passed with the existing chunk-size advisory, and node scripts/check-release.mjs origin/main passed. Orca: the 900 × 567.77 px preview stayed fixed across selection, the warning's properties moved left of its text, dragging and Enter reset worked, and the inspector yielded to inline editing in Label, Mask and Compare. Verified Rendered/Can fallback fields and portrait/landscape phone sheets. Refreshed the workspace screenshot from the running editor.
+- release: binary-impacting; Changed bullet queued under Unreleased, no version bump.
+
+## 2026-12-17 inspector-flow
+
+- finding: Common formatting took extra clicks, changing layers lost the open settings, and a fast property reset could share the original edit's undo step.
+- status: done
+- attempts: 1/3
+- delta: Click selected text or press Enter on the canvas to edit. Keep the active properties section across layer changes, expose alignment, fit and QR style directly, and keep the tabs next to the toolbar. Re-anchor on pane resize and keep resets independently undoable.
+- evidence: energee/edit-label-text-in — 577 tests passed in 45 focused suites, scoped ESLint passed, npm run build passed with the existing chunk-size advisory and node scripts/check-release.mjs origin/main passed. Orca: exercised Label, Mask, split comparison, Rendered/Can fields, drag vs. edit, reset and undo, light and dark sections, narrow desktop and both phone layouts. Verified canvas selection, in-place editing, Escape and properties in an isolated macOS Tauri development build. Updated the guide screenshot from the running app.
+- release: binary-impacting; updated Unreleased notes, no version bump.
+
+## 2026-12-17 direct-inspector-controls
+
+- finding: The floating inspector still required nested clicks for frequent adjustments and duplicated number and matching placeholder fields. Identifying a layer on the sheet required selecting it.
+- status: done
+- attempts: 1/3
+- delta: Direct typography, position, ink and plate controls; first-click size replacement and hover resets. Preserve the selection through inline font changes and switch text layers without leaving edit mode. Edit numbers on the sheet, keep custom hints independent of linked names, and highlight between list and sheet without changing selection. Updated the operator guide and workspace image.
+- evidence: energee/edit-label-text-in — 997 tests passed in 62 focused suites, scoped ESLint passed, npm run build passed with the existing chunk-size advisory, and node scripts/check-release.mjs origin/main passed. Orca: verified both hover directions with and without a selection, lock, drag, resets, ink panels, font selection, multiline text, linked rename and custom ABV hint, decimal stepping, invalid values, Tab, Label/Mask/split editing, Rendered/Can fallback and both phone layouts. Verified opening the ABV editor from the keyboard in the isolated macOS Tauri build. Guide screenshot served as image/webp.
+- release: binary-impacting; updated Unreleased notes, no version bump.
+
+## 2026-12-17 continuous-selection-frame
+
+- finding: Hover cleared on mouse-down before the click selected the layer, leaving a visible gap. The two outlines differed in color and geometry and the grips used fixed offsets.
+- status: done
+- attempts: 1/3
+- delta: Keep a single neutral outline through the press, center the corner and edge grips, keep grip size constant under zoom and hide resize targets while typing or locked. Updated the operator guide and screenshot.
+- evidence: energee/edit-label-text-in — 416 tests passed in 21 focused suites, scoped ESLint passed, npm run build passed with the existing chunk-size advisory and node scripts/check-release.mjs origin/main passed. Orca: compared hover, held press and selected bounds on light stock and dark art, checked row-to-canvas selection, typing and locked states, measured all eight handle centers at 100% and 150%, resized at 150% and canceled with Escape.
+- release: binary-impacting; updated Unreleased notes, no version bump.
+
+## 2026-12-17 stroke-swatch
+
+- finding: The fill hid part of the floating stroke swatch, which showed the same weight for every width.
+- status: done
+- attempts: 1/3
+- delta: Show the whole outline next to fill. A heavier stroke grows inward without closing the center. A slash marks off; hover and the accessible description report the width in the selected unit.
+- evidence: energee/edit-label-text-in — 234 tests passed in 6 focused suites, scoped ESLint and npm run build passed (existing chunk advisory), and node scripts/check-release.mjs origin/main passed. Orca: compared thin, default, maximum and off states, black, white and colored ink, matched the width readout to the picker, and checked the refreshed operator screenshot served as image/webp.
+- release: binary-impacting; updated Unreleased notes, no version bump.
+
+## 2026-12-17 compact-colour-picker
+
+- finding: The fixed-width palette overflowed the floating popup by 5 px, clipping the slider handles and creating a scrollbar. The stroke and fill shapes were hard to distinguish.
+- status: done
+- attempts: 1/3
+- delta: Pair a solid fill circle with a variable-width stroke ring. Fit the palette to the panel with clearance for both handles, retaining vertical scrolling only when the available height cannot hold the controls.
+- evidence: energee/edit-label-text-in — 234 tests passed in 6 focused suites, scoped ESLint and npm run build passed (existing chunk advisory), node scripts/check-release.mjs origin/main passed. Orca: zero horizontal and vertical overflow in Stroke at 1500×900 and 1080×560, including off at 1080×560, and Fill at 1080×560. Visually checked both slider extremes and the updated guide image.
+- release: binary-impacting; updated Unreleased notes, no version bump.
+
 ## 2026-12-17 in-place-choice-stroke
 - finding: [UX/med] src/components/InPlacePlainField.tsx:80 — editing Style replaced the outlined canvas text with a fill-only input.
 - status: done
@@ -1438,4 +1516,20 @@ no status, no attempts, no delta.
 - attempts: 2/3
 - delta: update the live range when wrapping a word. Chromium moved focus into the field on replacing the range. Assert focus stays on Bold before leaving the inspector row and when toggling one word twice.
 - evidence: energee/edit-label-text-in — isolated outline and keyboard fixes against 9faee8ed4c: 103 tests passed across 8 suites, scoped ESLint and npm run build passed (existing chunk-size advisory). Orca production preview: Style retained its outline while typing and after Enter, Shift+Tab to Bold, toggle a selected word twice and leave the toolbar. Release check against origin/main passed in the shared worktree.
+- release: binary-impacting; queued an Unreleased fix, no version bump.
+
+## 2026-12-17 keep-plain-inspector
+- finding: [UX/med] src/App.tsx:2323 — clicking selected Style replaced the floating tools and suggestion picker with a bare input.
+- status: done
+- attempts: 1/3
+- delta: only a rich text edit replaces the floating inspector with its own toolbar. Single-line fields keep the inspector available. The canvas font and size controls restore the selection without taking keyboard focus away from the inspector's own formatting buttons.
+- evidence: energee/edit-label-text-in with floating inspector — 233 tests passed across 11 focused suites, including the previously failing test and the new word-selection case. Scoped ESLint, npm run build and check-release origin/main passed. Orca production preview verified empty and filled Style, second click, typing, clearing, filtering and choosing suggestions by mouse and keyboard, switching to ABV and rich Name, whole-line formatting and recovering the on-label selection from font size. Existing happy-dom localhost:3000 warnings and Vite chunk-size advisory.
+- release: binary-impacting; queued the floating controls note under Unreleased, no version bump.
+
+## 2026-12-17 centered-stroke-preview
+- finding: [KISS/low] src/components/ColorField.tsx — toolbar stroke preview looked uneven while changing width.
+- status: done
+- attempts: 1/3
+- delta: draw both circles around the same SVG origin.
+- evidence: energee/edit-label-text-in — 29 focused tests, npm run build and check-release origin/main passed. Orca barcode screenshots and matching circle centers at 53, 35 and 1 px.
 - release: binary-impacting; queued an Unreleased fix, no version bump.

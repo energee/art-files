@@ -14,6 +14,7 @@ import { PAGE, trackedWidth } from "@/layout";
 import { FACE_WEIGHT } from "@/fonts";
 import { cn } from "@/lib/utils";
 import { cqh, inkOf, pageBox, SEL_PAD, textStroke } from "./previewOverlay";
+import { tabOutKey } from "./TextEditor";
 
 /** Keep the value as typed and flag it when the sidebar's check rejects it. */
 export function InPlacePlainField(props: {
@@ -24,6 +25,7 @@ export function InPlacePlainField(props: {
   /** The canvas's own measure, so a suffix lands where the render puts it. */
   measure: MeasureFace;
   onApply: (lines: TextLine[]) => void;
+  onTabOut: () => boolean;
   /** Ends the session, keeping what was typed: Enter or Escape. */
   onClose: () => void;
   /** Click-away guard (see PreviewCompare's pointerdown capture effect). */
@@ -74,6 +76,7 @@ export function InPlacePlainField(props: {
       }}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
+      onKeyDown={tabOutKey(props.onTabOut)}
     >
       {/* The row the field sits on. Unrotated it just fills the box;
           rotated it is the SAME row, sized to the drawn column, centred
@@ -96,15 +99,30 @@ export function InPlacePlainField(props: {
         <input
           autoFocus
           value={typed}
-          aria-label={t("Edit {{name}} text", { name: layer.name.toLowerCase() })}
+          inputMode={layer.input === "number" ? "decimal" : undefined}
+          aria-label={t("Edit {{name}} text", { name: (layer.title ?? layer.name).toLowerCase() })}
           aria-invalid={!check.ok || undefined} aria-describedby={check.ok ? undefined : errorId}
           onFocus={(e) => {
+            if (layer.input === "number") return e.currentTarget.select();
             const end = e.currentTarget.value.length;
             e.currentTarget.setSelectionRange(end, end);
           }}
           onChange={(e) => onApply([{ ...st, text: e.target.value }])}
           onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === "Escape") onClose();
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter" || e.key === "Escape") {
+              e.preventDefault(); e.stopPropagation(); onClose();
+            }
+            if (layer.input !== "number" || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+            e.preventDefault();
+            // Keep the native number field's unit step without normalizing
+            // partial decimals (or hiding invalid text) while typing.
+            const n = Number(typed);
+            if (!Number.isFinite(n)) return;
+            const digits = Math.min(100, typed.trim().split(".")[1]?.length ?? 0);
+            const stepped = Number((n + (e.key === "ArrowUp" ? 1 : -1)).toFixed(digits));
+            const next = Math.max(layer.min ?? -Infinity, Math.min(layer.max ?? Infinity, stepped));
+            if (String(next) !== typed) onApply([{ ...st, text: String(next) }]);
           }}
           className="min-w-0 shrink-0 bg-transparent text-center outline-none caret-sky-400"
           style={{

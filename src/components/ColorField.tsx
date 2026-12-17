@@ -1,10 +1,10 @@
 // ColorField.tsx — Fill editor: a swatch Button opening a react-colorful
-// picker in a nested popover, a text Input taking a hex or a typed
+// picker in a popover, a text Input taking a hex or a typed
 // "cmyk(c,m,y,k)" (written exactly to the PDF), and an optional "no ink"
 // checkerboard toggle. All controls are shadcn; the picker is react-colorful
 // (no shadcn color-picker primitive exists). The popover also offers a
 // screen eyedropper where the browser supports the native EyeDropper API.
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { HexColorPicker } from "react-colorful";
 import { Pipette } from "lucide-react";
@@ -21,6 +21,10 @@ import { useTranslation } from "@/i18n";
 const CHECKER =
   "repeating-conic-gradient(#3a3d43 0% 25%, #1a1c1f 0% 50%) 0 0 / 8px 8px";
 
+// Override react-colorful's fixed 200px square. Let the palette shrink before
+// the panel needs to scroll, without shrinking the hue strip or other controls.
+const TOOLBAR_PICKER = { width: "100%", height: 164, minHeight: 104, marginTop: 8 };
+
 // ponytail: EyeDropper is Chromium-only and still absent from lib.dom, so it
 // gets a local type instead of a global Window augmentation. Read once here:
 // narrowing a const survives into the click handler, a window property doesn't.
@@ -34,6 +38,13 @@ export function ColorField(props: {
   label: string;
   allowNone?: boolean;
   id?: string;
+  /** A toolbar swatch; its text and no-ink control move into the same picker. */
+  compact?: "fill" | { weight: number; description: string };
+  triggerLabel?: string;
+  /** Color reset/mixed marks stay beside the text inside a compact picker. */
+  badge?: ReactNode;
+  /** Related ink controls share this popover, never a second nested picker. */
+  pickerControls?: ReactNode;
 }) {
   const none = props.value === "none";
   const { t } = useTranslation();
@@ -61,21 +72,45 @@ export function ColorField(props: {
   // Save keeps the value as typed, so a saved CMYK swatch stays CMYK.
   const swatch = none ? "#ffffff" : props.value;
   const saved = addColor(colors, swatch) === colors;
+  const stroke = typeof props.compact === "object" ? props.compact : undefined;
+  const triggerLabel = props.triggerLabel ?? t("Pick {{label}} color", { label: props.label.toLowerCase() });
+  const background = none ? CHECKER : hex;
+  const noInk = props.allowNone !== false && (
+    <Button
+      type="button"
+      variant="outline"
+      size="icon"
+      title={t('No ink ("none")')}
+      aria-label={t("Use no {{label}} ink", { label: props.label.toLowerCase() })}
+      aria-pressed={none}
+      onClick={() => { setText(null); props.onChange(none ? GOLD : "none"); }}
+      className={cn("size-6 rounded-sm", none && "ring-2 ring-ring")}
+      style={{ background: CHECKER }}
+    />
+  );
+  const colorInput = (
+      <Input
+        id={props.id}
+        aria-label={t("{{label}} color", { label: props.label })}
+        value={none ? "none" : (text ?? props.value)}
+        disabled={none}
+        data-draft={text !== null ? "" : undefined}
+        // Apply complete hex or CMYK immediately; keep short hex as a draft.
+        onChange={(e) => {
+          setText(e.target.value);
+          const parsed = normalizeFill(e.target.value);
+          if (parsed && /([0-9a-f]{6}|\))\s*$/i.test(e.target.value)) props.onChange(parsed);
+        }}
+        aria-invalid={text !== null && !normalizeFill(text) || undefined}
+        title={text !== null && !normalizeFill(text) ? t("Enter a hex color or cmyk(c,m,y,k).") : undefined}
+        onKeyDown={(e) => { if (e.key === "Enter") commitText(); }}
+        onBlur={commitText}
+        className="h-6 w-24 px-2.5 font-mono text-xs touch:w-28"
+      />
+  );
   return (
-    <div className="flex items-center gap-1">
-      {props.allowNone !== false && (
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          title={t('No ink ("none")')}
-          aria-label={t("Use no {{label}} ink", { label: props.label.toLowerCase() })}
-          aria-pressed={none}
-          onClick={() => { setText(null); props.onChange(none ? GOLD : "none"); }}
-          className={cn("size-6 rounded-sm", none && "ring-2 ring-ring")}
-          style={{ background: CHECKER }}
-        />
-      )}
+    <div className={cn("flex items-center gap-1", props.compact && "shrink-0")}>
+      {!props.compact && noInk}
       <Popover>
         <PopoverTrigger
           render={
@@ -83,15 +118,37 @@ export function ColorField(props: {
               type="button"
               variant="outline"
               size="icon"
-              aria-label={t("Pick {{label}} color", { label: props.label.toLowerCase() })}
-              disabled={none}
-              className="size-6 rounded-sm"
-              style={none ? undefined : { background: hex }}
-            />
+              id={props.compact && props.id ? `${props.id}-trigger` : undefined}
+              aria-label={triggerLabel}
+              aria-description={stroke?.description}
+              title={stroke ? `${triggerLabel} · ${stroke.description}` : triggerLabel}
+              disabled={none && !props.compact}
+              className={cn("size-6 rounded-sm", props.compact && "relative size-[21px] rounded-full ring-1 ring-foreground/30 touch:size-tap",
+                stroke && !none && "border-0",
+                stroke && none && "after:absolute after:h-px after:w-4/5 after:-rotate-45 after:bg-muted-foreground")}
+              style={stroke || (none && !props.compact) ? undefined : { background }}
+            >
+              {stroke && !none && (
+                // Both edges share the SVG origin, even at fractional stroke widths.
+                <svg aria-hidden="true" className="absolute inset-0 size-full" viewBox="-10 -10 20 20">
+                  <circle r="10" fill={hex} />
+                  <circle r={9 - 5 * Math.sqrt(stroke.weight)} className="fill-popover stroke-foreground/30"
+                    strokeWidth="1" vectorEffect="non-scaling-stroke" />
+                </svg>
+              )}
+            </Button>
           }
         />
-        <PopoverContent align="start" className="w-auto p-2">
-          <HexColorPicker color={hex} onChange={apply} />
+        {/* Leave room above and beside the palette for its 14px-radius handles. */}
+        <PopoverContent align="start" aria-label={props.label}
+          className={cn("w-auto p-2", props.compact && "max-h-[var(--available-height)] w-72 overflow-y-auto px-[16px] py-3")}>
+          {props.compact && (
+            <div className="group/reset flex items-center gap-2">
+              {noInk}{colorInput}{props.badge}
+            </div>
+          )}
+          {props.pickerControls}
+          <HexColorPicker color={hex} onChange={apply} style={props.compact ? TOOLBAR_PICKER : undefined} />
           {/* Screen eyedropper: the OS takes over the cursor once opened, so
               the user can sample any pixel outside the popover. */}
           {EyeDropper && (
@@ -99,7 +156,7 @@ export function ColorField(props: {
               type="button"
               variant="outline"
               size="sm"
-              className="mt-2 w-full"
+              className={cn("w-full", !props.compact && "mt-2")}
               onClick={() =>
                 // Esc / cancel rejects with AbortError; nothing to do.
                 new EyeDropper().open().then((r) => apply(r.sRGBHex), () => {})
@@ -111,7 +168,7 @@ export function ColorField(props: {
           {/* Saved swatches. Click applies, shift-click or Delete removes — a delete
               affordance per chip would double the row's height for something
               used once in a while. */}
-          <div className="mt-2 flex max-w-[200px] flex-wrap items-center gap-1">
+          <div className={cn("flex flex-wrap items-center gap-1", !props.compact && "mt-2 max-w-[200px]")}>
             {colors.map((c, index) => (
               <button
                 key={c}
@@ -155,29 +212,7 @@ export function ColorField(props: {
           </div>
         </PopoverContent>
       </Popover>
-      <Input
-        id={props.id}
-        aria-label={t("{{label}} color", { label: props.label })}
-        value={none ? "none" : (text ?? props.value)}
-        disabled={none}
-        data-draft={text !== null ? "" : undefined}
-        // A full #rrggbb or cmyk(…) applies as it is typed; a 3-digit hex
-        // only on commit (blur / Enter) — every 6-digit entry passes through
-        // a valid 3-digit prefix, which must not flash onto the layer mid-typing.
-        onChange={(e) => {
-          setText(e.target.value);
-          const parsed = normalizeFill(e.target.value);
-          if (parsed && /([0-9a-f]{6}|\))\s*$/i.test(e.target.value)) props.onChange(parsed);
-        }}
-        aria-invalid={text !== null && !normalizeFill(text) || undefined}
-        title={text !== null && !normalizeFill(text) ? t("Enter a hex color or cmyk(c,m,y,k).") : undefined}
-        onKeyDown={(e) => { if (e.key === "Enter") commitText(); }}
-        onBlur={commitText}
-        // w-24/px-2.5 = a ScrubField's value box, so the hex lands in the
-        // same right-hand column as every numeric field in the panel. On a
-        // touch screen the hex is 16px, so the box widens to fit #rrggbb.
-        className="h-6 w-24 px-2.5 font-mono text-xs touch:w-28"
-      />
+      {!props.compact && colorInput}
     </div>
   );
 }

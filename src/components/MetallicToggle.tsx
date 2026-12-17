@@ -42,6 +42,7 @@ export function MetallicToggle(props: {
       <TooltipTrigger
         render={
           <Toggle
+            variant="format"
             size="sm"
             pressed={props.pressed && !off}
             onPressedChange={off ? () => {} : props.onPressedChange}

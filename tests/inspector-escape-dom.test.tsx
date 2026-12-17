@@ -1,4 +1,4 @@
-// inspector-escape-dom.test.tsx — Escape and the right-hand inspector (#117).
+// inspector-escape-dom.test.tsx — Escape and the floating inspector (#117).
 // Escape that an input already owns (cancel a draft, close suggestions, end an
 // on-canvas edit or drag) must not also close the inspector and clear the
 // selection; a bare Escape with nothing editable focused still closes it, and
@@ -71,7 +71,12 @@ it("Escape in an inspector ChoiceBox cancels its draft but keeps the inspector a
   expectInspectorOpenAndSelected();
 });
 
+const showActions = () => act(async () => {
+  document.querySelector<HTMLButtonElement>('[aria-label="Layer actions"]')!.click();
+});
+
 it("Escape in the layer name box puts the name back but keeps the inspector and selection", async () => {
+  await showActions();
   const name = document.querySelector("#barcode-name") as HTMLInputElement;
   const before = name.value;
   await act(async () => {
@@ -86,6 +91,7 @@ it("Escape in the layer name box puts the name back but keeps the inspector and 
 });
 
 it("a rename typed in the name box is one undo step", async () => {
+  await showActions();
   const name = () => document.querySelector("#barcode-name") as HTMLInputElement;
   const before = name().value;
   for (const text of ["B", "Ba", "Bar"]) {
@@ -130,20 +136,28 @@ it("a bare Escape with nothing editable focused still closes the inspector", asy
   expect(rowButton().getAttribute("data-active")).toBeNull();
 });
 
-// #781: the sheet is fixed over the right edge, so the toolbar has to leave
-// the same room for it the preview pane does, or its right end sits underneath.
-it("the preview toolbar makes room for the inspector while it is open", async () => {
-  const toolbar = () => container.querySelector('[aria-label="Zoom percentage"]')!.closest("label")!.parentElement!;
-  expect(toolbar().classList.contains("mr-[300px]")).toBe(true);
-  (document.activeElement as HTMLElement | null)?.blur();
-  await escape(document.body);
-  expect(rowButton().getAttribute("data-active")).toBeNull();
-  expect(toolbar().classList.contains("mr-[300px]")).toBe(false);
+it("switches between properties and actions without replacing the barcode field", async () => {
+  const code = field();
+  const name = document.querySelector("#barcode-name")!;
+  const x = document.querySelector("#barcode-x")!;
+  expect(x.closest("[hidden]")).not.toBeNull();
+  const template = name.closest("[data-slot=sheet-content]")!.querySelector("details")!;
+  await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click(); });
+  expect(template.closest("[hidden]")).not.toBeNull();
+  expect(x.closest("[hidden]")).toBeNull();
+  expect(name.closest("[hidden]")).not.toBeNull();
+  await showActions();
+  expect(name.closest("[hidden]")).toBeNull();
+  expect(x.closest("[hidden]")).not.toBeNull();
+  expect(template.closest("[hidden]")).toBeNull();
+  expect(field()).toBe(code);
+  expect(code!.closest("[hidden]")).toBeNull();
 });
 
 const closeButton = () => document.querySelector('[aria-label="Close inspector"]') as HTMLButtonElement | null;
 
 it("the visible close button closes the inspector and clears the selection, like Escape", async () => {
+  await showActions();
   const close = closeButton();
   expect(close?.tagName).toBe("BUTTON");
   await act(async () => { close!.focus(); });
@@ -164,6 +178,7 @@ it("an outside press keeps a multi-selection and the inspector open", async () =
   });
   expect(qr.getAttribute("data-active")).not.toBeNull();
   expect(rowButton().getAttribute("data-active")).not.toBeNull();
+  await showActions();
   expect(closeButton()).not.toBeNull();
 });
 
@@ -171,6 +186,7 @@ it("closing from the close button by keyboard returns focus to where the layer w
   // Reopen with the row focused, so there is a place to return to.
   await escape(document.body);
   await act(async () => { rowButton().focus(); rowButton().click(); });
+  await showActions();
   const close = closeButton()!;
   await act(async () => {
     close.focus();

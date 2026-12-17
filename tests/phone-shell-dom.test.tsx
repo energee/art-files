@@ -411,11 +411,17 @@ it("puts Undo and Redo at the header's right end only when the inspector is at t
   expect(undoGroup().className).toContain("ml-auto");
 });
 
-it("keeps the desktop inspector on the right with the pane's right margin", async () => {
+it("opening or closing the desktop inspector does not resize the preview or toolbar", async () => {
   await mount(1280, 800);
+  const layout = () => [section().className, pane().className, toolbar().className];
+  const before = layout();
   await tap(rowButton());
-  expect(sheet().getAttribute("data-side")).toBe("right");
-  expect(pane().className).toContain("mr-[300px]");
+  expect(sheet().getAttribute("data-side")).toBe("floating");
+  expect(layout()).toEqual(before);
+  await tap(sheet().querySelector<HTMLButtonElement>('[aria-label="Layer actions"]')!);
+  await tap(sheet().querySelector<HTMLButtonElement>('[aria-label="Close inspector"]')!);
+  expect(rowButton().getAttribute("data-active")).toBeNull();
+  expect(layout()).toEqual(before);
 });
 
 // Review Focus 3: rotating the phone, or resizing across 768px, mid-edit.
@@ -423,13 +429,14 @@ it("keeps the selection, the open inspector, a half-typed field and undo across 
   await mount(1280, 800);
   await tap(power());
   await tap(rowButton());
+  await tap(sheet().querySelector<HTMLButtonElement>('[aria-label="Layer actions"]')!);
   const name = nameBox();
   await act(async () => {
     name.focus();
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Draft");
     name.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  for (const [width, height, side] of [[390, 844, "bottom"], [844, 390, "right"], [1280, 800, "right"]] as const) {
+  for (const [width, height, side] of [[390, 844, "bottom"], [844, 390, "right"], [1280, 800, "floating"]] as const) {
     await act(async () => setViewport(width, height));
     expect(nameBox()).toBe(name);                 // same element: the inspector did not remount
     expect(name.value).toBe("Draft");
@@ -461,21 +468,8 @@ it("opens Layers over the open inspector on a phone and lets a row be picked", a
   expect(sidebar().getAttribute("data-state")).toBe("collapsed");
 });
 
-// Desktop safety: at 1024px the sheet stays on the right at the stock z-50;
-// its only new class, data-[side=bottom]:h-(--bottom-sheet-height), is inert on the right.
-it("leaves the desktop sheet on the right at the stock z-50", async () => {
-  await mount(1024, 768);
-  await tap(rowButton());
-  expect(sheet().getAttribute("data-side")).toBe("right");
-  expect(sheet().className).toContain("z-50");
-  expect(sheet().className).not.toContain("z-30");
-  expect(sheet().className).toContain("data-[side=right]:w-[300px]");
-  expect(section().className).not.toContain("--bottom-sheet-height");
-});
-
-// The preview toolbar makes the same room as the pane: a right margin for the
-// right-hand sheet (desktop, sideways phone), none on an upright phone.
-it.each([[1280, 800, true], [390, 844, false], [844, 390, true]] as const)(
+// Only the right-hand sheet on a sideways phone reserves a right margin.
+it.each([[1280, 800, false], [390, 844, false], [844, 390, true]] as const)(
   "gives the preview toolbar the sheet's right margin at %ix%i only when the sheet is on the right",
   async (width, height, margin) => {
     await mount(width, height);
