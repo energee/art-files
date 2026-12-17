@@ -4,11 +4,10 @@ import { useTranslation } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import type { PrinterGamut } from "@/printerGamut";
 import { gamutFor } from "@/profileGamut";
-import type { RenderSettings } from "@/settings";
+import type { ProfileSelection } from "@/printerProfiles";
 import type { Fill } from "@/types";
 
-type Selection = NonNullable<RenderSettings["printerProfile"]>;
-export const PickerProfile = createContext<Selection | undefined>(undefined);
+export const PickerProfile = createContext<ProfileSelection | undefined>(undefined);
 
 type Apply = (fill: Fill) => void;
 
@@ -18,7 +17,7 @@ export function PickerGamut({ fill, onApply }: { fill: Fill; onApply: Apply }) {
     ? <GamutStatus key={profile.id} profile={profile} hex={fill as `#${string}`} onApply={onApply} /> : null;
 }
 
-function GamutStatus({ profile, hex, onApply }: { profile: Selection; hex: `#${string}`; onApply: Apply }) {
+function GamutStatus({ profile, hex, onApply }: { profile: ProfileSelection; hex: `#${string}`; onApply: Apply }) {
   const { t } = useTranslation();
   const row = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<PrinterGamut | null>();

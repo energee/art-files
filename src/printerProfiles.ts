@@ -3,7 +3,8 @@ import { t } from "@/i18n";
 
 const DATABASE = "labellab.printer-profiles";
 const STORE = "profiles";
-type Selection = { id: string; name: string };
+/** A stored profile chosen in Output settings: its storage key and file name. */
+export type ProfileSelection = { id: string; name: string };
 
 function openProfiles(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -42,18 +43,19 @@ async function run<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) 
 
 /** Call only after validating with createPrinterTransform. A fresh id keeps a
  *  replacement from changing bytes already being read by an export. */
-export async function savePrinterProfile(profile: PrinterProfile): Promise<Selection> {
+export async function savePrinterProfile(profile: PrinterProfile): Promise<ProfileSelection> {
   const selection = { id: crypto.randomUUID(), name: profile.name };
   await run("readwrite", (store) => store.put(profile.bytes, selection.id));
   return selection;
 }
 
-export async function loadPrinterProfile(selection: Selection): Promise<PrinterProfile> {
+/** The stored bytes for a selection (icc.ts loadPrinterProfile parses them). */
+export async function readPrinterProfile(selection: ProfileSelection): Promise<PrinterProfile> {
   const bytes: unknown = await run("readonly", (store) => store.get(selection.id));
   if (!(bytes instanceof Uint8Array)) throw new Error(t("Could not read printer profile. Please choose the file again."));
   return { name: selection.name, bytes };
 }
 
-export async function deletePrinterProfile(selection: Selection): Promise<void> {
+export async function deletePrinterProfile(selection: ProfileSelection): Promise<void> {
   await run("readwrite", (store) => store.delete(selection.id));
 }

@@ -3,18 +3,16 @@ import { createPrinterTransform, MAX_PROFILE_BYTES } from "@/icc";
 import { fileAsset, openThrough, readTarget } from "@/files";
 import { useTranslation } from "@/i18n";
 import { notify } from "@/notify";
-import { deletePrinterProfile, savePrinterProfile } from "@/printerProfiles";
-import type { RenderSettings } from "@/settings";
+import { deletePrinterProfile, savePrinterProfile, type ProfileSelection } from "@/printerProfiles";
 import { COARSE, useMedia } from "@/usePhoneLayout";
 import { Button } from "./ui/button";
 
-type Selection = NonNullable<RenderSettings["printerProfile"]>;
 
 /** Keyed by the current selection in RenderSettings so changes from another
  *  window, disabling CMYK, and unmounting all cancel an outstanding import. */
 export function PrinterProfileField({ value, onChange }: {
-  value: Selection | undefined;
-  onChange: (value: Selection | undefined) => void;
+  value: ProfileSelection | undefined;
+  onChange: (value: ProfileSelection | undefined) => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
@@ -24,7 +22,7 @@ export function PrinterProfileField({ value, onChange }: {
   const [busy, setBusy] = useState(false);
   useEffect(() => () => { sequence.current++; }, []);
 
-  async function discard(selection: Selection) {
+  async function discard(selection: ProfileSelection) {
     try {
       await deletePrinterProfile(selection);
     } catch {

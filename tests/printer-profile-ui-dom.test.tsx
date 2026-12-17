@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RenderSettings } from "../src/components/RenderSettings";
 import { fileAsset, readTarget, type FileTarget } from "../src/files";
 import { notify } from "../src/notify";
-import { loadPrinterProfile, savePrinterProfile } from "../src/printerProfiles";
+import { readPrinterProfile, savePrinterProfile } from "../src/printerProfiles";
 import { DEFAULT_RENDER, type RenderSettings as Settings } from "../src/settings";
 
 vi.mock("../src/icc", () => ({
@@ -59,7 +59,7 @@ function button(text: string) {
 }
 async function flushStorage() {
   // Join the import's outstanding IndexedDB work, not an arbitrary timer.
-  await act(async () => { await loadPrinterProfile({ id: "barrier", name: "barrier" }).catch(() => {}); });
+  await act(async () => { await readPrinterProfile({ id: "barrier", name: "barrier" }).catch(() => {}); });
 }
 async function click(text: string) {
   await act(async () => { button(text).click(); });
@@ -71,16 +71,16 @@ it("imports, replaces, and removes profiles without storing bytes in settings", 
   await click("Import profile…");
   const first = current.printerProfile!;
   expect(first).toEqual({ id: expect.any(String), name: "Press.icc" });
-  expect((await loadPrinterProfile(first)).bytes).toEqual(new Uint8Array([1, 2, 3]));
+  expect((await readPrinterProfile(first)).bytes).toEqual(new Uint8Array([1, 2, 3]));
   expect(host.textContent).toContain("Press.icc");
   vi.mocked(readTarget).mockResolvedValue({ name: "Other.ICM", bytes: new Uint8Array([2]) });
   await click("Replace profile…");
   const replacement = current.printerProfile!;
   expect(replacement.name).toBe("Other.ICM");
-  await expect(loadPrinterProfile(first)).rejects.toThrow("Please choose the file again");
+  await expect(readPrinterProfile(first)).rejects.toThrow("Please choose the file again");
   await click("Remove");
   expect(current.printerProfile).toBeUndefined();
-  await expect(loadPrinterProfile(replacement)).rejects.toThrow("Please choose the file again");
+  await expect(readPrinterProfile(replacement)).rejects.toThrow("Please choose the file again");
 });
 
 it("keeps the selected profile when validation fails and localizes the error", async () => {
@@ -89,7 +89,7 @@ it("keeps the selected profile when validation fails and localizes the error", a
   vi.mocked(readTarget).mockResolvedValue({ name: "Invalid.icc", bytes: new Uint8Array([0]) });
   await click("Replace profile…");
   expect(current.printerProfile).toEqual(printerProfile);
-  expect((await loadPrinterProfile(printerProfile)).bytes).toEqual(new Uint8Array([1]));
+  expect((await readPrinterProfile(printerProfile)).bytes).toEqual(new Uint8Array([1]));
   expect(notify.error).toHaveBeenCalledWith("Unsupported printer profile. Choose a CMYK ICC v2 or v4 file.");
 });
 
@@ -156,7 +156,7 @@ it("imports with the file-input fallback when no native or browser picker exists
   await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
   await flushStorage();
   expect(current.printerProfile?.name).toBe("Fallback.icm");
-  expect((await loadPrinterProfile(current.printerProfile!)).bytes).toEqual(new Uint8Array([1]));
+  expect((await readPrinterProfile(current.printerProfile!)).bytes).toEqual(new Uint8Array([1]));
 });
 
 it("localizes picker and read failures without changing the selection", async () => {

@@ -1,19 +1,19 @@
+// profileGamut.ts — the one lazily built gamut map (printerGamut.ts) for the
+// selected printer profile, shared by the preview's Gamut warning and every
+// HEX picker.
 import type { PrinterGamut } from "./printerGamut";
-import { loadPrinterProfile } from "./printerProfiles";
-import type { RenderSettings } from "./settings";
+import { readPrinterProfile, type ProfileSelection } from "./printerProfiles";
 
-type Selection = NonNullable<RenderSettings["printerProfile"]>;
-
-// The preview and both pickers use one lazy map. Replacing a profile creates
-// a new selection even for the same filename, releasing the old map for GC.
-const maps = new WeakMap<Selection, Promise<PrinterGamut>>();
-export function gamutFor(profile: Selection) {
-  let pending = maps.get(profile);
-  if (!pending) {
-    pending = Promise.all([import("./printerGamut"), loadPrinterProfile(profile)])
-      .then(([{ createPrinterGamut }, file]) => createPrinterGamut(file));
-    maps.set(profile, pending);
-    pending.catch(() => maps.delete(profile));
-  }
+// Keyed by the stored profile's id, not the selection object: a storage
+// event mints a new { id, name } for the same profile. Replacing a profile
+// gives a new id, which drops the old map.
+let cached: { id: string; pending: Promise<PrinterGamut> } | undefined;
+export function gamutFor(profile: ProfileSelection): Promise<PrinterGamut> {
+  if (cached?.id === profile.id) return cached.pending;
+  const pending = Promise.all([import("./printerGamut"), readPrinterProfile(profile)])
+    .then(([{ createPrinterGamut }, file]) => createPrinterGamut(file));
+  const entry = { id: profile.id, pending };
+  cached = entry;
+  pending.catch(() => { if (cached === entry) cached = undefined; });
   return pending;
 }

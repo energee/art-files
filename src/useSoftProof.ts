@@ -3,7 +3,7 @@ import type { CanvasAssets, CanvasRenderSource } from "@/canvas/draw";
 import { t } from "@/i18n";
 import { PAGE_ART_ID } from "@/model/layers";
 import { notify } from "@/notify";
-import { loadPrinterProfile } from "@/printerProfiles";
+import { readPrinterProfile, type ProfileSelection } from "@/printerProfiles";
 import { gamutFor } from "@/profileGamut";
 import type { RenderSettings } from "@/settings";
 import type { SoftProof } from "@/softProof";
@@ -34,18 +34,17 @@ async function proofBitmap(bitmap: ImageBitmap, proof: SoftProof, signal: AbortS
 }
 
 type Mode = "proof" | "warning" | "both";
-type Selection = NonNullable<RenderSettings["printerProfile"]>;
 
 // Retain only the last preview mode's converted pixels for each bitmap.
 function proofCache(id: string, name: string) {
   const images = new WeakMap<CanvasImageSource, { mode: Mode; canvas: HTMLCanvasElement }>();
   let transform: Promise<SoftProof> | undefined;
   function softProof() {
-    return transform ??= Promise.all([import("@/softProof"), loadPrinterProfile({ id, name })])
+    return transform ??= Promise.all([import("@/softProof"), readPrinterProfile({ id, name })])
       .then(([{ createSoftProof }, profile]) => createSoftProof(profile))
       .catch((error) => { transform = undefined; throw error; });
   }
-  return async (assets: CanvasAssets, signal: AbortSignal, profile: Selection, mode: Mode): Promise<CanvasAssets> => {
+  return async (assets: CanvasAssets, signal: AbortSignal, profile: ProfileSelection, mode: Mode): Promise<CanvasAssets> => {
     const base = mode === "warning" ? undefined : await softProof();
     signal.throwIfAborted();
     const proof = mode === "proof" ? base! : (await gamutFor(profile)).highlight(base);
