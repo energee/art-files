@@ -1,35 +1,137 @@
 // ColorField.tsx — Fill editor: a swatch Button opening a react-colorful
-// picker in a popover, a text Input taking a hex or a typed
-// "cmyk(c,m,y,k)" (written exactly to the PDF), and an optional "no ink"
-// checkerboard toggle. All controls are shadcn; the picker is react-colorful
+// picker in a popover, HEX / CMYK inputs (CMYK writes exactly to the PDF),
+// and an optional "no ink" checkerboard toggle.
+// All controls are shadcn; the picker is react-colorful
 // (no shadcn color-picker primitive exists). The popover also offers a
 // screen eyedropper where the browser supports the native EyeDropper API.
 import { useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { HexColorPicker } from "react-colorful";
-import { Pipette } from "lucide-react";
+import { Check, Pipette, Plus } from "lucide-react";
 import type { Fill } from "@/types";
 import { cn } from "@/lib/utils";
-import { cssFill, GOLD, normalizeFill } from "@/layout";
+import { cssFill, formatInk, GOLD, normalizeFill, parseFill, rgbToCmyk } from "@/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
 import { addColor, setSwatches, useSwatches } from "@/settings";
 import { useTranslation } from "@/i18n";
+import { PickerGamut } from "./PickerGamut";
 
 /** "No ink" checkerboard chip background. */
 const CHECKER =
   "repeating-conic-gradient(#3a3d43 0% 25%, #1a1c1f 0% 50%) 0 0 / 8px 8px";
-
-// Override react-colorful's fixed 200px square. Let the palette shrink before
-// the panel needs to scroll, without shrinking the hue strip or other controls.
-const TOOLBAR_PICKER = { width: "100%", height: 164, minHeight: 104, marginTop: 8 };
 
 // ponytail: EyeDropper is Chromium-only and still absent from lib.dom, so it
 // gets a local type instead of a global Window augmentation. Read once here:
 // narrowing a const survives into the click handler, a window property doesn't.
 const EyeDropper = (window as { EyeDropper?: new () => { open(): Promise<{ sRGBHex: string }> } })
   .EyeDropper;
+
+type ColorMode = "hex" | "cmyk";
+type Cmyk = [number, number, number, number];
+
+function cmykFill(channels: Cmyk): Fill {
+  return `cmyk(${channels.map(formatInk).join(",")})`;
+}
+
+function validPercentage(text: string): boolean {
+  return /^(?:\d+\.?\d*|\.\d+)$/.test(text) && Number(text) <= 100;
+}
+
+function toCmyk(value: Fill): Fill {
+  const parsed = parseFill(value);
+  if (parsed.cmyk) return value;
+  // Two decimals preserve every 8-bit RGB channel without filling a small
+  // input with repeating digits. Never round an operator's ink recipe.
+  const inks = rgbToCmyk(parsed.rgb);
+  for (let i = 0; i < inks.length; i++) inks[i] = Math.round(inks[i] * 100) / 100;
+  return cmykFill(inks);
+}
+
+/** Editing one ink preserves every other ink's exact percentage. */
+function CmykChannel(props: {
+  value: Fill;
+  channels: Cmyk;
+  index: number;
+  label: string;
+  id?: string;
+  disabled: boolean;
+  onChange: (value: Fill) => void;
+}) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState<{ fill: Fill; text: string } | null>(null);
+  const text = draft?.fill === props.value ? draft.text : null;
+  const valid = text === null || validPercentage(text);
+  const finish = () => { if (valid) setDraft(null); };
+  return (
+    <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+      <span aria-hidden="true">{["C", "M", "Y", "K"][props.index]} %</span>
+      <Input
+        id={props.id}
+        aria-label={props.label}
+        inputMode="decimal"
+        value={text ?? formatInk(props.channels[props.index])}
+        disabled={props.disabled}
+        aria-invalid={!valid || undefined}
+        title={!valid ? t("Enter a percentage from 0 to 100.") : undefined}
+        onChange={(e) => {
+          const text = e.target.value;
+          let fill = props.value;
+          if (validPercentage(text)) {
+            const channels: Cmyk = [...props.channels];
+            channels[props.index] = Number(text);
+            fill = cmykFill(channels);
+            props.onChange(fill);
+          }
+          setDraft({ fill, text });
+        }}
+        onPaste={(e) => {
+          // A pasted "100" is a percentage, not shorthand for #110000.
+          const pasted = e.clipboardData.getData("text").trim();
+          if (!/^(#|cmyk\()/i.test(pasted)) return;
+          const parsed = normalizeFill(pasted);
+          if (!parsed) return;
+          e.preventDefault();
+          setDraft(null);
+          props.onChange(toCmyk(parsed));
+        }}
+        onBlur={finish}
+        onKeyDown={(e) => { if (e.key === "Enter") finish(); }}
+        className="h-6 px-1.5 font-mono text-xs"
+      />
+    </label>
+  );
+}
+
+function CmykInputs(props: {
+  value: Fill;
+  label: string;
+  id?: string;
+  onChange: (value: Fill) => void;
+}) {
+  const { t } = useTranslation();
+  const parsed = parseFill(props.value);
+  const channels = parsed.cmyk ?? rgbToCmyk(parsed.rgb);
+  const labels = [
+    t("{{label}} cyan (%)", { label: props.label }),
+    t("{{label}} magenta (%)", { label: props.label }),
+    t("{{label}} yellow (%)", { label: props.label }),
+    t("{{label}} black (%)", { label: props.label }),
+  ];
+  return (
+    <div className="grid w-full min-w-0 grid-cols-4 gap-1">
+      {labels.map((label, index) => (
+        <CmykChannel key={index} value={props.value} channels={channels} index={index}
+          label={label} id={props.id && (index === 0 ? props.id : `${props.id}-${index}`)}
+          disabled={props.value === "none"} onChange={props.onChange} />
+      ))}
+    </div>
+  );
+}
 
 export function ColorField(props: {
   value: Fill;
@@ -48,19 +150,25 @@ export function ColorField(props: {
 }) {
   const none = props.value === "none";
   const { t } = useTranslation();
-  // Local text state so a half-typed hex doesn't clobber the config.
-  const [text, setText] = useState<string | null>(null);
-  // The picker and chips need a real "#rrggbb": white while the value reads
-  // "none", the RGB approximation for CMYK (picking from it switches to hex).
+  // Partial entries never clobber the config or outlive an external reset.
+  const [draft, setDraft] = useState<{ fill: Fill; text: string } | null>(null);
+  const text = draft?.fill === props.value ? draft.text : null;
+  // The stored fill determines the editor, including external resets and swatches.
+  // While no ink is active, remember the format to use when ink returns.
+  const [emptyMode, setEmptyMode] = useState<ColorMode>(props.value.startsWith("cmyk") ? "cmyk" : "hex");
+  const mode: ColorMode = none ? emptyMode : props.value.startsWith("cmyk") ? "cmyk" : "hex";
   const hex = cssFill(props.value);
-  // Commit a picked color and drop any half-typed hex sitting in the Input.
-  const apply = (v: string) => { setText(null); props.onChange(v as Fill); };
+  const apply = (value: Fill) => { setDraft(null); props.onChange(value); };
+  const applyPicked = (value: string) => {
+    const fill = value as Fill;
+    apply(mode === "cmyk" ? toCmyk(fill) : fill);
+  };
   // Blur / Enter: apply a valid typed hex (the 3-digit form lands only here)
   // and drop the local text; an invalid entry stays up, flagged.
   const commitText = () => {
     const parsed = text === null ? undefined : normalizeFill(text);
     if (!parsed) return;
-    if (parsed === props.value) setText(null);
+    if (parsed === props.value) setDraft(null);
     else apply(parsed);
   };
   // Saved swatches are this operator's, not the element's, so a color saved
@@ -70,8 +178,8 @@ export function ColorField(props: {
   // addColor owns the lowercase-canonicalization rule; "already saved" is just
   // "adding it changes nothing", so the two can't drift apart.
   // Save keeps the value as typed, so a saved CMYK swatch stays CMYK.
-  const swatch = none ? "#ffffff" : props.value;
-  const saved = addColor(colors, swatch) === colors;
+  const saved = !none && addColor(colors, props.value) === colors;
+  const SaveIcon = saved ? Check : Plus;
   const stroke = typeof props.compact === "object" ? props.compact : undefined;
   const triggerLabel = props.triggerLabel ?? t("Pick {{label}} color", { label: props.label.toLowerCase() });
   const background = none ? CHECKER : hex;
@@ -83,13 +191,38 @@ export function ColorField(props: {
       title={t('No ink ("none")')}
       aria-label={t("Use no {{label}} ink", { label: props.label.toLowerCase() })}
       aria-pressed={none}
-      onClick={() => { setText(null); props.onChange(none ? GOLD : "none"); }}
+      onClick={() => {
+        setEmptyMode(mode);
+        apply(none ? (mode === "cmyk" ? toCmyk(GOLD) : GOLD) : "none");
+      }}
       className={cn("size-6 rounded-sm", none && "ring-2 ring-ring")}
       style={{ background: CHECKER }}
     />
   );
   const colorInput = (
-      <Input
+    <div className="flex min-w-0 flex-1 items-center gap-1">
+      <Select
+        items={[{ value: "hex", label: "HEX" }, { value: "cmyk", label: "CMYK" }]}
+        value={mode}
+        onValueChange={(value) => {
+          if (value !== "hex" && value !== "cmyk") return;
+          setEmptyMode(value);
+          setDraft(null);
+          if (!none && value !== mode) apply(value === "cmyk" ? toCmyk(props.value) : hex as Fill);
+        }}
+      >
+        <SelectTrigger size="sm" aria-label={t("{{label}} color format", { label: props.label })}
+          className="h-6 shrink-0 px-1.5 text-xs">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false}>
+          <SelectGroup>
+            <SelectItem value="hex">HEX</SelectItem>
+            <SelectItem value="cmyk">CMYK</SelectItem>
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      {mode === "hex" && <Input
         id={props.id}
         aria-label={t("{{label}} color", { label: props.label })}
         value={none ? "none" : (text ?? props.value)}
@@ -97,19 +230,25 @@ export function ColorField(props: {
         data-draft={text !== null ? "" : undefined}
         // Apply complete hex or CMYK immediately; keep short hex as a draft.
         onChange={(e) => {
-          setText(e.target.value);
-          const parsed = normalizeFill(e.target.value);
-          if (parsed && /([0-9a-f]{6}|\))\s*$/i.test(e.target.value)) props.onChange(parsed);
+          const text = e.target.value;
+          const parsed = normalizeFill(text);
+          const complete = parsed && /([0-9a-f]{6}|\))\s*$/i.test(text);
+          setDraft({ fill: complete ? parsed : props.value, text });
+          if (complete) props.onChange(parsed);
         }}
         aria-invalid={text !== null && !normalizeFill(text) || undefined}
         title={text !== null && !normalizeFill(text) ? t("Enter a hex color or cmyk(c,m,y,k).") : undefined}
         onKeyDown={(e) => { if (e.key === "Enter") commitText(); }}
         onBlur={commitText}
-        className="h-6 w-24 px-2.5 font-mono text-xs touch:w-28"
-      />
+        className="h-6 min-w-0 flex-1 px-2 font-mono text-xs"
+      />}
+    </div>
+  );
+  const cmykInputs = mode === "cmyk" && (
+    <CmykInputs value={props.value} label={props.label} id={props.id} onChange={apply} />
   );
   return (
-    <div className={cn("flex items-center gap-1", props.compact && "shrink-0")}>
+    <div className={cn("flex flex-wrap items-center gap-1", props.compact && "shrink-0")}>
       {!props.compact && noInk}
       <Popover>
         <PopoverTrigger
@@ -139,36 +278,33 @@ export function ColorField(props: {
             </Button>
           }
         />
-        {/* Leave room above and beside the palette for its 14px-radius handles. */}
         <PopoverContent align="start" aria-label={props.label}
-          className={cn("w-auto p-2", props.compact && "max-h-[var(--available-height)] w-72 overflow-y-auto px-[16px] py-3")}>
-          {props.compact && (
-            <div className="group/reset flex items-center gap-2">
-              {noInk}{colorInput}{props.badge}
-            </div>
-          )}
-          {props.pickerControls}
-          <HexColorPicker color={hex} onChange={apply} style={props.compact ? TOOLBAR_PICKER : undefined} />
-          {/* Screen eyedropper: the OS takes over the cursor once opened, so
-              the user can sample any pixel outside the popover. */}
-          {EyeDropper && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className={cn("w-full", !props.compact && "mt-2")}
-              onClick={() =>
-                // Esc / cancel rejects with AbortError; nothing to do.
-                new EyeDropper().open().then((r) => apply(r.sRGBHex), () => {})
-              }
-            >
-              <Pipette /> {t("Pick from screen")}
-            </Button>
-          )}
-          {/* Saved swatches. Click applies, shift-click or Delete removes — a delete
-              affordance per chip would double the row's height for something
-              used once in a while. */}
-          <div className={cn("flex flex-wrap items-center gap-1", !props.compact && "mt-2 max-w-[200px]")}>
+          className="max-h-[var(--available-height)] max-w-[var(--available-width)] gap-3 overflow-y-auto p-3">
+          <HexColorPicker className="ink-picker" color={hex} onChange={applyPicked} />
+          <div className="group/reset flex shrink-0 items-center gap-1.5">
+            <span aria-hidden="true" className="size-6 shrink-0 rounded-sm border border-foreground/15"
+              style={{ background }} />
+            {props.compact && <>{colorInput}{props.badge}{noInk}</>}
+            {EyeDropper && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-6"
+                title={t("Pick from screen")}
+                aria-label={t("Pick from screen")}
+                onClick={() =>
+                  // Esc / cancel rejects with AbortError; nothing to do.
+                  new EyeDropper().open().then((r) => applyPicked(r.sRGBHex), () => {})
+                }
+              >
+                <Pipette />
+              </Button>
+            )}
+          </div>
+          {props.compact && cmykInputs}
+          <PickerGamut fill={props.value} />
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             {colors.map((c, index) => (
               <button
                 key={c}
@@ -176,7 +312,7 @@ export function ColorField(props: {
                 title={t("{{color}} (Delete or shift-click to remove)", { color: c })}
                 aria-label={t("Saved color {{color}}", { color: c })}
                 aria-keyshortcuts="Delete Backspace"
-                className="size-5 rounded-sm border border-border"
+                className="size-6 rounded-sm border border-foreground/15 hover:ring-1 hover:ring-ring touch:size-tap"
                 style={{ background: cssFill(c as Fill) }}
                 onKeyDown={(e) => {
                   // A held key must not auto-repeat through the chips that slide into this slot.
@@ -193,26 +329,29 @@ export function ColorField(props: {
                 onClick={(e) =>
                   e.shiftKey
                     ? setSwatches((cs) => cs.filter((x) => x !== c))
-                    : apply(c)
+                    : apply(c as Fill)
                 }
               />
             ))}
-            {/* Disabled once this exact hex is saved: a second save is a no-op,
-                and a dead button says so up front. */}
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="h-5 px-1.5 text-[11px]"
-              disabled={saved}
-              onClick={() => setSwatches((cs) => addColor(cs, swatch))}
+              className="h-6 gap-1 px-1.5"
+              disabled={none || saved}
+              onClick={() => setSwatches((cs) => addColor(cs, props.value))}
             >
+              <SaveIcon data-icon="inline-start" />
               {saved ? t("Saved") : t("Save")}
             </Button>
           </div>
+          {props.pickerControls && (
+            <div className="shrink-0 border-t pt-2">{props.pickerControls}</div>
+          )}
         </PopoverContent>
       </Popover>
       {!props.compact && colorInput}
+      {!props.compact && cmykInputs}
     </div>
   );
 }

@@ -571,6 +571,7 @@ export const PreviewCompare = forwardRef<
               key={editing}
               layer={layer}
               fontCss={fontCss}
+              proof={canvasRender.drawAssets.proof}
               fontFamily={fontFamily}
               onEditType={onEditType && ((patch) => {
                 onEditType(editing, patch, !edited.current);
@@ -597,6 +598,7 @@ export const PreviewCompare = forwardRef<
             key={editing}
             layer={layer}
             fontCss={fontCss}
+            proof={canvasRender.drawAssets.proof}
             box={b}
             measure={canvasRender.m}
             onTabOut={tabOut}

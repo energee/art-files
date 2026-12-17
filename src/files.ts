@@ -7,7 +7,7 @@ import { COARSE } from "@/usePhoneLayout";
 // @tauri-apps/plugin-* imports stay here so the app's native surface is
 // visible in one place. Open and save both live here; the capability
 // scope allows reading, writing, renaming and removing .label and .master
-// paths, reading picked .ttf/.otf fonts (Import Font…) (rename/remove serve the atomic save), plus writing an export pair's
+// paths, reading picked fonts and ICC profiles, plus writing an export pair's
 // `-mask.pdf`/`-mask.psd` beside the art file and checking whether a stale
 // `-mask.pdf` sits beside a print PDF.
 

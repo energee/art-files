@@ -179,6 +179,7 @@ it("with two-file export on, ⌘E and ⇧⌘E export the pairs", async () => {
   const rows = paletteGroups().Export;
   expect(rows.map((r) => r.replace(/(⇧?⌘|Ctrl).*$/, ""))).toEqual([
     "Export PDFs", "Export PDFs As…", "Export Label PDF", "Export Mask PDF", "Export PSDs", "Export PSDs As…",
+    "Use CMYK for PDFs",
   ]);
   expect(rows[0]).toMatch(/^Export PDFs.+E$/);
   expect(rows[4]).toMatch(/^Export PSDs.+E$/);
@@ -298,7 +299,7 @@ it("names palette rows as the menus do, grouped by menu, with a check for what i
     "Open Master…", "Save Master…", "Save Master As…",
   ]);
   expect(groups.Export.map((r) => r.replace(/(⇧?⌘|Ctrl).*$/, ""))).toEqual([
-    "Export PDF", "Export PDF As…", "Export PSD", "Export PSD As…",
+    "Export PDF", "Export PDF As…", "Export PSD", "Export PSD As…", "Use CMYK for PDFs",
   ]);
   expect(groups.Layer.map((r) => r.replace(/⌫$/, ""))).toEqual([
     "Add Text Layer", "Add Image Layer", "Add Barcode Layer", "Add QR Layer", "Remove Layer",

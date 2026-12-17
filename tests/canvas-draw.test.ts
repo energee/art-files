@@ -5,6 +5,7 @@
 // master with deterministic fake metrics.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { drawPlate } from "../src/canvas/draw";
+import type { SoftProof } from "../src/softProof";
 import { planLayers, type PlacedLayer, type PlacedPage } from "../src/planLayers";
 import type { MeasureFace, PlacedBarcode } from "./legacy/planShared";
 import type { BarcodeLayer } from "../src/model/layers";
@@ -252,6 +253,68 @@ describe("drawPlate", () => {
     expect(scratch.log.filter((x) => x.op === "set:fillStyle").at(-1)!.args[0]).toBe("#112233");
     // The new fill repaints the same scratch rather than allocating another.
     expect(createElement).toHaveBeenCalledTimes(1);
+  });
+
+  it("proofs vector, text and barcode paints without changing the mask plate", () => {
+    const items = plan().filter((r) => r.kind === "paths" || r.kind === "text" || r.kind === "barcode");
+    const proof = { color: vi.fn<SoftProof["color"]>(() => "#123456") };
+    const art = fakeCtx();
+    drawPlate(art.ctx, items, { proof }, "art", FONT);
+    const paints = afterTranslate(art.log).filter((x) => x.op === "set:fillStyle" || x.op === "set:strokeStyle");
+    expect(paints.length).toBeGreaterThan(0);
+    expect(paints.every((x) => x.args[0] === "#123456")).toBe(true);
+    expect(proof.color.mock.calls.every((args) => args.length === 1)).toBe(true);
+    proof.color.mockClear();
+    const mask = fakeCtx(), unproofedMask = fakeCtx();
+    drawPlate(mask.ctx, items, { proof }, "mask", FONT);
+    drawPlate(unproofedMask.ctx, items, {}, "mask", FONT);
+    expect(mask.log).toEqual(unproofedMask.log);
+    expect(proof.color).not.toHaveBeenCalled();
+  });
+
+  it("uses proofed page and untinted art pixels, but original mask pixels", () => {
+    const proofed = { width: 100, height: 100 } as HTMLCanvasElement;
+    const item = { kind: "image" as const, id: "i1", asset: "c", x: 10, y: 10, w: 20, h: 10 };
+    const assets = {
+      images: { tex: bitmap, msk: bitmap, c: bitmap },
+      proofImages: { tex: proofed, msk: proofed, c: proofed },
+    };
+    const pages = plan(withPages).filter((r) => r.kind === "page");
+    const art = fakeCtx();
+    drawPlate(art.ctx, [...pages, item], assets, "art", FONT);
+    expect(art.log.filter((x) => x.op === "drawImage").map((x) => x.args[0])).toEqual([proofed, proofed]);
+    const mask = fakeCtx();
+    drawPlate(mask.ctx, pages, assets, "mask", FONT);
+    expect(mask.log.filter((x) => x.op === "drawImage").map((x) => x.args[0])).toEqual([bitmap]);
+    const fallback = fakeCtx();
+    drawPlate(fallback.ctx, [item], { images: assets.images, proofImages: {} }, "art", FONT);
+    expect(fallback.log.find((x) => x.op === "drawImage")!.args[0]).toBe(bitmap);
+  });
+
+  it("recolors original raster alpha when the proof changes or is disabled", () => {
+    const scratch = fakeCtx();
+    const scratchCanvas = { width: 0, height: 0, getContext: () => scratch.ctx };
+    const createElement = vi.fn(() => scratchCanvas);
+    vi.stubGlobal("document", { createElement });
+    const bmp = { width: 100, height: 100 } as unknown as CanvasImageSource;
+    const proofed = { width: 100, height: 100 } as HTMLCanvasElement;
+    const item = { kind: "image" as const, id: "i1", asset: "c", x: 10, y: 10, w: 20, h: 10, tint: GOLD as `#${string}` };
+    const first = { color: vi.fn(() => "#123456") };
+    const second = { color: vi.fn(() => "#654321") };
+    for (const proof of [first, first, second, undefined]) {
+      drawPlate(fakeCtx().ctx, [item], { images: { c: bmp }, proofImages: { c: proofed }, proof }, "art", FONT);
+    }
+    expect(first.color).toHaveBeenCalledWith(GOLD, true);
+    expect(second.color).toHaveBeenCalledWith(GOLD, true);
+    expect(scratch.log.filter((x) => x.op === "set:fillStyle").map((x) => x.args[0]))
+      .toEqual(["#123456", "#654321", GOLD]);
+    expect(scratch.log.filter((x) => x.op === "drawImage").every((x) => x.args[0] === bmp)).toBe(true);
+    expect(createElement).toHaveBeenCalledTimes(1);
+    const calls = first.color.mock.calls.length;
+    drawPlate(fakeCtx().ctx, [item], { images: { c: bmp }, proofImages: { c: proofed }, proof: first }, "mask", FONT);
+    expect(first.color).toHaveBeenCalledTimes(calls);
+    expect(scratch.log.filter((x) => x.op === "set:fillStyle").at(-1)!.args[0]).toBe(MASK_BLUE_HEX);
+    expect(scratch.log.filter((x) => x.op === "drawImage").at(-1)!.args[0]).toBe(bmp);
   });
 
   it("an image item whose bitmap never loaded is a quiet no-op on either plate", () => {

@@ -15,6 +15,7 @@ import {
   LineJoinStyle,
   PDFDocument,
   PDFFont,
+  PDFHexString,
   PDFName,
   PDFPage,
   PDFStream,
@@ -52,6 +53,8 @@ import { version } from "../../package.json";
 import { openFont } from "../fontkit";
 import { outlineText } from "./outline";
 import { embedWhiteInkMask, registerWhiteInk, whiteFill, whiteInkColorSpace, whiteStroke } from "./whiteInk";
+import { convertRasterToCmyk } from "./cmyk";
+import { createPrinterTransform, type PrinterProfile, type PrinterTransform } from "../icc";
 
 /** An image asset's source: vector text (already planned as `paths` items by
  *  planLayers, so this backend never draws it) or raster bytes, embedded
@@ -81,6 +84,10 @@ export interface Assets {
    *  and tests can rely on, since nothing moves it there. A worker's layout
    *  never saw Settings, so offThread.ts's PdfJob requires it. */
   geometry?: L.Geometry;
+  /** Convert process artwork and mask plates to DeviceCMYK. White Ink stays a spot separation. */
+  cmyk?: boolean;
+  /** Optional CMYK output profile for art and combined print PDFs when CMYK is enabled. */
+  printerProfile?: PrinterProfile;
 }
 
 interface Fonts {
@@ -98,25 +105,33 @@ const PDF_EPOCH = new Date("2000-01-01T00:00:00Z");
 
 const toRgb = (c: { r: number; g: number; b: number }) => rgb(c.r, c.g, c.b);
 
-function fillColor(fill: Fill) {
+function processColor(c: { r: number; g: number; b: number }, cmykOutput: boolean, transform?: PrinterTransform): Color {
+  if (!cmykOutput) return toRgb(c);
+  // Neutral vectors stay K-only; raster neutrals still use the profile.
+  if (transform && (c.r !== c.g || c.g !== c.b)) return cmyk(...transform.convert(c));
+  const [cyan, magenta, yellow, black] = L.rgbToCmyk(c);
+  return cmyk(cyan / 100, magenta / 100, yellow / 100, black / 100);
+}
+
+function fillColor(fill: Fill, cmykOutput: boolean, transform?: PrinterTransform) {
   const { rgb: c, cmyk: inks } = L.parseFill(fill);
   // A CMYK fill is written exactly as the operator typed it, as DeviceCMYK.
   if (inks) return cmyk(inks[0] / 100, inks[1] / 100, inks[2] / 100, inks[3] / 100);
-  // DeviceGray keeps neutral type and vectors on the K plate during CMYK
-  // conversion; DeviceRGB black otherwise becomes four-colour rich black.
+  // Preserve neutral type and vectors on the K plate, even with a profile.
+  if (cmykOutput) return processColor(c, true, transform);
   return c.r === c.g && c.g === c.b ? grayscale(c.r) : toRgb(c);
 }
 
 /** One mask decision shared by the RGB plate and the spot-color pass. */
 const maskTint = (layer: "metallic" | "white"): 0 | 1 => layer === "white" ? 1 : 0;
-function maskColor(layer: "metallic" | "white") {
-  return maskTint(layer) ? toRgb(L.COLORS.maskBlue) : toRgb(L.COLORS.white);
+function maskColor(layer: "metallic" | "white", cmykOutput: boolean) {
+  return processColor(maskTint(layer) ? L.COLORS.maskBlue : L.COLORS.white, cmykOutput);
 }
 
 /** An element's paint for the plate: its fill on the art plate, its plate
  *  layer's knockout/white-ink colour on the mask (psd/build.ts's paint()). */
-const ink = (mode: Mode, fill: Fill, layer: "metallic" | "white") =>
-  mode === "art" ? fillColor(fill) : maskColor(layer);
+const ink = (mode: Mode, fill: Fill, layer: "metallic" | "white", cmykOutput: boolean, transform?: PrinterTransform) =>
+  mode === "art" ? fillColor(fill, cmykOutput, transform) : maskColor(layer, cmykOutput);
 
 /** drawText has no stroke option, but PDF's text rendering mode does the job:
  *  Tr 2 (FillAndOutline) with a 2w line width paints the glyph body plus a
@@ -203,7 +218,9 @@ function withTracking(page: PDFPage, tracking: number | undefined, draw: () => v
 /** The barcode, in both modes, from its placed item (see PlacedBarcode). The
  *  plan resolved geometry, colors-by-name and digit centring once; this only
  *  paints. */
-export function drawBarcode(page: PDFPage, fonts: Fonts, item: PlacedBarcode, mode: Mode) {
+export function drawBarcode(
+  page: PDFPage, fonts: Fonts, item: PlacedBarcode, mode: Mode, cmykOutput = false, transform?: PrinterTransform,
+) {
   const S = item.S;
   const geo = item.geo;
   // y() of a run's lowest module IS the rect's bottom edge in PDF space, so
@@ -233,8 +250,8 @@ export function drawBarcode(page: PDFPage, fonts: Fonts, item: PlacedBarcode, mo
   // emits first, and only when the layer asks for one. The stroke block runs
   // only when S > 0 — a "none" stroke resolves to that in the plan, and a
   // zero-width stroke would still paint a hairline.
-  const strokeColor = ink(mode, item.stroke, item.strokeLayer);
-  const fillInk = ink(mode, item.fill, item.fillLayer);
+  const strokeColor = ink(mode, item.stroke, item.strokeLayer, cmykOutput, transform);
+  const fillInk = ink(mode, item.fill, item.fillLayer, cmykOutput, transform);
   if (S > 0 && item.stroke !== "none") {
     // A centered border at 2S extends S beyond the bar and — because the page
     // sets a ROUND line join (see newDoc) — rounds each corner at radius S,
@@ -260,7 +277,9 @@ export function drawBarcode(page: PDFPage, fonts: Fonts, item: PlacedBarcode, mo
  *  missing asset never leaves an unreferenced XObject in the saved PDF. */
 type Embedded = Map<string, Awaited<ReturnType<PDFDocument["embedPng"]>>>;
 
-async function embedRasters(doc: PDFDocument, items: readonly PlacedLayer[], assets: Assets, mode: Mode): Promise<Embedded> {
+async function embedRasters(
+  doc: PDFDocument, items: readonly PlacedLayer[], assets: Assets, mode: Mode, transform?: PrinterTransform,
+): Promise<Embedded> {
   const embedded: Embedded = new Map();
   for (const r of items) {
     if (r.kind !== "image" && r.kind !== "page") continue;
@@ -268,7 +287,9 @@ async function embedRasters(doc: PDFDocument, items: readonly PlacedLayer[], ass
     const asset = r.asset;
     const img = asset ? assets.images?.[asset] : null;
     if (!asset || !img || img.kind === "svg" || embedded.has(asset)) continue;
-    embedded.set(asset, img.kind === "png" ? await doc.embedPng(img.bytes) : await doc.embedJpg(img.bytes));
+    const image = img.kind === "png" ? await doc.embedPng(img.bytes) : await doc.embedJpg(img.bytes);
+    if (assets.cmyk) await convertRasterToCmyk(doc, image, img, transform);
+    embedded.set(asset, image);
   }
   return embedded;
 }
@@ -320,6 +341,8 @@ function drawItems(
   embedded: Embedded,
   mode: Mode,
   footprints: Footprints = new Map(),
+  cmykOutput = false,
+  transform?: PrinterTransform,
 ) {
   const faceFont = (f: Face, family?: FontFamilyId, tracked = false) => {
     const set = tracked ? fonts.tracked! : fonts;
@@ -329,9 +352,9 @@ function drawItems(
   };
 
   const drawText = (r: PlacedText) => {
-    const color = ink(mode, r.fill, r.layer);
+    const color = ink(mode, r.fill, r.layer, cmykOutput, transform);
     const stroke = r.stroke
-      ? { color: ink(mode, r.stroke.fill, r.stroke.layer), w: r.stroke.w }
+      ? { color: ink(mode, r.stroke.fill, r.stroke.layer, cmykOutput, transform), w: r.stroke.w }
       : null;
     withTracking(page, r.tracking || undefined, () =>
       strokedText(page, stroke, r.text, {
@@ -343,12 +366,12 @@ function drawItems(
   for (const r of items) {
     if (r.kind === "text") drawText(r);
     else if (r.kind === "paths") {
-      const color = ink(mode, r.fill, r.layer);
+      const color = ink(mode, r.fill, r.layer, cmykOutput, transform);
       const at = { x: r.x, y: y(r.y) };
       // Every stroke path before any fill, so overlapping strokes can't
       // paint over a neighbour's fill (the laurel-branch rule).
       if (r.stroke) {
-        const sc = ink(mode, r.stroke.fill, r.stroke.layer);
+        const sc = ink(mode, r.stroke.fill, r.stroke.layer, cmykOutput, transform);
         for (const d of r.paths)
           page.drawSvgPath(d, { ...at, color: sc, borderColor: sc, borderWidth: 2 * r.stroke.w });
       }
@@ -373,8 +396,8 @@ function drawItems(
       // following the art's alpha when it has one.
       const footprint = footprints.get(r.asset!);
       if (footprint) placeXObject(page, "MaskImage", footprint, rect.x, rect.y, rect.width, rect.height);
-      else page.drawRectangle({ ...rect, color: toRgb(L.COLORS.maskBlue) });
-    } else drawBarcode(page, fonts, r, mode);
+      else page.drawRectangle({ ...rect, color: maskColor("white", cmykOutput) });
+    } else drawBarcode(page, fonts, r, mode, cmykOutput, transform);
   }
 }
 
@@ -512,15 +535,31 @@ function withoutBleedShift(page: PDFPage, draw: () => void) {
 const hasPage = (items: readonly PlacedLayer[], embedded: Embedded, role: PlacedPage["role"]) =>
   items.some((r) => r.kind === "page" && r.role === role && embedded.has(r.asset));
 
+/** A printer destination, not a claim that the document meets PDF/X. */
+function printerOutput(doc: PDFDocument, assets: Assets): PrinterTransform | undefined {
+  if (!assets.cmyk || !assets.printerProfile) return;
+  const { name, bytes } = assets.printerProfile;
+  const transform = createPrinterTransform(assets.printerProfile);
+  const profile = doc.context.register(doc.context.flateStream(bytes, { N: 4 }));
+  const intent = doc.context.register(doc.context.obj({
+    Type: "OutputIntent", S: "GTS_PDFX",
+    OutputConditionIdentifier: PDFHexString.fromText(name),
+    DestOutputProfile: profile,
+  }));
+  doc.catalog.set(PDFName.of("OutputIntents"), doc.context.obj([intent]));
+  return transform;
+}
+
 /** The art plate: the background page item (when its bytes are loaded) under
  *  every element in list order. Without a background the elements sit on
  *  bare stock, which is what the preview shows before a texture is dropped. */
 export async function buildArtPdf(items: readonly PlacedLayer[], assets: Assets): Promise<Uint8Array> {
   const { doc, page, fonts } = await newDoc(assets, items);
-  const embedded = await embedRasters(doc, items, assets, "art");
+  const transform = printerOutput(doc, assets);
+  const embedded = await embedRasters(doc, items, assets, "art", transform);
   atGeometry(assets, () => {
     shiftForBleed(page);
-    drawItems(page, fonts, items, embedded, "art");
+    drawItems(page, fonts, items, embedded, "art", undefined, assets.cmyk, transform);
   });
   doc.setTitle(`${assets.title ?? "Label"} label art`);
   return doc.save();
@@ -536,15 +575,17 @@ export async function buildMaskPdf(items: readonly PlacedLayer[], assets: Assets
   const { doc, page, fonts } = await newDoc(assets, items);
   const embedded = await embedRasters(doc, items, assets, "mask");
   atGeometry(assets, () => {
-    page.drawRectangle({ x: 0, y: 0, width: L.PAGE.w, height: L.PAGE.h, color: rgb(1, 1, 1) });
+    page.drawRectangle({ x: 0, y: 0, width: L.PAGE.w, height: L.PAGE.h, color: maskColor("metallic", !!assets.cmyk) });
     if (!hasPage(items, embedded, "mask"))
-      page.drawRectangle({ x: 0, y: 0, width: L.PAGE.w, height: L.PAGE.h, color: toRgb(L.COLORS.maskBlue) });
+      page.drawRectangle({ x: 0, y: 0, width: L.PAGE.w, height: L.PAGE.h, color: maskColor("white", !!assets.cmyk) });
   });
-  const blue = [L.COLORS.maskBlue.r, L.COLORS.maskBlue.g, L.COLORS.maskBlue.b].map((c) => Math.round(c * 255));
-  const footprints = await alphaFootprints(doc, items, embedded, PDFName.of("DeviceRGB"), blue);
+  const blue = assets.cmyk
+    ? L.rgbToCmyk(L.COLORS.maskBlue).map((c) => Math.round(c * 255 / 100))
+    : [L.COLORS.maskBlue.r, L.COLORS.maskBlue.g, L.COLORS.maskBlue.b].map((c) => Math.round(c * 255));
+  const footprints = await alphaFootprints(doc, items, embedded, PDFName.of(assets.cmyk ? "DeviceCMYK" : "DeviceRGB"), blue);
   atGeometry(assets, () => {
     shiftForBleed(page);
-    drawItems(page, fonts, items, embedded, "mask", footprints);
+    drawItems(page, fonts, items, embedded, "mask", footprints, assets.cmyk);
   });
   doc.setTitle(`${assets.title ?? "Label"} white-ink layer`);
   return doc.save();
@@ -623,14 +664,15 @@ function drawWhiteInk(
   }
 }
 
-/** One print file: unchanged art followed by an outlined, overprinting White
- *  Ink OCG. Colour-profile embedding and PDF/X certification are deferred. */
+/** One print file: the art followed by an outlined, overprinting White Ink
+ *  OCG. An optional output profile does not certify PDF/X conformance. */
 export async function buildPrintPdf(items: readonly PlacedLayer[], assets: Assets): Promise<Uint8Array> {
   const { doc, page, fonts } = await newDoc(assets, items);
-  const embedded = await embedRasters(doc, items, assets, "art");
+  const transform = printerOutput(doc, assets);
+  const embedded = await embedRasters(doc, items, assets, "art", transform);
   atGeometry(assets, () => {
     shiftForBleed(page);
-    drawItems(page, fonts, items, embedded, "art");
+    drawItems(page, fonts, items, embedded, "art", undefined, assets.cmyk, transform);
   });
   const white = registerWhiteInk(doc, page);
   const uploaded = items.some((r) => r.kind === "page" && r.role === "mask" && assets.images?.[r.asset]);

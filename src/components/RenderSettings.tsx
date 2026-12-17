@@ -2,10 +2,12 @@
 // sidebar lists (SETTINGS_GROUPS): Language, Output (what gets built) and
 // Can preview (how the 3D can presents it). The theme lives in
 // View → Appearance and the ⌘K palette.
+import { useRef } from "react";
 import { LABEL_SHORT_IN, LABEL_WIDE_IN } from "@/layout";
 import { BLEED_DRAG_STEP_IN, BLEED_STEP_IN, displayBleedIn, SETTINGS_GROUPS, type RenderSettings as Settings } from "@/settings";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ScrubField } from "./ScrubField";
+import { PrinterProfileField } from "./PrinterProfileField";
 import { useTranslation } from "@/i18n";
 import { languages, useLanguage, type LanguagePreference } from "@/i18n";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
@@ -22,7 +24,9 @@ export function RenderSettings({ value, onChange }: { value: Settings; onChange:
   const { t } = useTranslation();
   const { preference, setLanguage } = useLanguage();
   const languageItems = [{ value: "system", label: t("Use system language") }, ...languages];
-  const set = (patch: Partial<Settings>) => onChange({ ...value, ...patch });
+  const latest = useRef({ value, onChange });
+  latest.current = { value, onChange };
+  const set = (patch: Partial<Settings>) => latest.current.onChange({ ...latest.current.value, ...patch });
   // Quiet fields: a box shows only on the one you point at or are in.
   const quiet = "[&_[data-slot=input-group]:not(:hover,:focus-within)]:border-transparent [&_[data-slot=input-group]:not(:hover,:focus-within)]:bg-transparent!"
     + " [&_[data-slot=select-trigger]:not(:hover,:focus-visible)]:border-transparent [&_[data-slot=select-trigger]:not(:hover,:focus-visible)]:bg-transparent!";
@@ -57,6 +61,17 @@ export function RenderSettings({ value, onChange }: { value: Settings; onChange:
           <ToggleGroupItem value="pair" size="sm">{t("Art + mask")}</ToggleGroupItem>
         </ToggleGroup>
       </div>
+      <div className="flex items-center justify-between gap-3 touch:min-h-tap">
+        <span id="pdf-colors" className="text-xs text-muted-foreground">{t("PDF colors")}</span>
+        <ToggleGroup aria-labelledby="pdf-colors" spacing={0} variant="outline"
+          value={[value.cmykPdf ? "cmyk" : "original"]}
+          onValueChange={(side) => { if (side[0]) set({ cmykPdf: side[0] === "cmyk" }); }}>
+          <ToggleGroupItem value="original" size="sm">{t("Original")}</ToggleGroupItem>
+          <ToggleGroupItem value="cmyk" size="sm">CMYK</ToggleGroupItem>
+        </ToggleGroup>
+      </div>
+      {value.cmykPdf && <PrinterProfileField key={value.printerProfile?.id ?? "none"}
+        value={value.printerProfile} onChange={(printerProfile) => set({ printerProfile })} />}
     </Group>
     <Group id="can-preview" title={t("Can preview")}>
       <ScrubField id="doc-corner-radius" label={t("Corner radius")} unit={'"'}

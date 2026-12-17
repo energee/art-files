@@ -1552,6 +1552,14 @@ no status, no attempts, no delta.
 - evidence: energee/edit-label-text-in — 29 focused tests, npm run build and check-release origin/main passed. Orca barcode screenshots and matching circle centers at 53, 35 and 1 px.
 - release: binary-impacting; queued an Unreleased fix, no version bump.
 
+## 2026-12-17 simplify-ink-picker
+- finding: [KISS/low] src/components/ColorField.tsx — print settings separated colour entry from the palette.
+- status: done
+- attempts: 1/3
+- delta: put the palette and separate hue rail first, group the preview with colour entry and eyedropper, and keep print settings below saved colours.
+- evidence: energee/edit-label-text-in — 32 tests passed across colorfield, field-input, inspector-rerender and undo-popup DOM suites. Scoped ESLint, tsc --noEmit and check-release origin/main passed. Inspected fill and stroke screenshots in Orca.
+- release: binary-impacting; updated Unreleased, no version bump.
+
 ## 2026-12-17 layer-actions-no-reset
 - finding: [KISS/low] src/components/LayerInspector.tsx — visibility and lock overrides inserted reset arrows in Layer actions.
 - status: done
@@ -1591,3 +1599,44 @@ no status, no attempts, no delta.
 - delta: the sliders button names the selection and opens settings and layer actions together. Position keeps just placement controls, with explicit edits returning to the content field.
 - evidence: energee/edit-label-text-in — 355 tests across 15 inspector/editor suites passed after correcting the reset-and-remove test to reopen properties following Escape (36 app-v3 tests rerun). Scoped ESLint, tsc --noEmit, isolated Vite build and check-release origin/main passed. Orca at 1550×980 and 390×844 verified Style, Position, switching to Name, page art, phone controls, guide picking and Escape.
 - release: binary-impacting; updated the Unreleased inspector note without a version bump.
+
+## 2026-12-17 cmyk-controls-and-export
+- finding: [UX/med] src/components/ColorField.tsx — CMYK entry required typed syntax and full PDF conversion required a separate tool.
+- status: done
+- attempts: 1/3
+- delta: edit four ink channels in the picker and choose CMYK for PDF exports in File → Export or Settings → Output. Original stays the default.
+- evidence: energee/edit-label-text-in — 496 focused tests passed across 40 suites. After narrowing PDF stream types, reran 76 tests across six PDF/export suites including Ghostscript separations. Scoped ESLint, npm run build (chunk size advisory) and check-release origin/main passed. Orca verified the fill picker, decimal channel editing and the Export toggle persisting in Settings across a reload.
+- release: binary-impacting; queued the picker and PDF colour choice under Unreleased, no version bump.
+
+## 2026-12-17 printer-icc-output
+- finding: [UX/med] src/pdf/build.ts — CMYK conversion could not target a printer-supplied output profile.
+- status: done
+- attempts: 1/3
+- delta: optional local CMYK output profiles for print/art PDFs, sRGB conversion and exact profile embedding. No PDF/X declaration. Separate masks and explicit CMYK recipes keep their existing encoding.
+- evidence: energee/edit-label-text-in — 355 tests across 29 suites including Ghostscript conversion reference, separations, PDF streams and storage. After correcting the UI test picker type, all 10 UI tests and scoped ESLint passed again. Production build passed (Vite HTTP module externalization and chunk-size advisories), release metadata against origin/main passed, npm production audit found zero vulnerabilities. Orca production preview imported Ghostscript default_cmyk.icc, rejected the RGB monitor profile without replacing it, retained the selection across reload and removed it. No press proof or PDF/X certification.
+- release: binary-impacting; added Unreleased printer-profile note, no version bump.
+
+## 2026-12-17 printer-icc-soft-proof
+- finding: [UX/med] src/canvas/draw.ts — the editor showed only unprofiled colours after choosing a printer ICC profile.
+- status: done
+- attempts: 1/3
+- delta: per-tab Proof colors compares the original with printer inks mapped to sRGB across artwork views and in-place text. The mask and export inputs remain independent.
+- evidence: energee/edit-label-text-in — 311 tests across 31 suites passed including ICC, canvas, profile races, in-place text and PDF separations. Scoped ESLint, npm run build and check-release origin/main passed. Orca production preview with Ghostscript default_cmyk.icc: green (0,255,0) mapped to (106,189,69), blue (0,0,255) to (58,83,164), mask samples unchanged, originals restored on toggle and profile removal. Inspected Rendered and Can with proof enabled. Screen simulation only, not press verification.
+- release: binary-impacting; added Proof colors under Unreleased, no version bump.
+
+## 2026-12-17 print-profile-verification
+
+- finding: Knip classified the Ghostscript executable used by the color tests as a missing npm binary.
+- status: done
+- attempts: 1/3
+- delta: Declare the existing CI-provided system executable alongside Poppler.
+- evidence: feat/print-color-management — 390 tests in 24 suites passed, including ICC, separations and proofing. Scoped ESLint, Knip 6.38.0, production build and release metadata passed. In Orca, imported Ghostscript's CMYK profile, enabled Proof colors, viewed the four CMYK channels and saw the warning for bright green. The isolated feat/inspector-guide-anchors base passed 729 tests in 19 suites, scoped lint, build and release metadata; verified Name properties and center-guide anchoring in Orca.
+- release: color management is binary-impacting, documented under Unreleased; no version bump.
+
+## 2026-12-17 picker-printer-gamut
+- finding: [UX/med] src/components/ColorField.tsx — HEX selections did not indicate which colours the printer profile could reproduce.
+- status: done
+- attempts: 1/3
+- delta: stripe the HEX saturation plane and show a live warning for estimated differences over 3 ΔE₀₀ with an active output profile. Direct CMYK entries remain unmarked.
+- evidence: energee/edit-label-text-in — 126 tests across 11 suites, scoped ESLint, npm run build and release metadata against origin/main passed. Orca production preview with Ghostscript default_cmyk.icc and Proof colors off: verified fill and stroke, green and blue warnings, grey in gamut, and removal of stripes on CMYK entry or profile removal.
+- release: binary-impacting; added gamut warnings under Unreleased, no version bump.

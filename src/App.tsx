@@ -81,6 +81,8 @@ import { useViewPrefs } from "@/useViewPrefs";
 import { useGuideAnchors } from "@/useGuideAnchors";
 import { useZoomPan, ZOOM_FACTOR } from "@/useZoomPan";
 import { useRenderSource } from "@/useRenderSource";
+import { useSoftProof } from "@/useSoftProof";
+import { PickerProfile } from "@/components/PickerGamut";
 import { useSettledQr } from "@/useSettledQr";
 import { usePreviewToastAnchor } from "@/toastAnchor";
 import { overlayTitlebar } from "@/titlebar";
@@ -100,7 +102,7 @@ import { ChoiceBox, TextEditor, tabOutKey, usesRichText } from "@/components/Tex
 import { FileDrop } from "@/components/FileDrop";
 import { MasterPicker, type LibraryEntry } from "@/components/MasterPicker";
 import { AssetDropOverlay } from "@/components/AssetDropOverlay";
-import type { RenderSettings } from "@/settings";
+import { setCmykPdf, type RenderSettings } from "@/settings";
 import {
   EMPTY_SELECTION, gestureIds, resolveSelect, type Selection, type SelectMods,
 } from "@/selection";
@@ -629,6 +631,7 @@ export const DocumentEditor = memo(function DocumentEditor({
   if (active) {
     setLayoutBleed(render.bleedIn);
     setOutputDpi(render.dpi);
+    setCmykPdf(render.cmykPdf, render.printerProfile);
   }
 
   /** Return to the 2D compare at one end. The divider resize is deferred a
@@ -1238,11 +1241,13 @@ export const DocumentEditor = memo(function DocumentEditor({
   // The render source for BOTH views, assembled off the asset inputs alone
   // (useRenderSource.ts): what the preview draws with, and the font metrics
   // and plan assets the hit boxes and the die check measure with.
-  const { canvasAssets, canvasSource, previewReady, assetsFailed } = useRenderSource({
+  const { canvasAssets, canvasSource: originalSource, previewReady, assetsFailed } = useRenderSource({
     active, keepSource, family, fontOverrides, liveImages, texture, mask,
     bgOn: pageOn("background"), maskOn: pageOn("mask"), guides, editSession,
     pageArt, planAssets: planAssetsOf, assetError,
   });
+  const proofProfile = render.cmykPdf ? render.printerProfile : undefined;
+  const proof = useSoftProof(originalSource, active, proofProfile);
 
   /** The in-flight canvas drag or resize; null until its first move. `key` is
    *  its history session, fresh per gesture: the moves fold into one undo step,
@@ -2386,6 +2391,8 @@ export const DocumentEditor = memo(function DocumentEditor({
       { id: "export-psd-as", label: t("Export PSD As…"),
         disabled: exportBusy, run: guardExport(() => void exportPsd({ labelPath: filePath, ask: true })) },
     ]),
+    { id: "pdf-cmyk", label: t("Use CMYK for PDFs"),
+      run: () => onRenderChange({ ...render, cmykPdf: !render.cmykPdf }) },
     { id: "undo", label: t("Undo"), shortcut: "⌘Z", disabled: !canUndo, run: mutating(undo) },
     { id: "redo", label: t("Redo"), shortcut: "⇧⌘Z", disabled: !canRedo, run: mutating(redo) },
     { id: "variant-new", label: t("New Variant"), run: onNewVariant },
@@ -2424,6 +2431,7 @@ export const DocumentEditor = memo(function DocumentEditor({
   ];
   /** The check rows' state, for the menus and the palette alike. */
   const checked = {
+    "pdf-cmyk": render.cmykPdf,
     "view-label": view === "label",
     "view-mask": view === "mask",
     "view-can": view === "can",
@@ -2867,7 +2875,7 @@ export const DocumentEditor = memo(function DocumentEditor({
                 ...(showRulers && { paddingTop: RULER_SIZE, paddingLeft: RULER_SIZE }),
               }}>
             <PreviewCompare ref={previewRef} unit={unit} hover={layerHover}
-              canvasRender={active && viewMode === "2d" ? canvasSource : null}
+              canvasRender={active && viewMode === "2d" ? proof.canvasSource : null}
               bleedIn={render.bleedIn}
               layers={previewLayers}
               editLayerOf={shownLayer}
@@ -2902,7 +2910,7 @@ export const DocumentEditor = memo(function DocumentEditor({
               <CanView ref={canView}
                 initialView={carried.current}
                 onZoom={onCameraChange}
-                layers={drawLayers} source={canvasSource} bleedIn={render.bleedIn}
+                layers={drawLayers} source={proof.canvasSource} bleedIn={render.bleedIn}
                 mode={canSceneMode} cornerRadiusPct={render.cornerRadius}
                 edgeSoftnessPct={render.edgeSoftness} curvePct={curvePct} lightDeg={lightDeg} exporting={!!exporting}
                 onRenderError={setRenderError} />
@@ -2991,6 +2999,15 @@ export const DocumentEditor = memo(function DocumentEditor({
               ))}
             </div>
             {view === "compare" && <span id={compareId} className="ml-2 shrink-0 text-xs text-muted-foreground">{t("Compare")}</span>}
+            {proofProfile && view !== "mask" && (
+              <button type="button" aria-pressed={proof.enabled} aria-busy={proof.pending}
+                title={t("Preview print colors with {{profile}}", { profile: proofProfile.name })}
+                onClick={proof.toggle}
+                className={`ml-2 flex shrink-0 items-center gap-1.5 rounded border border-border ${segmentClass(proof.enabled)}`}>
+                {proof.pending && <span aria-hidden="true" className="size-3 animate-spin rounded-full border border-current border-r-transparent" />}
+                {t("Proof colors")}
+              </button>
+            )}
             {viewMode === "can" && (
               <div role="group" aria-label={t("Cans shown")}
                 className="ml-2 flex shrink-0 overflow-hidden rounded border border-border">
@@ -3063,6 +3080,7 @@ export const DocumentEditor = memo(function DocumentEditor({
               ? "z-30 overflow-y-auto border-l-0! bg-sidebar data-[side=right]:w-[300px] data-[side=right]:sm:max-w-none data-[side=bottom]:h-(--bottom-sheet-height)"
               : "group/inspector pointer-events-none w-max max-w-screen max-h-dvh bg-transparent shadow-none transition-opacity duration-100 motion-reduce:transition-none",
               inspectorHidden && "invisible")}>
+            <PickerProfile.Provider value={proofProfile}>
             {inspected && (
               <LayerInspector key={inspected.layer.id} layer={inspected.layer}
                 anchor={phone ? undefined : {
@@ -3100,6 +3118,7 @@ export const DocumentEditor = memo(function DocumentEditor({
                 onRemove={() => onRemoveLayer(inspected.layer.id)}
                 showCloseButton />
             )}
+            </PickerProfile.Provider>
           </SheetContent>
         </Sheet>
         {active && <CommandMenu actions={commands} checked={checked} />}

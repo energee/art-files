@@ -7,6 +7,8 @@
 // a repeat export needs no dialog).
 import { useEffect, useId, useRef, useState } from "react";
 import { exportBegan, exportEnded } from "@/exportsRunning";
+import { activePrinterProfile, cmykPdf, type RenderSettings } from "@/settings";
+import { loadPrinterProfile } from "@/printerProfiles";
 import { nativeExists, saveThrough, type FileTarget } from "@/files";
 import { baseName, errMsg } from "@/lib/utils";
 import { notify } from "@/notify";
@@ -107,6 +109,7 @@ type ExportInputs = {
  *  only): a first export's dialog opens beside it, under its name. `ask`
  *  (Export … As…) opens the dialog even when a file is remembered. */
 type ExportRequest = { labelPath?: string | null; ask?: boolean };
+type PdfColors = { cmyk: boolean; profile?: RenderSettings["printerProfile"] };
 
 export function useExport({
   drawLayers, family, liveImages, planAssets, pageArt, title, exportBase, exportAgain,
@@ -127,31 +130,31 @@ export function useExport({
   const toastBase = `${useId()}:export`;
   // exportFresh goes false on any edit (#400), so an export that an edit
   // overlapped confirms nothing: its files hold the label as it was when the
-  // export began. Bleed and PSD resolution live outside the document, so
-  // runIsCurrent compares them instead.
+  // export began. Output settings live outside the document, so the run
+  // compares its snapshot with the live values before confirming a save.
   const exportFresh = useRef(false);
   // Bumped by every export start, so a slow check from an older export can't
   // replace a newer export's toast.
   const exportRun = useRef(0);
   const exportStale = () => { exportFresh.current = false; };
-  /** Begin an export run: retire the previous run's toast, mark the run fresh,
-   *  and return the id this run's toasts use and the geometry it builds at.
-   *  That snapshot, taken before anything awaits, is the only place an export
-   *  reads Bleed and PSD resolution: from layout.ts, which always holds the
-   *  Settings values, where a hidden tab's own `render` prop is frozen (#691).
-   *  Everything after reads layout.ts through it (withGeometry), so a Settings
-   *  change mid-export can't reach the file (#688). */
-  function startRun() {
+  /** Snapshot live settings before the first await, even for Export again
+   *  from a hidden tab whose render props are frozen (#688, #691). */
+  function startRun(format: "pdf" | "psd", maskOnly = false) {
     notify.dismiss(runToastId(toastBase, exportRun.current));
     exportFresh.current = true;
     exportRun.current++;
-    return { toastId: runToastId(toastBase, exportRun.current), geometry: liveGeometry() };
-  }
-  /** Whether a finished run's files are still the label as it stands: no edit
-   *  overlapped the run and Settings still give the geometry it built at. */
-  function runIsCurrent(geometry: Geometry) {
-    const live = liveGeometry();
-    return exportFresh.current && live.bleedIn === geometry.bleedIn && live.dpi === geometry.dpi;
+    const geometry = liveGeometry();
+    const colors: PdfColors = {
+      cmyk: format === "pdf" && cmykPdf,
+      profile: format === "pdf" && !maskOnly ? activePrinterProfile : undefined,
+    };
+    const isCurrent = () => {
+      const live = liveGeometry();
+      return exportFresh.current && live.bleedIn === geometry.bleedIn && live.dpi === geometry.dpi
+        && (format !== "pdf" || (colors.cmyk === cmykPdf
+          && (maskOnly || colors.profile?.id === activePrinterProfile?.id)));
+    };
+    return { toastId: runToastId(toastBase, exportRun.current), geometry, colors, isCurrent };
   }
   // A closed tab's export toasts go with it, and none offers Export again for a
   // label that no longer exists (see closed.current in exportPair).
@@ -230,12 +233,12 @@ export function useExport({
   const exportRunning = useRef(false);
   async function exportPair(
     extension: "pdf" | "psd", type: string, { labelPath, ask }: ExportRequest,
-    build: (geometry: Geometry) => Promise<[art: Uint8Array, mask: Uint8Array]>,
+    build: (geometry: Geometry, colors: PdfColors) => Promise<[art: Uint8Array, mask: Uint8Array]>,
   ) {
     if (exportRunning.current) return;
     exportRunning.current = true;
     setExporting(`${extension}s`);
-    const { toastId, geometry } = startRun();
+    const { toastId, geometry, colors, isCurrent } = startRun(extension);
     // What the dialog suggests when no destination is remembered. It is also
     // the file an error is blamed on until the first save starts (a failed build).
     const defaultName = labelPath != null ? withSuffix(labelPath, `.${extension}`) : `${exportBase}.${extension}`;
@@ -244,7 +247,7 @@ export function useExport({
     exportBegan(); // a quit waits for it, even once this tab is closed (#765)
     let failed = false;
     try {
-      const pair = await build(geometry);
+      const pair = await build(geometry, colors);
       // The art file: the remembered one, written with no dialog unless
       // `ask`; otherwise the dialog opens on it, or beside the tab's .label
       // under its name, or (neither) on the bare export name. Memory belongs
@@ -284,7 +287,7 @@ export function useExport({
           maskPath = maskBeside(path, extension);
         }
       }
-      if (runIsCurrent(geometry)) notify.success(t("Saved {{files}}", { files: saved.join(", ") }), {
+      if (isCurrent()) notify.success(t("Saved {{files}}", { files: saved.join(", ") }), {
         id: toastId, action: revealAction(artPath),
       });
     } catch (error) {
@@ -303,17 +306,25 @@ export function useExport({
   /** Everything a PDF build needs, gathered on the main thread: the plan and
    *  the file's assets. `build` runs one PDF in its own worker (#713), which
    *  gets the run's `geometry` in the assets. */
-  async function pdfInputs(geometry: Geometry) {
+  async function pdfInputs(geometry: Geometry, { cmyk, profile }: PdfColors) {
     const art = pageArt(false);
-    const [{ buildPdfOffThread }, { plan, images, fontFamilies }, fonts] = await Promise.all([
+    const [printerProfile, { buildPdfOffThread }, { plan, images, fontFamilies }, fonts] = await Promise.all([
+      profile && loadPrinterProfile(profile),
       import("@/pdf/offThread"), exportPlan(geometry), loadFonts(family),
     ]);
     const assets: PdfJob["assets"] = {
-      fonts, fontFamilies, title, geometry,
+      fonts, fontFamilies, title, geometry, cmyk,
       images: { ...images, ...pageImages(art) },
     };
-    const build = (plate: PdfJob["plate"], transfer?: ArrayBuffer[]) =>
-      buildPdfOffThread({ plate, items: plan, assets }, undefined, transfer);
+    const build = (plate: PdfJob["plate"], transfer: ArrayBuffer[] = []) => {
+      // The mask is a coverage map, not press artwork. Only the art/print
+      // worker consumes this run's fresh IndexedDB copy of the profile.
+      if (printerProfile && plate !== "mask") {
+        transfer.push(printerProfile.bytes.buffer as ArrayBuffer);
+        return buildPdfOffThread({ plate, items: plan, assets: { ...assets, printerProfile } }, undefined, transfer);
+      }
+      return buildPdfOffThread({ plate, items: plan, assets }, undefined, transfer);
+    };
     return { art, assets, build };
   }
 
@@ -323,12 +334,12 @@ export function useExport({
    *  plates always ask. */
   async function exportSingle(
     format: "pdf" | "psd", mode: "print" | "art" | "mask", request: ExportRequest,
-    build: (geometry: Geometry) => Promise<Uint8Array>,
+    build: (geometry: Geometry, colors: PdfColors) => Promise<Uint8Array>,
   ) {
     if (exportRunning.current) return;
     exportRunning.current = true;
     setExporting(format);
-    const { toastId, geometry } = startRun();
+    const { toastId, geometry, colors, isCurrent } = startRun(format, mode === "mask");
     const labelPath = request.labelPath ?? null;
     let remembered: string | undefined;
     const key = format === "pdf" ? "printPdf" : "printPsd";
@@ -343,10 +354,10 @@ export function useExport({
     let failed = false;
     try {
       const target = !request.ask && remembered ? { path: remembered } : undefined;
-      const result = await saveVia(await build(geometry), name, type, target);
+      const result = await saveVia(await build(geometry, colors), name, type, target);
       if (!result) return; // a cancel is the user's own choice: nothing to report
       const path = pathOf(result.target);
-      if (runIsCurrent(geometry)) notify.success(t("Saved {{files}}", { files: baseName(result.name) }), {
+      if (isCurrent()) notify.success(t("Saved {{files}}", { files: baseName(result.name) }), {
         id: toastId, action: revealAction(path),
       });
       if (mode === "print" && path) {
@@ -384,8 +395,8 @@ export function useExport({
 
   /** Build one combined print PDF by default; the retained pair is explicit. */
   async function buildFull(request: ExportRequest = {}, kind: "print" | "pair" = "print") {
-    if (kind === "print") return exportSingle("pdf", "print", request, async (geometry) => {
-      const { art, assets, build } = await pdfInputs(geometry);
+    if (kind === "print") return exportSingle("pdf", "print", request, async (geometry, colors) => {
+      const { art, assets, build } = await pdfInputs(geometry, colors);
       if (art.maskPng) {
         const pixels = await rasterPixelsNatural(art.maskPng);
         assets.maskPixels = {
@@ -399,14 +410,14 @@ export function useExport({
       }
       return build("print");
     });
-    await exportPair("pdf", "application/pdf", request, async (geometry) => {
-      const { build } = await pdfInputs(geometry);
+    await exportPair("pdf", "application/pdf", request, async (geometry, colors) => {
+      const { build } = await pdfInputs(geometry, colors);
       return await Promise.all([build("art"), build("mask")]);
     });
   }
 
   function exportPdfPlate(mode: "art" | "mask", request: ExportRequest = {}) {
-    return exportSingle("pdf", mode, request, async (geometry) => (await pdfInputs(geometry)).build(mode));
+    return exportSingle("pdf", mode, request, async (geometry, colors) => (await pdfInputs(geometry, colors)).build(mode));
   }
 
   /** Everything a PSD build needs, gathered on the main thread: the plan,

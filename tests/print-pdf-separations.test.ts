@@ -131,6 +131,26 @@ it.each([{ variants: [] }, { variants: ["collab"] }])("preserves process plates 
   await compare(items, { ...assets, images: { left: png, center: png } });
 }, 30_000);
 
+it("separates converted colours, explicit process inks and White Ink independently", async () => {
+  const items: PlacedLayer[] = [
+    { kind: "paths", id: "cyan", x: 72, y: 72, paths: ["M0 0H72V72H0Z"], fill: "#00ffff", layer: "metallic", stroke: null },
+    { kind: "paths", id: "rich", x: 144, y: 72, paths: ["M0 0H72V72H0Z"], fill: "cmyk(20,40,60,80)", layer: "white", stroke: null },
+  ];
+  const dir = mkdtempSync(join(tmpdir(), "cmyk-separations-"));
+  try {
+    const plates = separate(dir, "print", await buildPrintPdf(items, { ...assets, cmyk: true }));
+    // Sample each square's centre at 150 dpi; black in a separation means full ink.
+    const inks = (x: number) => ["Cyan", "Magenta", "Yellow", "Black", "White Ink"].map((name) => {
+      const plate = plates.get(name)!;
+      return 255 - plate.data[225 * plate.width + x];
+    });
+    expect(inks(225)).toEqual([255, 0, 0, 0, 0]);
+    expect(inks(375)).toEqual([51, 102, 153, 204, 255]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it("preserves uploaded mask tints, knockout order and page coverage with changed bleed", async () => {
   const mask = new PNG({ width: 2, height: 1 });
   mask.data.set([0, 0, 255, 255, 255, 255, 255, 255]);

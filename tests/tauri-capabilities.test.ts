@@ -29,10 +29,10 @@ function scopedPaths(identifier: string): string[] {
     typeof p === "object" && p.identifier === identifier ? (p.allow ?? []).map((a) => a.path) : []);
 }
 
-/** Import Font… reads the .ttf/.otf files picked in its dialog, read-only. */
-const FONT_READS = ["**/*.[tT][tT][fF]", "**/*.[oO][tT][fF]"];
+/** Imported fonts and printer profiles are never written back. */
+const IMPORTS = ["**/*.[tT][tT][fF]", "**/*.[oO][tT][fF]", "**/*.[iI][cC][cC]", "**/*.[iI][cC][mM]"];
 /** The .label/.master paths the app reads, and so also writes, renames and removes. */
-const documentReads = () => scopedPaths("fs:allow-read-file").filter((p) => !FONT_READS.includes(p));
+const documentReads = () => scopedPaths("fs:allow-read-file").filter((p) => !IMPORTS.includes(p));
 
 describe("desktop master-file access", () => {
   it("can re-read .master files from disk", () => {
@@ -85,10 +85,10 @@ describe("desktop master-file access", () => {
     expect(tauriConf.plugins?.fs?.requireLiteralLeadingDot).toBe(false);
   });
 
-  it("can read a picked font file, and never write, rename or remove one", () => {
-    expect(scopedPaths("fs:allow-read-file")).toEqual(expect.arrayContaining(FONT_READS));
+  it("can read a picked font or printer profile, and never write, rename or remove one", () => {
+    expect(scopedPaths("fs:allow-read-file")).toEqual(expect.arrayContaining(IMPORTS));
     for (const id of ["fs:allow-write-file", "fs:allow-rename", "fs:allow-remove", "fs:allow-exists", "fs:allow-stat"])
-      expect(scopedPaths(id).filter((p) => FONT_READS.includes(p))).toEqual([]);
+      expect(scopedPaths(id).filter((p) => IMPORTS.includes(p))).toEqual([]);
   });
 
   it("can open a native file dialog", () => {

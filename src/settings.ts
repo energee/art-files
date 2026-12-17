@@ -39,6 +39,11 @@ export interface RenderSettings {
    *  White Ink inside. ponytail: the key predates PSDs following it; kept so
    *  stored settings still load. */
   twoFilePdfExport: boolean;
+  /** Convert process colours and raster art on every PDF plate, not PSDs. */
+  cmykPdf: boolean;
+  /** Printer-supplied output profile. Only used when cmykPdf is enabled;
+   *  its bytes live in IndexedDB, never in settings or a label file. */
+  printerProfile?: { id: string; name: string };
 }
 
 /** The groups on the Settings page, in order: the sidebar lists them
@@ -76,7 +81,17 @@ export const DEFAULT_RENDER: RenderSettings = {
   // Only the page around it changes size. Nothing on the die moves.
   bleedIn: 0.0635,
   twoFilePdfExport: false,
+  cmykPdf: false,
 };
+
+// Like the live bleed and resolution, this is published by the active editor.
+// A hidden tab's Export again must not read its frozen Settings props.
+export let cmykPdf = DEFAULT_RENDER.cmykPdf;
+export let activePrinterProfile: RenderSettings["printerProfile"];
+export function setCmykPdf(enabled: boolean, profile?: RenderSettings["printerProfile"]) {
+  cmykPdf = enabled;
+  activePrinterProfile = enabled ? profile : undefined;
+}
 
 /** Typing granularity of the bleed field, in inches — and so the
  *  precision a committed value snaps to, and the precision it is displayed at.
@@ -160,7 +175,14 @@ export function loadRenderSettings(): RenderSettings {
       (out[k] as number) = stored[k] as number;
     }
   }
-  if (typeof stored.twoFilePdfExport === "boolean") out.twoFilePdfExport = stored.twoFilePdfExport;
+  for (const key of ["twoFilePdfExport", "cmykPdf"] as const) {
+    if (typeof stored[key] === "boolean") out[key] = stored[key];
+  }
+  const profile = stored.printerProfile;
+  if (profile && typeof profile.id === "string" && profile.id.length > 0
+    && typeof profile.name === "string" && profile.name.length > 0) {
+    out.printerProfile = { id: profile.id, name: profile.name };
+  }
   return out;
 }
 
