@@ -1600,6 +1600,14 @@ no status, no attempts, no delta.
 - evidence: energee/edit-label-text-in — 355 tests across 15 inspector/editor suites passed after correcting the reset-and-remove test to reopen properties following Escape (36 app-v3 tests rerun). Scoped ESLint, tsc --noEmit, isolated Vite build and check-release origin/main passed. Orca at 1550×980 and 390×844 verified Style, Position, switching to Name, page art, phone controls, guide picking and Escape.
 - release: binary-impacting; updated the Unreleased inspector note without a version bump.
 
+## 2026-12-17 compact-layer-properties
+- finding: [UX/low] src/components/LayerInspector.tsx — showing one layer's name made the sliders button wider than Position.
+- status: done
+- attempts: 1/3
+- delta: show the name in the tooltip, accessible label and properties panel. Keep the count on the button for multiple layers.
+- evidence: energee/edit-label-text-in — 114 tests across inspector escape, uppercase, app v3 and phone shell passed. Scoped ESLint, isolated Vite build and check-release origin/main passed. Orca verified matching 30px Position and sliders buttons, the Style title and editable name.
+- release: binary-impacting; revised the Unreleased inspector note without a version bump.
+
 ## 2026-12-17 cmyk-controls-and-export
 - finding: [UX/med] src/components/ColorField.tsx — CMYK entry required typed syntax and full PDF conversion required a separate tool.
 - status: done
