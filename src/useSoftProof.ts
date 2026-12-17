@@ -83,7 +83,8 @@ export function useSoftProof(source: CanvasRenderSource | null, active: boolean,
   const [pressed, setPressed] = useState<"proof" | "warning">("proof");
   const showing = enabled || warning;
   const mode: Mode = !warning ? "proof" : enabled ? "both" : "warning";
-  const id = active && profile?.id;
+  // The cache outlives a tab switch; an inactive tab just converts nothing.
+  const id = profile?.id;
   const name = profile?.name;
   const prepare = useMemo(() => id && name ? proofCache(id, name) : null, [id, name]);
   const assets = source?.drawAssets;
@@ -102,7 +103,7 @@ export function useSoftProof(source: CanvasRenderSource | null, active: boolean,
   }, [profile]);
   useEffect(() => {
     if (converted) return;
-    if (!showing || !prepare || !assets || !profile) return;
+    if (!active || !showing || !prepare || !assets || !profile) return;
     const controller = new AbortController();
     const { signal } = controller;
     prepare(assets, signal, profile, mode).then((result) => {
@@ -114,12 +115,12 @@ export function useSoftProof(source: CanvasRenderSource | null, active: boolean,
       notify.error(t("Could not preview this printer profile. Showing original colors."));
     });
     return () => controller.abort();
-  }, [showing, mode, prepare, assets, converted, profile]);
+  }, [active, showing, mode, prepare, assets, converted, profile]);
   const shown = current?.converted;
   const canvasSource = useMemo(() => showing && shown && source
     ? { ...source, drawAssets: shown } : source, [showing, shown, source]);
   // Nothing converts without a render source (its assets failed) or profile.
-  const pending = showing && !converted && !!prepare && !!assets;
+  const pending = active && showing && !converted && !!prepare && !!assets;
   return {
     canvasSource, enabled, warning, pending, busy: pending ? pressed : null,
     toggle: () => { setPressed("proof"); setEnabled((on) => !on); },

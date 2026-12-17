@@ -134,3 +134,24 @@ it("keeps the proof showing while the warning converts and marks the warning bus
   expect(result.pending).toBe(false);
   expect(result.canvasSource?.drawAssets.proof?.color("#00ff00")).toBe("#ff00ff");
 });
+
+// Review #858 useSoftProof.ts:84: returning to a tab reuses its profile and
+// converted artwork instead of reading and converting them again.
+it("keeps the proof cache across a tab switch", async () => {
+  vi.mocked(readPrinterProfile).mockResolvedValue({ name: profile.name, bytes: new Uint8Array([1]) });
+  root = createRoot(document.createElement("div"));
+  function Probe({ active }: { active: boolean }) {
+    result = useSoftProof(original, active, profile);
+    return null;
+  }
+  const show = (active: boolean) => act(async () => { root.render(createElement(Probe, { active })); });
+  await show(true);
+  await toggle();
+  const proofed = result.canvasSource;
+  await show(false);
+  await show(true);
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(readPrinterProfile).toHaveBeenCalledTimes(1);
+  expect(result.pending).toBe(false);
+  expect(result.canvasSource?.drawAssets).toBe(proofed?.drawAssets);
+});
