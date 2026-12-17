@@ -1656,3 +1656,13 @@ no status, no attempts, no delta.
 - delta: highlight original out-of-gamut RGB in magenta on art previews using the picker's profile map, independently of soft proofing. Leave direct CMYK vector inks, the mask and export data alone.
 - evidence: energee/edit-label-text-in — 206 tests across 16 suites, scoped ESLint, production build and release metadata against origin/main passed. Orca production preview with default_cmyk.icc showed magenta over saturated green and blue, unchanged mid-grey with proof off, proofed mid-grey with both toggles on and unchanged mask pixels. Switching warnings off restored proof-only colours; disabling both restored original pixels.
 - release: binary-impacting; queued preview gamut warning under Unreleased, no version bump.
+
+## 2026-12-17 Rendered and Can first entry
+
+- finding: [UX/med] src/three/canScene.ts — opening a 3D preview paid for runtime model and lighting conversion, CPU mask readback, and a second artwork program for the hidden reverse.
+- status: done
+- attempts: 1/3
+- delta: prepare on intent, reuse a completed scene for 30 seconds, bake the geometry and studio lighting, classify foil on the GPU and trim corners in the shader. Compile only the visible subject, overlapping uploads. Draw the artwork once: the reverse is stock on a sheet and inside the aluminum on a wrap.
+- evidence: perf/preview-shaders on 4f63cacf. Native WKWebView compared the last change against double-sided artwork across 30 matte/foil views (flat through full bend, rear, seam, single can and pack). One fewer program each; draw calls 3 → 2, 4 → 3 and 16 → 12 respectively. Front-on flat matched exactly. All channel deltas over 8/255 were within two pixels of reference edges. No GL errors. Driver cache not reset; no first-ever latency claim.
+- verification: 236 tests across 28 suites, build, lint, Knip, can bake check, native studio/foil parity and release check against origin/main passed. Orca showed Starter in Rendered, Can and four-pack after returning via Mask.
+- release: binary-impacting; Changed under Unreleased, no version bump.

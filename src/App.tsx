@@ -133,21 +133,50 @@ import { importedFamilies, importedFontBundle, loadLabelFaces, registerImportedF
 import { fontFamilyOf, usedFontFamilies, type FontFamilyId } from "@/fontCatalog";
 import type { PlanAssets } from "@/plan";
 
-// three.js is the largest thing in the bundle and most sessions never leave
-// the 2D view, so the 3D can view (and three.js with it) loads on first use —
-// the same split pdf/build and psd/build already get via import(). A chunk
-// that fails to load (a stale dev chunk, a broken install) reports through
-// the view's own onRenderError instead of unmounting the editor — there is
-// no error boundary above it.
-type CanViewProps = ComponentPropsWithRef<typeof import("@/components/CanView").CanView>;
-const CanView = lazy<ComponentType<CanViewProps>>(() => import("@/components/CanView").then(
-  (m) => ({ default: m.CanView }),
-  (err: unknown) => ({
-    default: function CanViewLoadFailed({ onRenderError }: CanViewProps) {
-      useEffect(() => onRenderError(translate("The 3D view failed to load: {{error}}", { error: errMsg(err) })), [onRenderError]);
-      return null;
-    },
-  })));
+// Resolve the chunk directly: a Suspense retry can leave the pane empty
+// for several frames after the module has arrived.
+type CanViewComponent = typeof import("@/components/CanView").CanView;
+type CanViewProps = ComponentPropsWithRef<CanViewComponent>;
+const loadCanView = () => import("@/components/CanView");
+
+function useCanView(active: boolean, visible: boolean, onError: (message: string) => void) {
+  const [View, setView] = useState<CanViewComponent | null>(null);
+  const [intent, setIntent] = useState<CanViewProps["mode"]>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const cancel = () => {
+    window.clearTimeout(timer.current);
+    setIntent(null);
+  };
+  useEffect(() => {
+    if (!active || visible) cancel();
+    return () => window.clearTimeout(timer.current);
+  }, [active, visible]);
+
+  // Start local reads immediately. Only a sustained hover or keyboard focus
+  // merits GPU work. Bound speculation even if focus stays on the button.
+  const prepare = (mode: NonNullable<CanViewProps["mode"]>) => {
+    if (!active || visible) return;
+    window.clearTimeout(timer.current);
+    void loadCanView().then(m => m.preloadCanAssets(mode))
+      .catch(error => console.warn("Could not preload 3D preview:", error));
+    timer.current = window.setTimeout(() => {
+      setIntent(mode);
+      timer.current = window.setTimeout(cancel, 3000);
+    }, 120);
+  };
+  useEffect(() => {
+    if ((!visible && !intent) || View) return;
+    let cancelled = false;
+    void loadCanView().then(
+      m => { if (!cancelled) setView(() => m.CanView); },
+      (error: unknown) => {
+        if (!cancelled && visible) onError(translate("The 3D view failed to load: {{error}}", { error: errMsg(error) }));
+      },
+    );
+    return () => { cancelled = true; };
+  }, [visible, intent, View, onError]);
+  return { CanView: View, intent, prepare, cancel };
+}
 
 // The Settings page and the Save Master review are opened rarely, so their modules
 // (and the checkbox only the review uses) load on first open, not with the
@@ -603,6 +632,8 @@ export const DocumentEditor = memo(function DocumentEditor({
   // white-ink), so the View menu can check off whichever end it sits at.
   const [split, setSplit] = useState(0);
   const [viewMode, setViewMode] = useState<ViewMode>("2d");
+  const { CanView, intent, prepare: prepareView, cancel: cancelPreparation } =
+    useCanView(active, active && viewMode !== "2d", setRenderError);
   // How many cans the 3D view shows — one, or the 2x2 four-pack.
   const [cans, setCans] = useState<1 | 4>(1);
   // The Rendered view's bend, % of the can's curvature. A subtle default.
@@ -2905,16 +2936,15 @@ export const DocumentEditor = memo(function DocumentEditor({
               zoom={zoom}
               onRenderError={setRenderError} />
             </div>
-            {active && viewMode !== "2d" && (
-              <Suspense fallback={null}>
+            {active && CanView && (
               <CanView ref={canView}
                 initialView={carried.current}
                 onZoom={onCameraChange}
                 layers={drawLayers} source={proof.canvasSource} bleedIn={render.bleedIn}
-                mode={canSceneMode} cornerRadiusPct={render.cornerRadius}
+                mode={twoD ? null : canSceneMode} prepare={twoD ? intent : null}
+                cornerRadiusPct={render.cornerRadius}
                 edgeSoftnessPct={render.edgeSoftness} curvePct={curvePct} lightDeg={lightDeg} exporting={!!exporting}
                 onRenderError={setRenderError} />
-              </Suspense>
             )}
             </div>
             {viewMode === "2d" && (
@@ -2989,14 +3019,21 @@ export const DocumentEditor = memo(function DocumentEditor({
             <div role="group" aria-label={t("View mode")} aria-keyshortcuts="1 2 3 4"
               aria-describedby={view === "compare" ? compareId : undefined}
               className="flex shrink-0 overflow-hidden rounded border border-border">
-              {VIEWS.map((v) => (
-                <button key={v.id} type="button" aria-pressed={view === v.state}
-                  title={t("{{name}} view ({{shortcut}})", { name: byId(v.id).label, shortcut: byId(v.id).key })}
-                  onClick={() => byId(v.id).run()}
-                  className={segmentClass(view === v.state)}>
-                  {byId(v.id).label}
-                </button>
-              ))}
+              {VIEWS.map((v) => {
+                const warm = twoD && (v.state === "rendered" || v.state === "can")
+                  ? () => prepareView(v.state === "rendered" ? "flat" : canSceneMode) : undefined;
+                const command = byId(v.id);
+                return (
+                  <button key={v.id} type="button" aria-pressed={view === v.state}
+                    title={t("{{name}} view ({{shortcut}})", { name: command.label, shortcut: command.key })}
+                    onPointerEnter={warm} onFocus={warm}
+                    onPointerLeave={warm && cancelPreparation} onBlur={warm && cancelPreparation}
+                    onClick={() => command.run()}
+                    className={segmentClass(view === v.state)}>
+                    {command.label}
+                  </button>
+                );
+              })}
             </div>
             {view === "compare" && <span id={compareId} className="ml-2 shrink-0 text-xs text-muted-foreground">{t("Compare")}</span>}
             {proofProfile && view !== "mask" && <>

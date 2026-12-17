@@ -1,6 +1,6 @@
 // canview-lazy-dom.test.tsx — the 3D can view (and three.js with it) loads on
-// first use, not with the editor: the CanView module is not imported while
-// the editor sits in 2D, and switching to the Can view still mounts it.
+// first intent, not with the editor. Keyboard shortcuts bypass hover and
+// focus and must still mount the view on a cold start.
 // canview-lazy-fail-dom.test.tsx covers a failed load.
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
@@ -39,7 +39,7 @@ it("imports the 3D view only when the Can view opens, then mounts it", async () 
   try {
     expect(probe.loads).toBe(0);
     expect(container.querySelector('[data-testid="can-view"]')).toBeNull();
-    // Bare "3" is the Preview: Can shortcut.
+    // Bare "4" is the Preview: Can shortcut.
     await act(async () => {
       document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "4", bubbles: true }));
     });
