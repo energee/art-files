@@ -26,7 +26,7 @@ that section to the new version (see .agents/release-steward.md).
 
 ### Fixed
 - **Labels with guide anchors generate again.** `npm run generate` no longer refuses a label whose anchor switches between a built-in guide and a guide-and-edge choice.
-- **Guide rows act only on anchored layers.** With several layers selected, Reset offset leaves layers without a guide in place, and matching a differing guide also matches its offset so the layers line up.
+- **Guide rows act only on anchored layers.** With several layers selected, Reset offset leaves layers without a guide in place, and matching a differing guide anchors each layer to it without moving it.
 - **Removing a layer keeps its neighbours in place.** A layer bound to a layer a variant adds no longer shifts by its own width when that layer is removed.
 - **Saved variants clear a guide cleanly.** Clearing a guide on a layer a variant adds no longer leaves a value that made later removals, unbinds or detaches fail.
 - **Custom guides stay one guide.** Layers anchored to the same custom guide keep moving together after a bleed change, and a moved guide stays where you put it once its last layer is removed.
