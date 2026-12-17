@@ -10,8 +10,6 @@ that section to the new version (see .agents/release-steward.md).
 - **Choose HEX or CMYK** in the fill and stroke pickers. Enter four ink percentages for exact text and vector colours. **Settings → Output → PDF colors → CMYK** also converts images, textures and hex colours while keeping White Ink separate. Leave **Original** selected for existing output.
 - **Use your printer’s ICC profile.** Import a CMYK `.icc` or `.icm` in Output settings to convert RGB artwork for your press and embed the profile in print and artwork PDFs. The separate mask stays unchanged.
 - **Proof colors** in the preview toolbar compares your artwork with a simulation of the selected printer profile. It leaves the label, White Ink mask and exports unchanged.
-- **Gamut warnings** in the HEX picker stripe colours the selected printer profile cannot closely reproduce. Click the suggested swatch to apply a close printable match, or keep your original.
-- **Gamut warning** in the preview toolbar highlights out-of-gamut artwork in magenta, with or without Proof colors. The highlights never print.
 
 ### Changed
 - **Icons drawn for label printing.** The white ink toggle, the Metallic mask and Background rows, and the one-can and four-pack buttons have their own icons, and every icon is drawn with a lighter line. On the recovery bar, Discard is a trash button (hover for its name) and Restore is green.
@@ -56,6 +54,18 @@ that section to the new version (see .agents/release-steward.md).
 - **Exported colours and spacing match the preview.** Tinting one copy of an image leaves other copies alone. Enlarged PSD headers keep their intended letter spacing.
 - **Editing controls keep the right selection.** Dragging a layer selects it, Settings keeps focus while you type, Escape cancels a zoom edit, and Up Arrow starts at the last suggestion.
 - **The red dot on a layer with a problem is round.** In the Layers list the dot could draw one pixel taller than it was wide. It is now the same width and height on standard and Retina displays.
+- **Tagged artwork prints the way it previews.** With a printer profile, CMYK PDFs convert PNG and JPEG art from its embedded colour profile (Display P3, Adobe RGB) instead of treating it as sRGB. JPEGs marked as stored RGB are no longer read as YCbCr.
+- **Switching HEX and CMYK on several layers keeps each layer's colour.** Each selected layer converts its own fill or stroke, and strokes that were off stay off.
+- **Typing cmyk(…) in the HEX box keeps focus.** The cursor moves to the cyan field instead of leaving the field, so Backspace no longer deletes the selected layer.
+- **Printer profiles with padding after the profile now import.** Files that other colour tools accept are no longer rejected, and the PDF embeds just the profile.
+- A printer profile over 32 MB now says it is too large instead of asking you to choose the file again.
+- **Smaller mask PDFs.** The separate mask no longer carries an unused copy of each image layer's artwork.
+- CMYK export handles large JPEG photos up to about 80 megapixels instead of failing at about 40.
+- CMYK percentages accept a decimal comma, as typed on phones set to comma locales, and a rejected entry no longer reappears when the colour returns.
+- **Steadier print color previews.** A preview whose artwork cannot load no longer spins forever, and switching tabs keeps the converted colors.
+- **No colour cast in near-black colours without a printer profile.** Above 99% black, CMYK images and HEX colours print black alone; total ink stays at or below 300%.
+- **Smaller CMYK PDFs with photos.** JPEG images stay JPEG in CMYK output, recompressed as CMYK at about their original quality, instead of uncompressed samples about 8 times larger. Like any JPEG save, this is lossy; PNG images keep exact samples.
+- Turning a stroke back on uses the format its picker shows: a CMYK stroke returns as 100% K instead of HEX black.
 
 ## [0.1.125] - 2026-12-12
 

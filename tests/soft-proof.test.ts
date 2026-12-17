@@ -1,3 +1,4 @@
+// soft-proof.test.ts — Proof colors' vector and raster mapping (src/softProof.ts).
 import { execFileSync } from "node:child_process";
 import engine from "jscolorengine";
 import { beforeAll, expect, it } from "vitest";

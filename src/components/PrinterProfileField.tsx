@@ -1,20 +1,20 @@
+// PrinterProfileField.tsx — Output settings' printer ICC profile: import,
+// validate, store, replace and remove.
 import { useEffect, useId, useRef, useState } from "react";
 import { createPrinterTransform, MAX_PROFILE_BYTES } from "@/icc";
 import { fileAsset, openThrough, readTarget } from "@/files";
 import { useTranslation } from "@/i18n";
 import { notify } from "@/notify";
-import { deletePrinterProfile, savePrinterProfile } from "@/printerProfiles";
-import type { RenderSettings } from "@/settings";
+import { deletePrinterProfile, savePrinterProfile, type ProfileSelection } from "@/printerProfiles";
 import { COARSE, useMedia } from "@/usePhoneLayout";
 import { Button } from "./ui/button";
 
-type Selection = NonNullable<RenderSettings["printerProfile"]>;
 
 /** Keyed by the current selection in RenderSettings so changes from another
  *  window, disabling CMYK, and unmounting all cancel an outstanding import. */
 export function PrinterProfileField({ value, onChange }: {
-  value: Selection | undefined;
-  onChange: (value: Selection | undefined) => void;
+  value: ProfileSelection | undefined;
+  onChange: (value: ProfileSelection | undefined) => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
@@ -23,8 +23,10 @@ export function PrinterProfileField({ value, onChange }: {
   const sequence = useRef(0);
   const [busy, setBusy] = useState(false);
   useEffect(() => () => { sequence.current++; }, []);
+  // Choosing the same file again can't fix this one, so say why.
+  const tooLarge = t("Printer profile is too large. Choose a file up to 32 MB.");
 
-  async function discard(selection: Selection) {
+  async function discard(selection: ProfileSelection) {
     try {
       await deletePrinterProfile(selection);
     } catch {
@@ -37,8 +39,10 @@ export function PrinterProfileField({ value, onChange }: {
     try {
       const profile = await read();
       if (token !== sequence.current) return;
+      message = tooLarge;
+      if (profile.bytes.byteLength > MAX_PROFILE_BYTES) throw new Error("ICC file is too large");
       message = t("Unsupported printer profile. Choose a CMYK ICC v2 or v4 file.");
-      if (!/\.(icc|icm)$/i.test(profile.name) || profile.bytes.byteLength > MAX_PROFILE_BYTES) throw new Error("Invalid ICC file");
+      if (!/\.(icc|icm)$/i.test(profile.name)) throw new Error("Invalid ICC file");
       createPrinterTransform(profile);
       message = t("Could not save printer profile. Check available storage and try again.");
       const selection = await savePrinterProfile(profile);
@@ -98,12 +102,16 @@ export function PrinterProfileField({ value, onChange }: {
         const file = event.target.files?.[0];
         event.target.value = "";
         if (!file) return;
+        // Refuse before reading: the file is never loaded into memory.
+        if (file.size > MAX_PROFILE_BYTES) {
+          sequence.current++;
+          setBusy(false);
+          notify.error(tooLarge);
+          return;
+        }
         const token = ++sequence.current;
         setBusy(true);
-        void importProfile(token, () => {
-          if (file.size > MAX_PROFILE_BYTES) return Promise.reject(new Error("ICC file is too large"));
-          return fileAsset(file);
-        });
+        void importProfile(token, () => fileAsset(file));
       }} />
   </div>;
 }

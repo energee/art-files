@@ -54,11 +54,11 @@ import { openFont } from "../fontkit";
 import { outlineText } from "./outline";
 import { embedWhiteInkMask, registerWhiteInk, whiteFill, whiteInkColorSpace, whiteStroke } from "./whiteInk";
 import { convertRasterToCmyk } from "./cmyk";
-import { createPrinterTransform, type PrinterProfile, type PrinterTransform } from "../icc";
+import { createPrinterTransform, profileBytes, type PrinterProfile, type PrinterTransform } from "../icc";
 
 /** An image asset's source: vector text (already planned as `paths` items by
  *  planLayers, so this backend never draws it) or raster bytes, embedded
- *  as-is. The name predates the layer model: every raster image — collab
+ *  as-is, or converted to DeviceCMYK when the PDF is CMYK (pdf/cmyk.ts). The name predates the layer model: every raster image — collab
  *  slots, custom art, the page texture and mask — is one of these now. */
 export type CollabImage =
   | { kind: "svg"; svg: string }
@@ -108,8 +108,10 @@ const toRgb = (c: { r: number; g: number; b: number }) => rgb(c.r, c.g, c.b);
 function processColor(c: { r: number; g: number; b: number }, cmykOutput: boolean, transform?: PrinterTransform): Color {
   if (!cmykOutput) return toRgb(c);
   // Neutral vectors stay K-only; raster neutrals still use the profile.
-  if (transform && (c.r !== c.g || c.g !== c.b)) return cmyk(...transform.convert(c));
+  if (transform && !L.isNeutral(c)) return cmyk(...transform.convert(c));
   const [cyan, magenta, yellow, black] = L.rgbToCmyk(c);
+  // Above 99% black, as for unprofiled rasters (pdf/cmyk.ts): no colour cast.
+  if (black > 99) return cmyk(0, 0, 0, black / 100);
   return cmyk(cyan / 100, magenta / 100, yellow / 100, black / 100);
 }
 
@@ -119,10 +121,10 @@ function fillColor(fill: Fill, cmykOutput: boolean, transform?: PrinterTransform
   if (inks) return cmyk(inks[0] / 100, inks[1] / 100, inks[2] / 100, inks[3] / 100);
   // Preserve neutral type and vectors on the K plate, even with a profile.
   if (cmykOutput) return processColor(c, true, transform);
-  return c.r === c.g && c.g === c.b ? grayscale(c.r) : toRgb(c);
+  return L.isNeutral(c) ? grayscale(c.r) : toRgb(c);
 }
 
-/** One mask decision shared by the RGB plate and the spot-color pass. */
+/** One mask decision shared by the process-colour plate (RGB or CMYK) and the spot-color pass. */
 const maskTint = (layer: "metallic" | "white"): 0 | 1 => layer === "white" ? 1 : 0;
 function maskColor(layer: "metallic" | "white", cmykOutput: boolean) {
   return processColor(maskTint(layer) ? L.COLORS.maskBlue : L.COLORS.white, cmykOutput);
@@ -274,7 +276,8 @@ export function drawBarcode(
 
 /** Embedded raster XObjects by asset id, one embed per asset however many
  *  items share it. Only rasters with bytes in `assets.images` embed — so a
- *  missing asset never leaves an unreferenced XObject in the saved PDF. */
+ *  missing asset never leaves an unreferenced XObject in the saved PDF.
+ *  In a CMYK PDF each drawn raster is converted in place (pdf/cmyk.ts). */
 type Embedded = Map<string, Awaited<ReturnType<PDFDocument["embedPng"]>>>;
 
 async function embedRasters(
@@ -288,7 +291,9 @@ async function embedRasters(
     const img = asset ? assets.images?.[asset] : null;
     if (!asset || !img || img.kind === "svg" || embedded.has(asset)) continue;
     const image = img.kind === "png" ? await doc.embedPng(img.bytes) : await doc.embedJpg(img.bytes);
-    if (assets.cmyk) await convertRasterToCmyk(doc, image, img, transform);
+    // The mask draws only an image item's footprint (buildMaskPdf drops its
+    // art), so only drawn rasters are worth converting.
+    if (assets.cmyk && (mode !== "mask" || r.kind === "page")) await convertRasterToCmyk(doc, image, img, transform);
     embedded.set(asset, image);
   }
   return embedded;
@@ -540,7 +545,7 @@ function printerOutput(doc: PDFDocument, assets: Assets): PrinterTransform | und
   if (!assets.cmyk || !assets.printerProfile) return;
   const { name, bytes } = assets.printerProfile;
   const transform = createPrinterTransform(assets.printerProfile);
-  const profile = doc.context.register(doc.context.flateStream(bytes, { N: 4 }));
+  const profile = doc.context.register(doc.context.flateStream(profileBytes(bytes), { N: 4 }));
   const intent = doc.context.register(doc.context.obj({
     Type: "OutputIntent", S: "GTS_PDFX",
     OutputConditionIdentifier: PDFHexString.fromText(name),
@@ -583,6 +588,10 @@ export async function buildMaskPdf(items: readonly PlacedLayer[], assets: Assets
     ? L.rgbToCmyk(L.COLORS.maskBlue).map((c) => Math.round(c * 255 / 100))
     : [L.COLORS.maskBlue.r, L.COLORS.maskBlue.g, L.COLORS.maskBlue.b].map((c) => Math.round(c * 255));
   const footprints = await alphaFootprints(doc, items, embedded, PDFName.of(assets.cmyk ? "DeviceCMYK" : "DeviceRGB"), blue);
+  // An image item's art was embedded only to lend its soft mask to the
+  // footprint; the mask never draws it, so it leaves the file.
+  const drawn = new Set(items.flatMap((r) => r.kind === "page" && pageDrawsOn(r, "mask") ? [r.asset] : []));
+  for (const [asset, image] of embedded) if (!drawn.has(asset)) doc.context.delete(image.ref);
   atGeometry(assets, () => {
     shiftForBleed(page);
     drawItems(page, fonts, items, embedded, "mask", footprints, assets.cmyk);

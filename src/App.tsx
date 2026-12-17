@@ -52,7 +52,7 @@ import type {
 import { PAGE_ART_ID, uppercaseOf, validateLayer } from "@/model/layers";
 import { exportBase as exportBaseOf, foldLabelScale, titleOf, withStoredValue } from "@/model/resolveLayers";
 import { getPath, type DeepPartial } from "@/model/merge";
-import { isPage, sharedPatch, sharesPath, type Peer } from "@/model/multiEdit";
+import { formatPatch, isPage, sharedPatch, sharesPath, type Peer } from "@/model/multiEdit";
 import {
   addLabelLayer, addLayer, addVariant, adoptMaster, heldAssetIds, referencedAssetIds, masterAssetIds, masterFontIds, referencedFontIds, bindingPatch, unbindPatch, clearLabelOverride, clearOverride, isLabelOnly,
   applyPromotions, pinPromoted, checkLabelBindings, masterChanges, masterDiff, type MasterChange, moveBy, removeVariantIn, renameVariant, showVersion, nearestLine, snapDelta, type SnapTarget, moveLayers, resizeBy, type ResizeHandle, overrideBadges, overriddenPaths, patchLayers, removeLayerIn, setContentIn, learnValueIn, setValue, structureOnlyMaster,
@@ -82,7 +82,6 @@ import { useGuideAnchors } from "@/useGuideAnchors";
 import { useZoomPan, ZOOM_FACTOR } from "@/useZoomPan";
 import { useRenderSource } from "@/useRenderSource";
 import { useSoftProof } from "@/useSoftProof";
-import { PickerProfile } from "@/components/PickerGamut";
 import { useSettledQr } from "@/useSettledQr";
 import { usePreviewToastAnchor } from "@/toastAnchor";
 import { overlayTitlebar } from "@/titlebar";
@@ -3022,21 +3021,12 @@ export const DocumentEditor = memo(function DocumentEditor({
             </div>
             {view === "compare" && <span id={compareId} className="ml-2 shrink-0 text-xs text-muted-foreground">{t("Compare")}</span>}
             {proofProfile && view !== "mask" && <>
-              <button type="button" aria-pressed={proof.enabled} aria-busy={proof.pending && !proof.warning}
+              <button type="button" aria-pressed={proof.enabled} aria-busy={proof.pending}
                 title={t("Preview print colors with {{profile}}", { profile: proofProfile.name })}
                 onClick={proof.toggle}
                 className={`ml-2 flex shrink-0 items-center gap-1.5 rounded border border-border ${segmentClass(proof.enabled)}`}>
-                {proof.pending && !proof.warning && <span aria-hidden="true" className="size-3 animate-spin rounded-full border border-current border-r-transparent" />}
+                {proof.pending && <span aria-hidden="true" className="size-3 animate-spin rounded-full border border-current border-r-transparent" />}
                 {t("Proof colors")}
-              </button>
-              <button type="button" aria-pressed={proof.warning} aria-busy={proof.pending && proof.warning}
-                title={t("Highlight colors outside {{profile}} in magenta", { profile: proofProfile.name })}
-                onClick={proof.toggleWarning}
-                className={`ml-2 flex shrink-0 items-center gap-1.5 rounded border border-border ${segmentClass(proof.warning)}`}>
-                <span aria-hidden="true" className={proof.pending && proof.warning
-                  ? "size-3 animate-spin rounded-full border border-current border-r-transparent"
-                  : "size-3 rounded-sm border border-foreground/25 bg-[#ff00ff]"} />
-                {t("Gamut warning")}
               </button>
             </>}
             {viewMode === "can" && (
@@ -3111,7 +3101,6 @@ export const DocumentEditor = memo(function DocumentEditor({
               ? "z-30 overflow-y-auto border-l-0! bg-sidebar data-[side=right]:w-[300px] data-[side=right]:sm:max-w-none data-[side=bottom]:h-(--bottom-sheet-height)"
               : "group/inspector pointer-events-none w-max max-w-screen max-h-dvh bg-transparent shadow-none transition-opacity duration-100 motion-reduce:transition-none",
               inspectorHidden && "invisible")}>
-            <PickerProfile.Provider value={proofProfile}>
             {inspected && (
               <LayerInspector key={inspected.layer.id} layer={inspected.layer} error={errors[inspected.layer.id]}
                 anchor={phone ? undefined : {
@@ -3124,6 +3113,7 @@ export const DocumentEditor = memo(function DocumentEditor({
                 layerNames={rows.map((r) => ({ id: r.layer.id, name: r.layer.name }))}
                 overridden={overridden}
                 onChange={(p) => patchShared(inspected.layer, p)}
+                onFormat={(key, mode) => patchMany(formatPatch(inspected.layer, peersOf(inspected.layer.id), key, mode))}
                 onReset={resetOverride}
                 onPickGuide={() => {
                   if (!twoD) show2d("art");
@@ -3151,7 +3141,6 @@ export const DocumentEditor = memo(function DocumentEditor({
                 onRemove={() => onRemoveLayer(inspected.layer.id)}
                 showCloseButton />
             )}
-            </PickerProfile.Provider>
           </SheetContent>
         </Sheet>
         {active && <CommandMenu actions={commands} checked={checked} />}

@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+// soft-proof-preview-dom.test.tsx — useSoftProof: conversion, caching,
+// failures and the toolbar state.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -6,11 +8,11 @@ import type { CanvasRenderSource } from "../src/canvas/draw";
 import type { PrinterProfile } from "../src/icc";
 import { PAGE_ART_ID } from "../src/model/layers";
 import { notify } from "../src/notify";
-import { loadPrinterProfile } from "../src/printerProfiles";
+import { readPrinterProfile } from "../src/printerProfiles";
 import { useSoftProof, type ProofPreview } from "../src/useSoftProof";
 import { measure } from "./fixtures";
 
-vi.mock("../src/printerProfiles", () => ({ loadPrinterProfile: vi.fn() }));
+vi.mock("../src/printerProfiles", () => ({ readPrinterProfile: vi.fn() }));
 vi.mock("../src/notify", () => ({ notify: { error: vi.fn() } }));
 vi.mock("../src/softProof", () => ({
   createSoftProof: ({ bytes }: { bytes: Uint8Array }) => ({
@@ -25,7 +27,7 @@ const original: CanvasRenderSource = {
 };
 let root: Root;
 let result: ProofPreview;
-function mount(source = original) {
+function mount(source: CanvasRenderSource | null = original) {
   root = createRoot(document.createElement("div"));
   function Probe({ id }: { id: string }) {
     result = useSoftProof(source, true, id ? { ...profile, id } : undefined);
@@ -55,9 +57,9 @@ it("keeps the decoded originals and mask untouched and reuses converted artwork 
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
     drawImage, getImageData: () => ({ data: pixel }), putImageData: vi.fn(),
   } as never);
-  vi.mocked(loadPrinterProfile).mockResolvedValue({ name: profile.name, bytes: new Uint8Array([1]) });
+  vi.mocked(readPrinterProfile).mockResolvedValue({ name: profile.name, bytes: new Uint8Array([1]) });
   const select = mount(source);
-  expect(loadPrinterProfile).not.toHaveBeenCalled();
+  expect(readPrinterProfile).not.toHaveBeenCalled();
   await toggle();
   const assets = result.canvasSource!.drawAssets;
   expect(assets.images).toBe(images);
@@ -75,7 +77,7 @@ it("keeps the decoded originals and mask untouched and reuses converted artwork 
 
 it("cannot apply a late profile after replacing it with a different file of the same name", async () => {
   let finish!: (value: PrinterProfile) => void;
-  vi.mocked(loadPrinterProfile).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+  vi.mocked(readPrinterProfile).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
     .mockResolvedValueOnce({ name: profile.name, bytes: new Uint8Array([2]) });
   const select = mount();
   await toggle();
@@ -91,7 +93,7 @@ it("cannot apply a late profile after replacing it with a different file of the 
 });
 
 it("returns to original colors on a missing profile and retries on the next click", async () => {
-  vi.mocked(loadPrinterProfile).mockRejectedValueOnce(new Error("missing"))
+  vi.mocked(readPrinterProfile).mockRejectedValueOnce(new Error("missing"))
     .mockResolvedValueOnce({ name: profile.name, bytes: new Uint8Array([1]) });
   mount();
   await toggle();
@@ -100,4 +102,35 @@ it("returns to original colors on a missing profile and retries on the next clic
   expect(notify.error).toHaveBeenCalledWith(expect.stringContaining("Showing original colors"));
   await toggle();
   expect(result.canvasSource?.drawAssets.proof?.color("#00ff00")).toBe("#113355");
+});
+
+// Review #858 useSoftProof.ts:117: with no render source (its assets failed
+// to load) there is nothing to convert, so no spinner.
+it("is not pending without a render source", async () => {
+  vi.mocked(readPrinterProfile).mockResolvedValue({ name: profile.name, bytes: new Uint8Array([1]) });
+  mount(null);
+  await toggle();
+  expect(result.enabled).toBe(true);
+  expect(result.pending).toBe(false);
+});
+
+// Review #858 useSoftProof.ts:84: returning to a tab reuses its profile and
+// converted artwork instead of reading and converting them again.
+it("keeps the proof cache across a tab switch", async () => {
+  vi.mocked(readPrinterProfile).mockResolvedValue({ name: profile.name, bytes: new Uint8Array([1]) });
+  root = createRoot(document.createElement("div"));
+  function Probe({ active }: { active: boolean }) {
+    result = useSoftProof(original, active, profile);
+    return null;
+  }
+  const show = (active: boolean) => act(async () => { root.render(createElement(Probe, { active })); });
+  await show(true);
+  await toggle();
+  const proofed = result.canvasSource;
+  await show(false);
+  await show(true);
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(readPrinterProfile).toHaveBeenCalledTimes(1);
+  expect(result.pending).toBe(false);
+  expect(result.canvasSource?.drawAssets).toBe(proofed?.drawAssets);
 });

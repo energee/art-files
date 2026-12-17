@@ -1,10 +1,11 @@
+// useSoftProof.ts — the preview toolbar's Proof colors: a per-tab view of
+// the render source with converted colours and rasters.
 import { useEffect, useMemo, useState } from "react";
 import type { CanvasAssets, CanvasRenderSource } from "@/canvas/draw";
 import { t } from "@/i18n";
 import { PAGE_ART_ID } from "@/model/layers";
 import { notify } from "@/notify";
-import { loadPrinterProfile } from "@/printerProfiles";
-import { gamutFor } from "@/profileGamut";
+import { readPrinterProfile } from "@/printerProfiles";
 import type { RenderSettings } from "@/settings";
 import type { SoftProof } from "@/softProof";
 
@@ -33,33 +34,29 @@ async function proofBitmap(bitmap: ImageBitmap, proof: SoftProof, signal: AbortS
   return canvas;
 }
 
-type Mode = "proof" | "warning" | "both";
-type Selection = NonNullable<RenderSettings["printerProfile"]>;
-
-// Retain only the last preview mode's converted pixels for each bitmap.
+// Retain the converted pixels for each bitmap.
 function proofCache(id: string, name: string) {
-  const images = new WeakMap<CanvasImageSource, { mode: Mode; canvas: HTMLCanvasElement }>();
+  const images = new WeakMap<CanvasImageSource, HTMLCanvasElement>();
   let transform: Promise<SoftProof> | undefined;
   function softProof() {
-    return transform ??= Promise.all([import("@/softProof"), loadPrinterProfile({ id, name })])
+    return transform ??= Promise.all([import("@/softProof"), readPrinterProfile({ id, name })])
       .then(([{ createSoftProof }, profile]) => createSoftProof(profile))
       .catch((error) => { transform = undefined; throw error; });
   }
-  return async (assets: CanvasAssets, signal: AbortSignal, profile: Selection, mode: Mode): Promise<CanvasAssets> => {
-    const base = mode === "warning" ? undefined : await softProof();
+  return async (assets: CanvasAssets, signal: AbortSignal): Promise<CanvasAssets> => {
+    const proof = await softProof();
     signal.throwIfAborted();
-    const proof = mode === "proof" ? base! : (await gamutFor(profile)).highlight(base);
     const proofImages: NonNullable<CanvasAssets["images"]> = {};
     for (const [key, bitmap] of Object.entries(assets.images ?? {})) {
       if (!bitmap || key === PAGE_ART_ID.mask) continue;
       signal.throwIfAborted();
-      let cached = images.get(bitmap);
-      if (cached?.mode !== mode) {
-        cached = { mode, canvas: await proofBitmap(bitmap as ImageBitmap, proof, signal) };
+      let canvas = images.get(bitmap);
+      if (!canvas) {
+        canvas = await proofBitmap(bitmap as ImageBitmap, proof, signal);
         signal.throwIfAborted();
-        images.set(bitmap, cached);
+        images.set(bitmap, canvas);
       }
-      proofImages[key] = cached.canvas;
+      proofImages[key] = canvas;
     }
     return { ...assets, proof, proofImages };
   };
@@ -68,54 +65,45 @@ function proofCache(id: string, name: string) {
 export interface ProofPreview {
   canvasSource: CanvasRenderSource | null;
   enabled: boolean;
+  /** Proof colors is on and still converting, for its spinner. */
   pending: boolean;
   toggle(): void;
-  warning: boolean;
-  toggleWarning(): void;
 }
 
 /** Per-tab view preference, never a document edit or an export input. Swap
  *  vector and raster colours together, only for the current asset generation. */
 export function useSoftProof(source: CanvasRenderSource | null, active: boolean, profile: RenderSettings["printerProfile"]): ProofPreview {
   const [enabled, setEnabled] = useState(false);
-  const [warning, setWarning] = useState(false);
-  const showing = enabled || warning;
-  const mode: Mode = !warning ? "proof" : enabled ? "both" : "warning";
-  const id = active && profile?.id;
+  // The cache outlives a tab switch; an inactive tab just converts nothing.
+  const id = profile?.id;
   const name = profile?.name;
   const prepare = useMemo(() => id && name ? proofCache(id, name) : null, [id, name]);
   const assets = source?.drawAssets;
   const [ready, setReady] = useState<{
-    prepare: NonNullable<typeof prepare>; mode: Mode; original: CanvasAssets; converted: CanvasAssets;
+    prepare: NonNullable<typeof prepare>; original: CanvasAssets; converted: CanvasAssets;
   } | null>(null);
-  const converted = ready && ready.prepare === prepare && ready.mode === mode && ready.original === assets ? ready.converted : null;
+  // The last result, if it is for these assets and profile.
+  const converted = ready && ready.prepare === prepare && ready.original === assets ? ready.converted : null;
   useEffect(() => {
-    if (!profile) {
-      setEnabled(false);
-      setWarning(false);
-    }
+    if (!profile) setEnabled(false);
   }, [profile]);
   useEffect(() => {
     if (converted) return;
-    setReady(null);
-    if (!showing || !prepare || !assets || !profile) return;
+    if (!active || !enabled || !prepare || !assets) return;
     const controller = new AbortController();
     const { signal } = controller;
-    prepare(assets, signal, profile, mode).then((result) => {
-      if (!signal.aborted) setReady({ prepare, mode, original: assets, converted: result });
+    prepare(assets, signal).then((result) => {
+      if (!signal.aborted) setReady({ prepare, original: assets, converted: result });
     }).catch(() => {
       if (signal.aborted) return;
       setEnabled(false);
-      setWarning(false);
       notify.error(t("Could not preview this printer profile. Showing original colors."));
     });
     return () => controller.abort();
-  }, [showing, mode, prepare, assets, converted, profile]);
-  const canvasSource = useMemo(() => showing && converted && source
-    ? { ...source, drawAssets: converted } : source, [showing, converted, source]);
-  return {
-    canvasSource, enabled, warning, pending: showing && !converted,
-    toggle: () => setEnabled((on) => !on),
-    toggleWarning: () => setWarning((on) => !on),
-  };
+  }, [active, enabled, prepare, assets, converted]);
+  const canvasSource = useMemo(() => enabled && converted && source
+    ? { ...source, drawAssets: converted } : source, [enabled, converted, source]);
+  // Nothing converts without a render source (its assets failed) or profile.
+  const pending = active && enabled && !converted && !!prepare && !!assets;
+  return { canvasSource, enabled, pending, toggle: () => setEnabled((on) => !on) };
 }

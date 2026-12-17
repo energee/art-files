@@ -106,6 +106,9 @@ export function LayerInspector(props: {
    *  lands. See the file header for the two patches that need care. */
   onChange: (patch: Patch) => void;
   onReset: (path: string, source: "variant" | "label") => void;
+  /** A Fill/Stroke HEX/CMYK format switch; the parent converts each
+   *  selected layer's own colour (model/multiEdit.ts formatPatch). */
+  onFormat?: Ctx["setFormat"];
   /** Unbind: the parent freezes the resolved coordinates before clearing the binding. */
   onUnbind: () => void; onBind?: (to: string, side: BindingSide) => void;
   /** Opens the visual guide picker; reset zeroes the offset and detach
@@ -160,6 +163,7 @@ export function LayerInspector(props: {
   // never reach the next selection's layer, even from a late blur.
   const set = useStableCallback(props.onChange);
   const onReset = useStableCallback(props.onReset);
+  const setFormat = useStableCallback((key: "fill" | "stroke", mode: "hex" | "cmyk") => props.onFormat?.(key, mode));
   const onUnbind = useStableCallback(props.onUnbind);
   const onBind = useStableCallback((to: string, side: BindingSide) => props.onBind?.(to, side));
   const onPickGuide = useStableCallback(() => props.onPickGuide?.());
@@ -199,7 +203,7 @@ export function LayerInspector(props: {
     paths.some((p) => sets.variant.has(p) || sets.label.has(p)), [sets]);
   const floating = !!props.anchor;
   const ctx: Ctx = {
-    set, badge, mixed: mixedMark, unit: props.unit ?? "pt", overridden, floating,
+    set, setFormat: props.onFormat && setFormat, badge, mixed: mixedMark, unit: props.unit ?? "pt", overridden, floating,
     more: props.more ?? COLLAPSED, onMore,
   };
   // The name box commits like the Layers row's rename (LayerList's

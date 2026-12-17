@@ -1,7 +1,9 @@
+// softProof.ts — Proof colors: maps vector inks and raster pixels through the
+// printer profile and back to sRGB, the same separations the PDF writes.
 import engine from "jscolorengine";
 import { createPrinterRgbTransform, loadPrinterProfile } from "./icc";
 import type { PrinterProfile } from "./icc";
-import { cssFill, parseFill } from "./layout";
+import { cssFill, isNeutral, parseFill } from "./layout";
 import type { Fill } from "./types";
 
 export interface SoftProof {
@@ -46,7 +48,7 @@ export function createSoftProof(profile: PrinterProfile): SoftProof {
       const cached = cache.get(fill);
       if (cached !== undefined) return cached;
       const { rgb: source, cmyk } = parseFill(rasterTint ? cssFill(fill) as Fill : fill);
-      if (!rasterTint && (cmyk || source.r === source.g && source.g === source.b)) {
+      if (!rasterTint && (cmyk || isNeutral(source))) {
         device[0] = cmyk ? cmyk[0] / 100 : 0;
         device[1] = cmyk ? cmyk[1] / 100 : 0;
         device[2] = cmyk ? cmyk[2] / 100 : 0;
