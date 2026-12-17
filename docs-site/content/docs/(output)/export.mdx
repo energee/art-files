@@ -84,7 +84,7 @@ With two-file export on, the mask PSD carries the white ink instead. It mirrors 
 Turn on **File → Export → Use CMYK for PDFs** before exporting. This is the same choice as **Settings → Output → PDF colors**. It applies to the combined print PDF, both files of a pair and individual plates. It doesn't change your label or PSD.
 
 - **Original** (default) keeps hex colours in RGB, neutral greys and black in grayscale, and images and textures in RGB.
-- **CMYK** converts hex colours, images and textures to process inks. Neutral text and vector shapes use only the black plate.
+- **CMYK** converts hex colours, images and textures to process inks. Neutral text and vector shapes use only the black plate. JPEG images stay JPEG: they are recompressed as CMYK at about their original quality, which keeps the PDF near its **Original** size but, like any JPEG save, is lossy. PNG images keep exact samples.
 
 Both modes preserve [CMYK fills and strokes](/docs/inspector#colour) on text and vectors exactly. **White Ink** remains a separate spot colour in the combined PDF.
 

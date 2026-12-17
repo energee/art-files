@@ -1,7 +1,8 @@
 // pdf-cmyk.test.ts — CMYK PDF output: process vectors, printer profiles,
 // embedded source profiles and raster conversion (src/pdf/cmyk.ts).
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import engine from "jscolorengine";
@@ -30,6 +31,42 @@ async function imagesIn(bytes: Uint8Array) {
   const images = doc.context.enumerateIndirectObjects().flatMap(([, obj]) =>
     obj instanceof PDFRawStream && obj.dict.get(PDFName.of("Subtype")) === PDFName.of("Image") ? [obj] : []);
   return { doc, images };
+}
+
+/** An image's CMYK samples. A DCTDecode stream (a re-encoded JPEG) goes
+ *  through Ghostscript with the image's own Decode array, so an independent
+ *  decoder, not ours, checks the encoder's sample polarity. */
+function inksOf(image: PDFRawStream): Uint8Array {
+  if (image.dict.get(PDFName.of("Filter")) !== PDFName.of("DCTDecode")) return decodePDFRawStream(image).decode();
+  const number = (key: string) => (image.dict.get(PDFName.of(key)) as unknown as { asNumber(): number }).asNumber();
+  const [w, h] = [number("Width"), number("Height")];
+  const file = join(mkdtempSync(join(tmpdir(), "cmyk-jpeg-")), "image.jpg");
+  writeFileSync(file, image.contents);
+  const decodeArray = image.dict.lookup(PDFName.of("Decode"), PDFArray).asArray().join(" ");
+  const pam = execFileSync("gs", [
+    "-q", "-dBATCH", "-dNOPAUSE", "-dSAFER", `--permit-file-read=${file}`, "-sDEVICE=pamcmyk32",
+    `-g${w}x${h}`, "-r72", "-sOutputFile=%stdout", "-c", `${w} ${h} scale /DeviceCMYK setcolorspace
+    << /ImageType 1 /Width ${w} /Height ${h} /BitsPerComponent 8 /Decode [${decodeArray}]
+       /ImageMatrix [${w} 0 0 -${h} 0 ${h}] /DataSource (${file}) (r) file /DCTDecode filter >> image showpage`,
+  ], { maxBuffer: 1 << 28 });
+  return new Uint8Array(pam.subarray(-w * h * 4));
+}
+
+/** Unprofiled inks for RGB samples, read back from a PNG export, which keeps Flate. */
+async function unprofiledInks(rgb: Uint8Array): Promise<Uint8Array> {
+  const image = new PNG({ width: rgb.length / 3, height: 1 });
+  for (let i = 0; i < rgb.length / 3; i++) image.data.set([rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2], 255], i * 4);
+  const { images } = await imagesIn(await buildArtPdf([raster("image")], {
+    ...assets, cmyk: true, images: { raster: { kind: "png", bytes: new Uint8Array(PNG.sync.write(image)) } },
+  }));
+  return decodePDFRawStream(images.find((i) => i.dict.get(PDFName.of("ColorSpace")) === PDFName.of("DeviceCMYK"))!).decode();
+}
+
+/** JPEG re-encoding moves samples a few levels, never more than `tolerance`. */
+function expectClose(actual: Uint8Array, expected: Uint8Array, tolerance: number) {
+  expect(actual.length).toBe(expected.length);
+  const worst = actual.reduce((max, value, i) => Math.max(max, Math.abs(value - expected[i])), 0);
+  expect(worst).toBeLessThanOrEqual(tolerance);
 }
 
 function softMask(doc: PDFDocument, image: PDFRawStream) {
@@ -173,7 +210,8 @@ describe("printer ICC output", () => {
     const pngImage = process.find((image) => image.dict.has(PDFName.of("SMask")))!;
     const jpgImage = process.find((image) => !image.dict.has(PDFName.of("SMask")))!;
     expect(decodePDFRawStream(pngImage).decode()).toEqual(expectedPng);
-    expect(decodePDFRawStream(jpgImage).decode()).toEqual(expectedJpg);
+    expect(jpgImage.dict.get(PDFName.of("Filter"))).toBe(PDFName.of("DCTDecode"));
+    expectClose(inksOf(jpgImage), expectedJpg, 4);
     expect([...decodePDFRawStream(softMask(doc, pngImage)).decode()]).toEqual([255, 255, 127, 0, 255, 255]);
     expect([...expectedPng]).not.toEqual(expectedInks);
   });
@@ -265,7 +303,7 @@ describe("embedded source profiles", () => {
     const { images } = await imagesIn(await builders[mode]([raster("image")], {
       ...assets, cmyk: true, printerProfile: printerProfile(), images: { raster: image },
     }));
-    return decodePDFRawStream(images.find((i) => i.dict.get(PDFName.of("ColorSpace")) === PDFName.of("DeviceCMYK"))!).decode();
+    return inksOf(images.find((i) => i.dict.get(PDFName.of("ColorSpace")) === PDFName.of("DeviceCMYK"))!);
   }
 
   it.each(["art", "print"] as const)("separates a PNG from its iCCP profile in %s", async (mode) => {
@@ -276,14 +314,14 @@ describe("embedded source profiles", () => {
 
   it.each(["art", "print"] as const)("separates a JPEG from its APP2 ICC profile in %s", async (mode) => {
     const samples = decode(jpgBytes, { useTArray: true, formatAsRGBA: false }).data;
-    expect(await cmykSamples(mode, { kind: "jpg", bytes: taggedJpg })).toEqual(fromProfile(adobeRgb, samples));
+    expectClose(await cmykSamples(mode, { kind: "jpg", bytes: taggedJpg }), fromProfile(adobeRgb, samples), 4);
   });
 
   it("reads an Adobe APP14 transform 0 JPEG as stored RGB, not YCbCr", async () => {
     const adobe = jpegSegment(0xee, new Uint8Array([...Buffer.from("Adobe", "latin1"), 0, 100, 0, 0, 0, 0, 0]));
     const bytes = insert(jpgBytes, 2, adobe);
     const stored = decode(jpgBytes, { useTArray: true, formatAsRGBA: false, colorTransform: false }).data;
-    expect(await cmykSamples("print", { kind: "jpg", bytes })).toEqual(createPrinterTransform(printerProfile()).pixels(stored));
+    expectClose(await cmykSamples("print", { kind: "jpg", bytes }), createPrinterTransform(printerProfile()).pixels(stored), 4);
   });
 
   it.each([
@@ -368,14 +406,55 @@ describe("CMYK raster output", () => {
     const image = images.find((image) => image.dict.get(PDFName.of("ColorSpace")) === PDFName.of("DeviceCMYK"));
     expect(image).toBeDefined();
     expect(image!.dict.has(PDFName.of("SMask"))).toBe(false);
-    const samples = decodePDFRawStream(image!).decode();
-    expect([...samples.slice(0, 4)]).toEqual([0, 0, 0, 255]);
-    expect([...samples.slice(8 * 4, 8 * 4 + 4)]).toEqual([0, 0, 0, 0]);
-    expect([...samples.slice(16 * 4, 16 * 4 + 4)]).toEqual([0, 0, 0, 127]);
-    expect(samples[24 * 4]).toBeLessThanOrEqual(1);
-    expect(samples[24 * 4 + 1]).toBeGreaterThanOrEqual(254);
-    expect(samples[24 * 4 + 2]).toBeGreaterThanOrEqual(254);
-    expect(samples[24 * 4 + 3]).toBeLessThanOrEqual(1);
+    const samples = inksOf(image!);
+    const at = (x: number) => samples.subarray(x * 4, x * 4 + 4);
+    expectClose(at(0), new Uint8Array([0, 0, 0, 255]), 2);
+    expectClose(at(8), new Uint8Array([0, 0, 0, 0]), 2);
+    expectClose(at(16), new Uint8Array([0, 0, 0, 127]), 2);
+    expectClose(at(24), new Uint8Array([0, 255, 255, 0]), 2);
+  });
+
+  // Approved deferral from review #858: Flate CMYK samples grew a JPEG-heavy
+  // label PDF several-fold over Original. Ghostscript writes a textured photo
+  // with camera-style 4:2:0 chroma, so the repo carries no fixture.
+  it.each([false, true])("keeps a JPEG compressed in CMYK, near Original's size (profile %s)", async (profiled) => {
+    const [w, h] = [481, 321]; // odd, so edge MCUs are partial
+    const rgb = new Uint8Array(w * h * 3);
+    let seed = 7;
+    for (let i = 0; i < rgb.length; i++) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      const x = (i / 3) % w, y = Math.floor(i / 3 / w);
+      const base = [255 * x / w, 255 * y / h, 128 + 100 * Math.sin(x / 20) * Math.cos(y / 15)][i % 3];
+      rgb[i] = Math.max(0, Math.min(255, base + (seed / 0x7fffffff - 0.5) * 40));
+    }
+    const raw = join(mkdtempSync(join(tmpdir(), "cmyk-photo-")), "photo.rgb");
+    writeFileSync(raw, rgb);
+    const bytes = new Uint8Array(execFileSync("gs", [
+      "-q", "-dBATCH", "-dNOPAUSE", "-dSAFER", `--permit-file-read=${raw}`, "-sDEVICE=jpeg", "-dJPEGQ=90",
+      `-g${w}x${h}`, "-r72", "-sOutputFile=%stdout", "-c", `${w} ${h} scale /DeviceRGB setcolorspace
+      << /ImageType 1 /Width ${w} /Height ${h} /BitsPerComponent 8 /Decode [0 1 0 1 0 1]
+         /ImageMatrix [${w} 0 0 -${h} 0 ${h}] /DataSource (${raw}) (r) file >> image showpage`,
+    ]));
+    const input: Assets = { ...assets, images: { raster: { kind: "jpg", bytes } } };
+    const layers = [raster("image")];
+    const imageOf = async (pdf: Uint8Array) => (await imagesIn(pdf)).images[0];
+    const original = await imageOf(await buildArtPdf(layers, input));
+    const cmyk = await imageOf(await buildArtPdf(layers, {
+      ...input, cmyk: true, ...(profiled && { printerProfile: printerProfile() }),
+    }));
+    // Image streams, not whole files: a printer profile adds its own bytes as
+    // the OutputIntent, whatever the art. Measured about 1.25x profiled and
+    // 1.6x unprofiled, where maximum-black generation gives every plane the
+    // photo's full detail and noise; Flate samples were about 8x.
+    expect(cmyk.contents.length / original.contents.length).toBeLessThan(profiled ? 1.5 : 1.7);
+
+    // The same inks the Flate samples carried, within JPEG tolerance.
+    const decoded = decode(bytes, { useTArray: true, formatAsRGBA: false }).data;
+    const transform = profiled ? createPrinterTransform(printerProfile()) : undefined;
+    const flate = transform ? transform.pixels(decoded) : await unprofiledInks(decoded);
+    const inks = inksOf(cmyk);
+    const meanError = inks.reduce((sum, value, i) => sum + Math.abs(value - flate[i]), 0) / inks.length;
+    expect(meanError).toBeLessThan(4);
   });
 
   it("retains the JPEG decoder's resolution limit for untrusted uploads", async () => {

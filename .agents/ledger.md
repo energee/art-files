@@ -1682,3 +1682,12 @@ no status, no attempts, no delta.
 - attempted-in: .agents/worktrees/fix-color @ fix/review-color
 - evidence: tsc, full npm test, lint, knip 6.38.0 and check-release origin/main passed on the final commit. The Collab ON mask golden was re-baselined with a 0 px 600 DPI raster diff (tests/goldens/collab-on-mask-unused-art.diff.png).
 - release: binary-impacting; bullets under Unreleased Fixed, no version bump.
+
+## 2026-12-17 review-color-decisions
+- finding: [perf/med] src/pdf/cmyk.ts:41, [UX/med] src/useSoftProof.ts:108 — user decisions on PR #864 deferrals: CMYK PDFs stored JPEG art as Flate samples (~8x Original); a gamut-map failure also turned off a working Proof colors.
+- status: done
+- attempts: 1/3
+- delta: src/pdf/cmykJpeg.ts, a dependency-free baseline CMYK JPEG encoder (Adobe APP14 YCCK, inverted, /Decode [1 0 1 0 1 0 1 0]) at the source's quality and chroma sampling; PNGs keep Flate. GamutUnavailable in useSoftProof turns off only the warning with its own message in five locales.
+- attempted-in: .agents/worktrees/fix-color @ fix/review-color
+- evidence: red-then-green tests/soft-proof-preview-dom.test.tsx (gamut-only failure) and tests/pdf-cmyk.test.ts (image stream 8.2x before; after 1.25x profiled, ~1.6x unprofiled on a noisy 4:2:0 fixture; mean ink error < 4 vs the Flate output via Ghostscript's decoder). Existing JPEG sample tests moved to a Ghostscript oracle with a 4-level tolerance.
+- release: binary-impacting; two Fixed bullets under Unreleased, no version bump.

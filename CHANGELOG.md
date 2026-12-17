@@ -50,7 +50,8 @@ that section to the new version (see .agents/release-steward.md).
 - CMYK export handles large JPEG photos up to about 80 megapixels instead of failing at about 40.
 - CMYK percentages accept a decimal comma, as typed on phones set to comma locales, and a rejected entry no longer reappears when the colour returns.
 - **Steadier print color previews.** Turning on Gamut warning keeps the proofed colors on screen while the highlight is prepared, the spinner shows on the button you pressed, and a preview that cannot load no longer spins forever. Applying a suggested in-gamut color keeps keyboard focus in the picker.
-- If a printer profile can't be checked for gamut, only Gamut warning turns off, with its own message. Proof colors keeps working.
+- **A failed gamut check keeps Proof colors.** If a printer profile can't be checked for gamut, only Gamut warning turns off, with its own message.
+- **Smaller CMYK PDFs with photos.** JPEG images stay JPEG in CMYK output, recompressed as CMYK at about their original quality, instead of uncompressed samples about 8 times larger. Like any JPEG save, this is lossy; PNG images keep exact samples.
 - Turning a stroke back on uses the format its picker shows: a CMYK stroke returns as 100% K instead of HEX black.
 
 ## [0.1.125] - 2026-12-12
