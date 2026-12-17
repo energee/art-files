@@ -110,6 +110,8 @@ function processColor(c: { r: number; g: number; b: number }, cmykOutput: boolea
   // Neutral vectors stay K-only; raster neutrals still use the profile.
   if (transform && !L.isNeutral(c)) return cmyk(...transform.convert(c));
   const [cyan, magenta, yellow, black] = L.rgbToCmyk(c);
+  // Above 99% black, as for unprofiled rasters (pdf/cmyk.ts): no colour cast.
+  if (black > 99) return cmyk(0, 0, 0, black / 100);
   return cmyk(cyan / 100, magenta / 100, yellow / 100, black / 100);
 }
 

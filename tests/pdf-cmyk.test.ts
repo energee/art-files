@@ -100,6 +100,11 @@ const rasterCases = [
 ] as const;
 
 describe("CMYK process vector output", () => {
+  it("prints a near-black HEX vector on black alone without a profile", async () => {
+    const stream = await contentStreamText(await buildArtPdf([{ ...path, fill: "#010000", stroke: null }], { ...assets, cmyk: true }));
+    expect(stream).toMatch(/^0 0 0 0\.996\d* k$/m);
+  });
+
   it.each(["art", "mask", "print"] as const)("uses only CMYK process fills and strokes in %s", async (mode) => {
     // Exercises text, QR/logo paths and barcode bars/digits, including halos.
     const items = [...await lolevPlan({ overrides: {

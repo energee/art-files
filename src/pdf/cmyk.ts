@@ -57,7 +57,8 @@ export async function convertRasterToCmyk(
 
 /** Maximum-black generation without per-pixel objects or tuples. Above 99%
  *  black (max <= 2) C, M and Y drop to 0, so near-black noise prints no
- *  colour cast. Total ink never exceeds 300%: the brightest channel's ink is
+ *  colour cast; pdf/build.ts's processColor does the same for unprofiled
+ *  vectors. Total ink never exceeds 300%: the brightest channel's ink is
  *  always 0, so C+M+Y <= 200% and K <= 100%. */
 // ponytail: the 300% limit holds by construction, add an explicit cap if a press needs less.
 function unprofiledPixels(samples: Uint8Array): Uint8Array {
