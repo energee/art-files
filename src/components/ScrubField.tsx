@@ -116,17 +116,10 @@ export function UnitInput(props: { unit: string; unitTitle?: string; placeholder
   );
 }
 
-/** Where a control's reset (and a multi-selection's mixed mark) goes: LEFT
- *  of the control, so controls end flush with the panel's right padding. It
- *  holds no width open: beside a fixed-width control a mark only uses the gap
- *  after the label. `reserve` keeps the old 24px column (44px on a touch
- *  screen, a reset's size there) for a control that fills its cell (a
- *  FieldPair's compact input), which would otherwise resize the moment its
- *  first change adds a reset (#619). The reserve holds one mark; a second
- *  (a differ mark, the other reset) narrows the input. On touch the marks,
- *  each a 44px target with a different edit, keep a gap between them. */
-export function BadgeSlot(props: { badge?: ReactNode; reserve?: boolean }) {
-  return <span className={`flex shrink-0 justify-end touch:gap-1 ${props.reserve ? "min-w-6 touch:min-w-tap" : ""}`}>{props.badge}</span>;
+/** Reset and mixed marks sit beside a control, or beside its label when
+ *  the input uses the full row. Keep adjacent touch targets separate. */
+export function BadgeSlot(props: { badge?: ReactNode }) {
+  return <span className="flex shrink-0 justify-end touch:gap-1">{props.badge}</span>;
 }
 
 export function ScrubField(props: {
@@ -162,7 +155,10 @@ export function ScrubField(props: {
   const { t } = useTranslation();
   return (
     <NumberRoot {...props} onChange={(v) => { if (v !== null) props.onChange(v); }}
-      className={cn("group/reset flex items-center", props.inline ? "w-20 shrink-0" : "justify-between gap-2")}>
+      className={cn("group/reset items-center",
+        props.compact ? "grid grid-cols-[minmax(0,1fr)_auto] gap-1" : "flex",
+        props.inline && "w-20 shrink-0",
+        !props.inline && !props.compact && "justify-between gap-2")}>
       {props.inline ? <Label htmlFor={props.id} className="sr-only">{props.label}</Label> : <NumberField.ScrubArea
         render={<Label htmlFor={props.id} />}
         title={t("Drag to change")}
@@ -174,7 +170,8 @@ export function ScrubField(props: {
         // there too) the name takes no pointer input, so a finger on it
         // scrolls the inspector (Base UI's touchstart handler would block
         // that) and the value is typed.
-        className="cursor-ew-resize select-none gap-1 text-xs text-muted-foreground touch:pointer-events-none"
+        className={cn("cursor-ew-resize select-none gap-1 text-xs text-muted-foreground touch:pointer-events-none",
+          props.compact && "min-h-6 w-fit")}
       >
         {props.label}
         {/* Stands in for the OS cursor, which pointer lock hides during a
@@ -183,8 +180,9 @@ export function ScrubField(props: {
           <MoveHorizontal className="size-4" aria-hidden="true" />
         </NumberField.ScrubAreaCursor>
       </NumberField.ScrubArea>}
-      <span className={cn("flex items-center gap-1.5", (props.compact || props.inline) && "min-w-0 flex-1")}>
-        <BadgeSlot badge={props.badge} reserve={props.compact && !props.inline} />
+      {props.compact && <BadgeSlot badge={props.badge} />}
+      <span className={cn("flex items-center gap-1.5", props.compact && "col-span-2 min-w-0", props.inline && "min-w-0 flex-1")}>
+        {!props.compact && <BadgeSlot badge={props.badge} />}
         <UnitInput unit={props.unit} unitTitle={props.unitTitle} compact={props.compact || props.inline} scrubUnit={props.inline} />
       </span>
     </NumberRoot>

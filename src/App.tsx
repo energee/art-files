@@ -78,6 +78,7 @@ import {
 } from "@/assets/io";
 import { useExport } from "@/useExport";
 import { useViewPrefs } from "@/useViewPrefs";
+import { useGuideAnchors } from "@/useGuideAnchors";
 import { useZoomPan, ZOOM_FACTOR } from "@/useZoomPan";
 import { useRenderSource } from "@/useRenderSource";
 import { useSettledQr } from "@/useSettledQr";
@@ -111,7 +112,7 @@ import { Rulers } from "@/components/Rulers";
 import type { CanViewHandle } from "@/components/CanView";
 import {
   DEFAULT_MARGIN_PT, RULER_SIZE,
-  type GuideAxis, type ManualGuide,
+  type GuideAxis,
 } from "@/rulers";
 import {
   Sidebar, SidebarContent, SidebarInset, SidebarProvider, SidebarTrigger,
@@ -640,26 +641,15 @@ export const DocumentEditor = memo(function DocumentEditor({
       else previewRef.current?.showMask();
     });
   };
-  // Rulers, guides and the length unit are view state: they assist the
-  // operator but are not label content, so none enters history/exports. All
-  // persist per operator (useViewPrefs.ts). The one unit drives the rulers, the inspector's
-  // length fields, the canvas drag readout and the margin inset.
+  // Visibility and units are view preferences. A guide used for positioning
+  // belongs to the layer, even when guides are hidden.
   const {
     showRulers, setShowRulers, unit, setUnit, showGuides, setShowGuides, lightDeg, setLightDeg,
     moreTypography, setMoreTypography, morePosition, setMorePosition,
   } = useViewPrefs(active);
   const [theme, setTheme] = useTheme();
-  // The one exception: the margin inset is the master's own guides, so an
-  // edit to it is a master edit (Rulers locks it behind an unlock).
+  // Rulers locks the master's margin inset behind an unlock.
   const marginPt = master.guides.top ?? DEFAULT_MARGIN_PT;
-  const [manualGuides, setManualGuides] = useState<ManualGuide[]>([]);
-  const nextGuideId = useRef(1);
-  const addManualGuide = (axis: GuideAxis, point: number) =>
-    setManualGuides((guides) => [...guides, { id: nextGuideId.current++, axis, point }]);
-  const moveManualGuide = (id: number, point: number) =>
-    setManualGuides((guides) => guides.map((guide) => guide.id === id ? { ...guide, point } : guide));
-  const removeManualGuide = (id: number) =>
-    setManualGuides((guides) => guides.filter((guide) => guide.id !== id));
 
   /** Whether the document differs from the last saved/opened project —
    *  File → Save Label disables while clean. Clear it ONLY after a completed open
@@ -731,8 +721,8 @@ export const DocumentEditor = memo(function DocumentEditor({
   /** patch for an inspector or Layers-row change: `p` on `layer`, and its
    *  share on every other selected layer that has the same control
    *  (multiEdit.ts's sharedPatch), as one undo step. */
-  const patchShared = (layer: Layer, p: DeepPartial<Layer>) =>
-    patchMany(sharedPatch(layer, peersOf(layer.id), p));
+  const shared = (layer: Layer, p: DeepPartial<Layer>) => sharedPatch(layer, peersOf(layer.id), p);
+  const patchShared = (layer: Layer, p: DeepPartial<Layer>) => patchMany(shared(layer, p));
   /** A layer's CONTENT: always a fill value into the label, for any layer. */
   const setContent = (layer: Layer, value: LayerValue, coalesce?: Coalesce) =>
     edit((d) => setContentIn(d, layer.id, value), coalesce);
@@ -941,6 +931,12 @@ export const DocumentEditor = memo(function DocumentEditor({
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
+  // Position hides the content field, but an explicit edit must still reach it.
+  function editContent(id: string) {
+    if (!phone && inspectorSection === "position") setInspectorSection(null);
+    focusContentField(id, () => activeRef.current);
+  }
+
   // Enter edits the current value from the canvas. Focused controls (including
   // a Layers row's own Enter action) always keep their native activation.
   const editSelected = useStableCallback((e: KeyboardEvent) => {
@@ -949,7 +945,7 @@ export const DocumentEditor = memo(function DocumentEditor({
       || e.target !== document.body || dialogOpen() || selected.length !== 1
       || !inspected || inspected.layer.kind === "image" || editSession) return;
     e.preventDefault();
-    focusContentField(inspected.layer.id, () => activeRef.current);
+    editContent(inspected.layer.id);
   });
   useEffect(() => {
     document.addEventListener("keydown", editSelected);
@@ -1018,7 +1014,7 @@ export const DocumentEditor = memo(function DocumentEditor({
     const id = Object.keys(errors)[0];
     if (!id) return;
     setSelection({ ids: [id], anchor: id });
-    focusContentField(id, () => activeRef.current);
+    editContent(id);
   };
   /** Tab in a layer's text, barcode or QR field: selects the next layer down
    *  the Layers list that draws and has one of those fields, and focuses it.
@@ -1029,7 +1025,7 @@ export const DocumentEditor = memo(function DocumentEditor({
       const row = rowById.get(order[i]);
       if (!row || !rowDraws(row) || row.layer.kind === "image") continue;
       setSelection({ ids: [row.layer.id], anchor: row.layer.id });
-      focusContentField(row.layer.id, () => activeRef.current);
+      editContent(row.layer.id);
       return true;
     }
     return false;
@@ -1286,18 +1282,25 @@ export const DocumentEditor = memo(function DocumentEditor({
   /** The draw layers with each QR held at its last settled value, so typing
    *  into a QR-fed field doesn't re-encode the QR per keystroke (#722). The
    *  2D preview, the boxes below and the die check plan from these. */
-  const previewLayers = useSettledQr(drawLayers);
+  const settledLayers = useSettledQr(drawLayers);
+  // Include disabled layers when measuring a binding or releasing an anchor.
+  const rowBoxes = () => canvasAssets
+    ? layerBoxes(rows.map((r) => r.layer), canvasAssets.m, canvasAssets.planAssets)
+    : undefined;
+  const anchors = useGuideAnchors({
+    active: active && viewMode === "2d" && !settingsOpen && !covered,
+    layer: inspected?.layer, selected, rows, layers: settledLayers, guides, shift: BLEED_SHIFT,
+    // Each guide choice, move or removal is a distinct undo step, even
+    // when it immediately follows another edit.
+    shared, patchMany: (entries) => patchMany(entries, false), rowBoxes, waitForBoxes,
+  });
+  const { previewLayers, picker } = anchors;
   /** Every layer's resolved box for the current draw list — one full place
    *  pass per draw-list change, shared so a gesture's moves pay for none.
    *  Positions are live; only a QR's payload lags (useSettledQr). */
   const drawBoxes = useMemo(() => canvasAssets
     ? layerBoxes(previewLayers, canvasAssets.m, canvasAssets.planAssets)
     : undefined, [canvasAssets, previewLayers]);
-  /** The same over every listed row (disabled layers included) — what the
-   *  inspector's bind/unbind actions want. */
-  const rowBoxes = () => canvasAssets
-    ? layerBoxes(rows.map((r) => r.layer), canvasAssets.m, canvasAssets.planAssets)
-    : undefined;
   /** Layers drawn past the die (#607): dotted in Layers like an invalid value,
    *  with a line in the inspector, but they do NOT block export. */
   const pastDie = useMemo(() => drawBoxes
@@ -1324,9 +1327,9 @@ export const DocumentEditor = memo(function DocumentEditor({
     const wholePage = { x: { min: -BLEED_SHIFT, max: PAGE.h - BLEED_SHIFT }, y: { min: -BLEED_SHIFT, max: PAGE.w - BLEED_SHIFT } };
     const lines: { x: SnapTarget[]; y: SnapTarget[] } = {
       x: [guides.left, guides.center, guides.right].map((at) => ({ at, ...wholePage.x, guide: true })),
-      y: [guides.top, guides.bottom].map((at) => ({ at, ...wholePage.y, guide: true })),
+      y: [guides.top, (guides.top + guides.bottom) / 2, guides.bottom].map((at) => ({ at, ...wholePage.y, guide: true })),
     };
-    for (const g of manualGuides) {
+    for (const g of anchors.manual) {
       if (g.id === skipGuide) continue;
       lines[g.axis].push({ at: g.point - BLEED_SHIFT, ...wholePage[g.axis], guide: true });
     }
@@ -1430,7 +1433,10 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  arithmetic. Rulers speaks page space; the lines are in guide space. */
   const snapGuidePoint = (axis: GuideAxis, point: number, id?: number) => {
     if (!drawBoxes) return point;
-    const line = nearestLine(point - BLEED_SHIFT, snapTargets(new Set(), drawBoxes, id)[axis], SNAP_PT);
+    // A guide should not snap back to a layer that will move with it.
+    const owners = id === undefined ? undefined : anchors.attached.get(id)?.layers;
+    const skip = new Set(owners?.map((l) => l.id));
+    const line = nearestLine(point - BLEED_SHIFT, snapTargets(skip, drawBoxes, id)[axis], SNAP_PT);
     return line ? line.at + BLEED_SHIFT : point;
   };
 
@@ -2325,7 +2331,7 @@ export const DocumentEditor = memo(function DocumentEditor({
   // Only the rich text toolbar replaces it while typing.
   const editingLayer = editSession ? rowById.get(editSession)?.layer : undefined;
   const richEditing = editingLayer?.kind === "text" && usesRichText(editingLayer);
-  const inspectorHidden = !phone && (transforming || panning || richEditing);
+  const inspectorHidden = !!picker || (!phone && (transforming || panning || richEditing));
   const inspectorBox = useMemo(() => {
     if (phone || !twoD || !drawBoxes || !selected.length || inspectorHidden) return;
     const layers = previewLayers.filter((l) => selected.includes(l.id));
@@ -2595,7 +2601,7 @@ export const DocumentEditor = memo(function DocumentEditor({
   });
   const listEditContent = useStableCallback((id: string) => {
     if (phone) closeLayers();
-    focusContentField(id, () => activeRef.current);
+    editContent(id);
   });
   // Show and lock on a selected row act on the whole selection, as its
   // drag, reorder and Delete do.
@@ -2622,9 +2628,6 @@ export const DocumentEditor = memo(function DocumentEditor({
       next.overrides?.[k] && !isLabelOnly(master, next, k) ? clearLabelOverride(next, k) : next, l)));
   const rulerMargin = useStableCallback((margin: number) =>
     editMaster((m) => ({ ...m, guides: { ...m.guides, left: margin, right: margin, top: margin, bottom: margin } })));
-  const rulerAdd = useStableCallback(addManualGuide);
-  const rulerMove = useStableCallback(moveManualGuide);
-  const rulerRemove = useStableCallback(removeManualGuide);
   const rulerSnap = useStableCallback(snapGuidePoint);
   const menuError = useStableCallback((text: string, source?: "quit") =>
     notify.error(text, { id: toastId(source === "quit" ? "native-quit" : "native-menu") }));
@@ -2812,7 +2815,7 @@ export const DocumentEditor = memo(function DocumentEditor({
             (index.css), which yields on a short screen to keep the preview. */}
         <section className={cn("flex min-w-0 flex-1 flex-col",
           narrow && "transition-[margin] duration-200 motion-reduce:transition-none",
-          narrow && active && inspected && "mb-(--bottom-sheet-height)")}>
+          narrow && active && inspected && !picker && "mb-(--bottom-sheet-height)")}>
           <div
             ref={previewPane}
             data-slot="preview-pane"
@@ -2821,7 +2824,7 @@ export const DocumentEditor = memo(function DocumentEditor({
             // reserves space on the right, including in the toolbar below.
             className={cn("relative flex min-h-0 flex-1 touch-none overflow-hidden border-l border-sidebar-border bg-background",
               "transition-[margin] duration-200",
-              active && inspected && phone && !narrow && "mr-[300px]",
+              active && inspected && phone && !narrow && !picker && "mr-[300px]",
               panning && "cursor-grabbing")}
             onContextMenu={(e) => viewMode === "2d" && e.preventDefault()}
             // Clicking the pasteboard — the pane around the label sheet —
@@ -2886,7 +2889,7 @@ export const DocumentEditor = memo(function DocumentEditor({
               onEditSession={setEditSession}
               onTransforming={setTransforming}
               liveView={liveView}
-              onOpenProperties={phone ? undefined : () => setInspectorSection("kind")}
+              onOpenProperties={phone ? undefined : () => setInspectorSection("properties")}
               onTabOut={tabToLayer}
               onSplit={setSplit}
               bleed={showGuides}
@@ -2910,9 +2913,9 @@ export const DocumentEditor = memo(function DocumentEditor({
               <Rulers paneRef={previewPane} previewRef={previewRef} view={liveView}
                 showRulers={showRulers} unit={unit} onUnitChange={setUnit}
                 showGuides={showGuides} marginPt={marginPt}
-                onMarginChange={rulerMargin} manual={manualGuides}
-                onAddManual={rulerAdd} onMoveManual={rulerMove} onSnapGuide={rulerSnap}
-                onRemoveManual={rulerRemove} bleedIn={render.bleedIn} dpi={render.dpi} />
+                onMarginChange={rulerMargin} manual={anchors.manual} picker={picker}
+                onAddManual={anchors.add} onMoveManual={anchors.move} onSnapGuide={rulerSnap}
+                onRemoveManual={anchors.remove} bleedIn={render.bleedIn} dpi={render.dpi} />
             )}
             {/* Always mounted, so a screen reader announces the note when
                 an export fills it: a live region that mounts already holding
@@ -3064,8 +3067,8 @@ export const DocumentEditor = memo(function DocumentEditor({
               <LayerInspector key={inspected.layer.id} layer={inspected.layer}
                 anchor={phone ? undefined : {
                   pane: previewPane, page: inspectorPage, liveView, box: inspectorBox, layerId: inspected.layer.id,
-                  section: inspectorSection, onSection: setInspectorSection,
                 }}
+                section={inspectorSection} onSection={setInspectorSection}
                 unit={unit}
                 more={{ typography: moreTypography, position: morePosition }}
                 onMore={(section) => (section === "typography" ? setMoreTypography : setMorePosition)((open) => !open)}
@@ -3073,6 +3076,11 @@ export const DocumentEditor = memo(function DocumentEditor({
                 overridden={overridden}
                 onChange={(p) => patchShared(inspected.layer, p)}
                 onReset={resetOverride}
+                onPickGuide={() => {
+                  if (!twoD) show2d("art");
+                  anchors.start();
+                }}
+                onDetachGuide={anchors.detachSelected}
                 onUnbind={() => onUnbind(inspected.layer.id)}
                 onBind={(to, side) => {
                   const box = rowBoxes()?.get(inspected.layer.id);

@@ -27,6 +27,7 @@ import {
   Popover, PopoverContent, PopoverHeader, PopoverTitle, PopoverTrigger,
 } from "@/components/ui/popover";
 import { RulerUnitPicker } from "@/components/RulerUnitPicker";
+import { GuidePicker, type GuidePickerState } from "@/components/GuidePicker";
 import { Lock, LockOpen } from "lucide-react";
 
 /** The manual-guide × (px) — sits centred in the ruler's thickness. */
@@ -160,6 +161,7 @@ export const Rulers = memo(function Rulers(props: {
    *  the master's guides and the other manual guides. Identity when nothing
    *  is in range. */
   onSnapGuide?: (axis: GuideAxis, point: number, id?: number) => number;
+  picker?: GuidePickerState;
   /** Not read here: the ticks read PAGE, ART and OUTPUT_DPI, module state App
    *  sets from these two settings while rendering. Props so the memo
    *  re-renders when either changes. */
@@ -244,6 +246,7 @@ export const Rulers = memo(function Rulers(props: {
   const locked = useMemo(() => layoutGuides(marginPt), [marginPt]);
 
   if (!geometry) return null;
+  if (props.picker) return <GuidePicker picker={props.picker} manual={manual} unit={unit} geometry={geometry} />;
 
   const xOf = (point: number) =>
     pointToScreen(point, geometry.pageLeft, geometry.pageWidth, PAGE.w);

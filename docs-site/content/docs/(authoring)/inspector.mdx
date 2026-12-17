@@ -5,10 +5,10 @@ description: Edit a layer's content, type, position and colour, or several layer
 
 Pick a layer in the list or on the preview. On desktop, a small toolbar floats beside the selection without resizing the label. For text, **T** edits on the label. Click the size once to replace it, or drag **pt** sideways to adjust it. Alignment, image fit and QR style take one click.
 
-- **Sliders** open Typography, Image, Barcode or QR settings. **Position** (four arrows) opens coordinates, guides and binding. Pick another layer to keep working in the same section.
+- **Position** (four arrows) opens coordinates, guides, rotation and binding. Click it again to return to the content field.
+- **The layer name** beside the sliders opens Layer actions, Typography, Image, Barcode or QR settings, and any template field settings. With several layers selected, the button shows the count. Pick another layer to keep working in the same section.
 - The solid **Fill** circle opens colour, saved swatches and plate settings. The **Stroke** ring shows the outline colour and thickness. A slash means the stroke is off. Hover for the width in your current unit, or click to change the colour, width or plate. The **Metallic** button beside the swatches changes the fill plate directly.
 - Hover or focus a changed control to reveal its reset arrow.
-- **Layer actions** (three dots) holds rename, visibility, lock, remove and template field settings.
 
 On a phone the inspector opens as a sheet with the settings together.
 
@@ -73,7 +73,13 @@ An imported font is saved inside the `.master` or `.label`, so the label looks a
 
 ## Geometry
 
-Position is measured from the layer's guides and anchors. X and Y share a row, as do the two guides (on a touch screen each takes its own row). Drag a number field's name sideways to change its value. On a touch screen the name scrolls the inspector instead; type the value. The link button on the Rotation row (**Bind to layer…**) ties a layer to another layer's edge with a gap and it rides along when the other grows (the collab block is built this way). **Unbind** writes the current top as a plain coordinate. A layer that another visible layer is bound to can't be switched off on its own — switch off (or unbind) the layers bound to it first, or together with it.
+In **Position**, type X and Y or drag a field's name sideways to adjust it. On a touch screen the name scrolls the inspector instead; type the value.
+
+**Anchor to guide** shows the guides on the label, including [custom guides from the rulers](/docs/preview#rulers-and-guides). Hover a guide to preview the suggested alignment under your pointer. For example, a guide near the bottom lines up the layer’s bottom edge. Click to apply, or move to either of the other two icons to preview and choose a different alignment. On touch screens, tap the guide, then an icon. Press Escape to cancel or repeat for the other axis. Use **All guides** for overlapping or offscreen lines.
+
+An anchored coordinate becomes an **offset**. Arrow keys nudge by 1 pt (Shift: 10 pt), and dragging or typing also changes the offset without breaking the anchor. The chosen edge stays aligned as the text changes. Reset the offset to zero to return to the line, or use **×** beside the anchor to detach without moving the layer.
+
+**Bind to layer…** ties a layer to another layer's edge with a gap and it rides along when the other grows (the collab block is built this way). You can anchor the other axis to a guide. **Unbind** keeps the layer in place. A layer that another visible layer is bound to can't be switched off on its own: switch off (or unbind) the layers bound to it first, or together with it.
 
 Text and codes can rotate **90°** (reads bottom to top). Images can't.
 
@@ -97,7 +103,7 @@ A teal ↶ means an enabled variant sets the property. Clicking it changes the m
 
 ## Fill contract
 
-Open **Layer actions** → **Template field settings** (at the foot of the inspector on a phone). These settings control what someone filling the layer is allowed to put in. They belong to the master and show up in Save Master review:
+Click the layer name beside the sliders, then **Template field settings** (at the foot of the inspector on a phone). These settings control what someone filling the layer is allowed to put in. They belong to the master and show up in Save Master review:
 
 - Field label (caption above the fill widget). Left blank, the caption names the input: **Number**, **Code**, or **Text**
 - **Input**: Rich text, Number, or Code. Number makes the fill a number box; Code validates it like a barcode, with its **Symbology**

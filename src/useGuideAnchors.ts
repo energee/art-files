@@ -1,0 +1,171 @@
+import { useEffect, useMemo, useState } from "react";
+import { dialogOpen, isTypingTarget } from "@/keys";
+import { anchorPatch, detachPatch, layerTarget, type GuideTarget } from "@/model/guideAnchor";
+import type { LayerPatch } from "@/model/editRecords";
+import { bindingOf, type Layer } from "@/model/layers";
+import type { Box } from "@/model/place";
+import type { GuideLines } from "@/model/position";
+import type { LayerRow } from "@/model/rows";
+import type { GuideAxis, ManualGuide } from "@/rulers";
+import { useStableCallback } from "@/useStableCallback";
+
+type Entries = [string, LayerPatch][];
+type AttachedGuide = ManualGuide & { layers: Layer[] };
+const AXES = ["x", "y"] as const;
+const EMPTY = new Map<number, AttachedGuide>();
+
+// A custom guide travels with the layers that use it. Restoring a label or
+// stepping through history therefore restores the line and all its owners
+// together. A disabled layer still owns its guide; an inactive variant doesn't.
+function attachedGuides(rows: readonly LayerRow[]) {
+  let found: Map<number, AttachedGuide> | undefined;
+  for (const { layer, variant } of rows) {
+    if (variant && !variant.enabled) continue;
+    if (typeof layer.guideX !== "object" && typeof layer.guideY !== "object") continue;
+    for (const axis of AXES) {
+      const line = layerTarget(layer, axis)?.line;
+      if (typeof line !== "object") continue;
+      found ??= new Map();
+      // Resetting just one layer to its master can restore a different
+      // position for the same id. Keep both lines independently selectable.
+      let id = line.id;
+      let guide = found.get(id);
+      while (guide && (guide.axis !== axis || guide.point !== line.point)) {
+        id = id === Number.MAX_SAFE_INTEGER ? 1 : id + 1;
+        guide = found.get(id);
+      }
+      if (guide) guide.layers.push(layer);
+      else found.set(id, { id, axis, point: line.point, layers: [layer] });
+    }
+  }
+  return found ?? EMPTY;
+}
+
+interface Pick {
+  layer: Layer;
+  selected: readonly string[];
+  axes: readonly GuideAxis[];
+  opener: Element | null;
+  preview: Map<string, LayerPatch> | null;
+}
+
+export function useGuideAnchors({
+  active, layer, selected, rows, layers, guides, shift, shared, patchMany, rowBoxes, waitForBoxes,
+}: {
+  active: boolean;
+  layer?: Layer;
+  selected: readonly string[];
+  rows: readonly LayerRow[];
+  layers: Layer[];
+  guides: GuideLines;
+  shift: number;
+  shared: (layer: Layer, patch: LayerPatch) => Entries;
+  patchMany: (entries: Entries) => boolean;
+  rowBoxes: () => Map<string, Box> | undefined;
+  waitForBoxes: () => void;
+}) {
+  // Free guides live only in this tab. Both collections use document points;
+  // only the ruler overlay needs to cross the bleed boundary.
+  const [free, setFree] = useState<ManualGuide[]>([]);
+  const attached = useMemo(() => attachedGuides(rows), [rows]);
+  const manual = useMemo(() => {
+    const result = free.filter((g) => !attached.has(g.id)).map((g) => ({ ...g, point: g.point + shift }));
+    for (const { id, axis, point } of attached.values()) result.push({ id, axis, point: point + shift });
+    return result;
+  }, [attached, free, shift]);
+
+  const add = useStableCallback((axis: GuideAxis, point: number) => {
+    // IDs survive moving a layer between templates, not just the current tab.
+    const id = crypto.getRandomValues(new Uint32Array(1))[0] + 1;
+    setFree((old) => [...old, { id, axis, point: point - shift }]);
+  });
+  const move = useStableCallback((id: number, pagePoint: number) => {
+    const point = pagePoint - shift;
+    const guide = attached.get(id);
+    if (!guide) {
+      setFree((old) => old.map((g) => g.id === id ? { ...g, point } : g));
+      return;
+    }
+    if (point === guide.point) return;
+    // Move the reference, not the offset. Each owner can have a different edge.
+    const line = { id, point };
+    patchMany(guide.layers.map((owner) => {
+      const target = layerTarget(owner, guide.axis)!;
+      return [owner.id, target.axis === "x"
+        ? { guideX: { line, edge: target.edge } }
+        : { guideY: { line, edge: target.edge } }];
+    }));
+  });
+
+  function detach(owners: readonly Layer[], axis: GuideAxis) {
+    const boxes = rowBoxes();
+    if (!boxes) { waitForBoxes(); return false; }
+    return patchMany(owners.map((owner) => [owner.id, detachPatch(owner, axis, boxes.get(owner.id)!)]));
+  }
+  const remove = useStableCallback((id: number) => {
+    const guide = attached.get(id);
+    if (guide && !detach(guide.layers, guide.axis)) return;
+    setFree((old) => old.filter((g) => g.id !== id));
+  });
+  const detachSelected = useStableCallback((axis: GuideAxis) => {
+    const owners = rows.filter((r) => selected.includes(r.layer.id) && layerTarget(r.layer, axis)).map((r) => r.layer);
+    if (!detach(owners, axis)) return;
+    // Detach is not Delete: the released line stays available in this tab.
+    const released = [...attached.values()].filter((g) => g.axis === axis && g.layers.every((l) => selected.includes(l.id)));
+    if (released.length) setFree((old) => [
+      ...old.filter((g) => !released.some((r) => r.id === g.id)),
+      ...released.map(({ id, point }) => ({ id, axis, point })),
+    ]);
+  });
+
+  const [pick, setPick] = useState<Pick | null>(null);
+  // Never apply a preview to a different tab, selection or history step.
+  if (pick && (!active || layer !== pick.layer || selected !== pick.selected)) setPick(null);
+  const start = useStableCallback(() => {
+    if (!layer) return;
+    const binding = bindingOf(layer);
+    const axes: readonly GuideAxis[] = !binding ? AXES
+      : binding.side === "left" || binding.side === "right" ? ["y"] : ["x"];
+    setPick({ layer, selected, axes, opener: document.activeElement, preview: null });
+  });
+  const cancel = useStableCallback(() => {
+    const opener = pick?.opener;
+    setPick(null);
+    // The inspector is inert until this render commits.
+    if (opener instanceof HTMLElement) requestAnimationFrame(() => {
+      if (document.activeElement === document.body) opener.focus({ preventScroll: true });
+    });
+  });
+  const picking = !!pick;
+  useEffect(() => {
+    if (!picking) return;
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || isTypingTarget(event.target) || dialogOpen()) return;
+      event.preventDefault(); // Keep the inspector Sheet and its selection open.
+      cancel();
+    };
+    document.documentElement.addEventListener("keydown", key);
+    return () => document.documentElement.removeEventListener("keydown", key);
+  }, [picking, cancel]);
+
+  // Hover changes only the preview's draw list. Save, export, undo and the
+  // inspector continue to read the committed document until a choice is made.
+  const preview = pick?.preview;
+  const previewLayers = useMemo(() => !preview ? layers : layers.map((l) => {
+    const patch = preview.get(l.id);
+    return patch ? { ...l, ...patch } as Layer : l;
+  }), [layers, preview]);
+  const onPreview = useStableCallback((target: GuideTarget | null) => {
+    if (!pick || (!target && !pick.preview)) return;
+    setPick({ ...pick, preview: target ? new Map(shared(pick.layer, anchorPatch(target))) : null });
+  });
+  const onChoose = useStableCallback((target: GuideTarget) => {
+    if (!pick) return;
+    patchMany(shared(pick.layer, anchorPatch(target)));
+    // Unmount the focused picker rather than returning focus to the inspector:
+    // the next arrow belongs to the canvas, not a control in the sheet.
+    setPick(null);
+  });
+  const picker = pick ? { axes: pick.axes, guides, onPreview, onChoose, onCancel: cancel } : undefined;
+  return { manual, attached, add, move, remove, start, detachSelected, picker, previewLayers };
+}

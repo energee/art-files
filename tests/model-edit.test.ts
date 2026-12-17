@@ -501,7 +501,10 @@ it("deleting a binding target detaches its dependent at its measured position", 
   const changed = patchLayer(m, "name", { binding: { to: "volume", side: "right", gap: 4 } });
   const boxes = new Map([["name", { x: 123, y: 45, w: 80, h: 20 }]]);
   const removed = removeLayer(changed, "volume", boxes);
-  expect(byId(removed, "name")).toMatchObject({ x: 123, binding: null, anchor: "left" });
+  const detached = byId(removed, "name");
+  expect(detached.binding).toBeNull();
+  expect(detached.anchor).toBe(byId(changed, "name").anchor);
+  expect(placeLayers([detached], () => ({ w: 80, h: 20 })).get("name")!.x).toBe(123);
   expect(() => parseMaster(removed)).not.toThrow();
   expect(() => removeLayer(changed, "volume")).toThrow(/without the position/);
   expect(byId(changed, "name").binding).not.toBeNull();

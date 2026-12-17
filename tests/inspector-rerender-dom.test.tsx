@@ -121,7 +121,8 @@ describe("what the memo skips", () => {
     const props: Props = {
       layer: l, layerNames: [{ id: "name", name: "Name" }, { id: "logo", name: "Logo" }],
       overridden: { variant: new Set<string>(), label: new Set<string>() },
-      onChange: vi.fn(), onReset: vi.fn(), onUnbind: vi.fn(), onBind: vi.fn(), ...over,
+      onChange: vi.fn(), onReset: vi.fn(), onUnbind: vi.fn(), onBind: vi.fn(),
+      onPickGuide: vi.fn(), onDetachGuide: vi.fn(), ...over,
     };
     act(() => { root.render(createElement(LayerInspector, props)); });
     return props;
@@ -166,9 +167,24 @@ describe("what the memo skips", () => {
     const bound = layer({ binding: { to: "logo", side: "bottom", gap: 4 } });
     const first = show(bound);
     const second = show(bound);
-    click(".space-y-1\\.5 button.w-full");
+    click('[aria-label="Unbind"]');
     expect(second.onUnbind).toHaveBeenCalledTimes(1);
     expect(first.onUnbind).not.toHaveBeenCalled();
+  });
+
+  it("skipped guide actions use the latest picker and detach callbacks", () => {
+    const anchored = layer({ guideX: "left" });
+    const first = show(anchored);
+    const before = counts();
+    const second = show(anchored);
+    expect(counts()).toEqual(before);
+    const anchor = [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Anchor to guide")!;
+    act(() => anchor.click());
+    click('[aria-label="Detach X from guide"]');
+    expect(second.onPickGuide).toHaveBeenCalledTimes(1);
+    expect(second.onDetachGuide).toHaveBeenCalledWith("x");
+    expect(first.onPickGuide).not.toHaveBeenCalled();
+    expect(first.onDetachGuide).not.toHaveBeenCalled();
   });
 
   it("a language change relabels the sections though their props did not change", async () => {
