@@ -460,6 +460,41 @@ describe("in-place number/code field validation", () => {
     expect(input.isConnected).toBe(false);
   });
 
+  it("accepts a comma decimal without a validation error", () => {
+    openEditor("abv", { editLayerOf: holding("5,8") });
+    const input = container.querySelector<HTMLInputElement>('[aria-label="Edit abv text"]')!;
+    expect(input.value).toBe("5,8");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    expect(input.getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it.each([
+    ["5,8", "ArrowUp", {}, "6,8"],
+    ["5,80", "ArrowDown", {}, "4,80"],
+    ["5,00", "ArrowUp", {}, "6,00"],
+    ["5,80", "ArrowUp", { max: 6.25 }, "6,25"],
+    ["5,80", "ArrowDown", { min: 5.25 }, "5,25"],
+    ["5,80", "ArrowUp", { max: 6 }, "6,00"],
+    ["5,8", "ArrowUp", { max: 6.125 }, "6,125"],
+  ] as const)("steps %s with %s within %j to %s keeping comma precision", (value, key, bounds, expected) => {
+    const onEditText = vi.fn();
+    openEditor("abv", { editLayerOf: holding(value, bounds), onEditText });
+    const input = container.querySelector<HTMLInputElement>('[aria-label="Edit abv text"]')!;
+    act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+    expect(onEditText.mock.lastCall?.[1][0].text).toBe(expected);
+  });
+
+  it.each(["5,8.0", "5.8,0", "5,,8", "5,", "1e1", "0x10"])(
+    "leaves invalid decimal %s unchanged on an arrow step", (value) => {
+      const onEditText = vi.fn();
+      openEditor("abv", { editLayerOf: holding(value), onEditText });
+      const input = container.querySelector<HTMLInputElement>('[aria-label="Edit abv text"]')!;
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })); });
+      expect(onEditText).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps the typed precision on an arrow step (5.0 → 6.0)", () => {
     const onEditText = vi.fn();
     openEditor("abv", { editLayerOf: holding("5.0"), onEditText });

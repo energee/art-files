@@ -1758,3 +1758,18 @@ no status, no attempts, no delta.
 - evidence: GREEN after implementation: `npx vitest run tests/gesture-races-dom.test.tsx -t 'guide (detach|delete)' --reporter=verbose` exited 0, with 4 passed, 14 skipped in 4.06s (local://57.log). Covers failed and pending detach/delete, untouched owners/guides, and successful retry without movement. Real-timer harness emitted React act warnings; no full checks or browser verification run by this worker.
 - release: binary-impacting; Fixed bullet queued under Unreleased, version unchanged; release steward and broader verification owned by Main.
 - evidence: fix/guide-load-error — npx tsc --noEmit, npm test (2939 passed), npm run lint, npx knip@6.38.0 and node scripts/check-release.mjs origin/main passed. Orca with unavailable fonts: both Detach X and Delete on the ruler showed the failure message, leaving ABV attached to the same 0.335 in guide.
+## 2026-12-17 decimal-comma-number-input
+- finding: [correctness/med] src/model/fields.ts, src/components/InPlacePlainField.tsx — on-label number input kept `5,8` as raw text but rejected it during validation and print resolution, and arrow steps could not parse it.
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/decimal-comma @ fix/decimal-comma
+- delta: share plain-decimal parsing for validation and stepping; comma input keeps its stored and printed spelling, arrow steps keep its separator and precision, and fractional limits remain numeric. Period input and the existing raw-text regression remain. Mixed or invalid decimal spellings are rejected without being normalized by an arrow step. Updated the operator guide's number-input sentence.
+- evidence: RED before implementation: `npx vitest run tests/model-fields.test.ts tests/inplace-editor-dom.test.tsx tests/plan-layers.test.ts --testNamePattern='comma|decimal|typed number'` exited 1, 3 files failed / 13 tests failed (2.54s command time). `5,8` had aria-invalid=true, stepping returned no edit instead of `6,8`, and print resolution returned `{ abv: "Expected a number." }`.
+- evidence: GREEN: `npx vitest run tests/model-fields.test.ts tests/inplace-editor-dom.test.tsx tests/plan-layers.test.ts tests/model-resolve-layers.test.ts tests/text-editor-dom.test.ts` exited 0, 5 files / 211 tests passed (2.69s command time). The run emitted happy-dom localhost:3000 ECONNREFUSED diagnostics; no tests failed. No full-suite, build, lint or browser checks run here; the main agent owns those checks.
+- release: binary-impacting; concise Fixed bullet queued under Unreleased, no version bump or release operation.
+- evidence: fix/decimal-comma — npx tsc --noEmit, npm test (2962 passed), npm run lint, npx knip@6.38.0 and node scripts/check-release.mjs origin/main passed. Orca: 5,8 stepped up to 6,8 and back, 20,1 blocked export, and iPhone 15 emulation accepted 5,80. npm run generate plus pdftotext confirmed 5,8 in the print PDF.
+## 2026-12-17 release-0.1.126
+- status: done
+- delta: prepared Captiva 0.1.126 from d8b79afd, with the queued notes and synchronized desktop and npm versions. The two later review follow-ups are not part of this snapshot.
+- evidence: release/0.1.126 — npx tsc --noEmit, npm test (2935 passed), npm run lint, npx knip@6.38.0 and both release checks (origin/main and --release label-lab-v0.1.125) passed.
+- release: binary-impacting; publication requires separate merge approval.

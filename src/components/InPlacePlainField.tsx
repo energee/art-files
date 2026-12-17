@@ -9,7 +9,7 @@ import { facesOf } from "@/planLayers";
 import type { LayerBox } from "@/hittestLayers";
 import type { TextLayer, TextLine } from "@/model/layers";
 import { uppercaseOf } from "@/model/layers";
-import { validateLayerInput } from "@/model/fields";
+import { parseNumberInput, validateLayerInput } from "@/model/fields";
 import { PAGE, trackedWidth } from "@/layout";
 import { FACE_WEIGHT } from "@/fonts";
 import { cn } from "@/lib/utils";
@@ -128,14 +128,17 @@ export function InPlacePlainField(props: {
             e.preventDefault();
             // Keep the native number field's unit step without normalizing
             // partial decimals (or hiding invalid text) while typing, and keep
-            // the typed precision: 5.0 steps to 6.0, which prints as typed.
-            const n = Number(typed);
+            // the typed separator and precision: 5,00 steps to 6,00.
+            const n = typed.trim() ? parseNumberInput(typed) : 0;
             if (!Number.isFinite(n)) return;
-            const digits = Math.min(100, typed.trim().split(".")[1]?.length ?? 0);
+            const separator = typed.includes(",") ? "," : ".";
+            const digits = typed.trim().split(separator)[1]?.length ?? 0;
             const stepped = n + (e.key === "ArrowUp" ? 1 : -1);
             const clamped = Math.max(layer.min ?? -Infinity, Math.min(layer.max ?? Infinity, stepped));
-            // A bound is written as authored: rounding 9.5 to "10" would pass it.
-            const next = clamped === stepped ? stepped.toFixed(digits) : String(clamped);
+            // Retain typed zeros, but never round a fractional bound past itself.
+            const boundDigits = clamped === stepped ? 0 : (String(clamped).split(".")[1]?.length ?? 0);
+            const precision = Math.min(100, Math.max(digits, boundDigits));
+            const next = clamped.toFixed(precision).replace(".", separator);
             if (next !== typed) onApply([{ ...st, text: next }]);
           }}
           className="min-w-0 shrink-0 bg-transparent text-center outline-none caret-sky-400"
