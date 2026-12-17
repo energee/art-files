@@ -11,6 +11,8 @@ that section to the new version (see .agents/release-steward.md).
 - **No visible change to labels.** Font handling was reorganized so labels can later be rendered outside the app.
 
 ### Fixed
+- Text keeps its outline while you edit it on the label, including Style and ABV.
+- Using the keyboard to format selected words keeps focus on the toolbar button so you can press it again or Tab to the next control.
 - **Opening a label protects edits made while it loads.** Open stops rather than replacing new work. In the browser, picking the same file again while it loads focuses the first tab.
 - **Safer saves.** Desktop Save Master checks for changes to remembered files. Browser write failures now show an error instead of looking like a cancelled picker.
 - **Save Master accepts related changes together.** You can promote changes to a layer and a layer bound to it in one save.

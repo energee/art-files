@@ -1423,3 +1423,19 @@ no status, no attempts, no delta.
 - finding: #852's ZXing reader now takes its local WASM as an ArrayBuffer, not a Node Buffer. Read the file as a Blob and pass its exact bytes.
 - evidence: integrate/deps-852 — `tsc --noEmit`, lint and all five qr-print-decode tests passed with zxing-wasm 3.1.9.
 - release: runtime dependencies changed; Changed bullet queued under Unreleased, no version bump.
+
+## 2026-12-17 in-place-choice-stroke
+- finding: [UX/med] src/components/InPlacePlainField.tsx:80 — editing Style replaced the outlined canvas text with a fill-only input.
+- status: done
+- attempts: 2/3
+- delta: plain and rich editors share the canvas stroke width and colour rules. The input leaves room for the outline at both ends. The suffix inherits it, not the validation message.
+- evidence: energee/edit-label-text-in — 47 preview tests passed and all 35 app-v3 DOM tests passed on rerun after concurrent inspector edits. Scoped ESLint, npm run build (chunk-size advisory) and check-release origin/main passed. Orca production preview: selected Style from Layers and on the sheet, typed and reopened it, checked black, custom blue and disabled strokes, ABV with suffix and validation, and rich Name.
+- release: binary-impacting; Fixed bullet queued under Unreleased, no version bump.
+
+## 2026-12-17 inspector-keyboard-formatting
+- finding: [a11y/med] src/components/TextEditor.tsx — formatting a word with the keyboard moved focus from the toolbar button to the text field.
+- status: done
+- attempts: 2/3
+- delta: update the live range when wrapping a word. Chromium moved focus into the field on replacing the range. Assert focus stays on Bold before leaving the inspector row and when toggling one word twice.
+- evidence: energee/edit-label-text-in — isolated outline and keyboard fixes against 9faee8ed4c: 103 tests passed across 8 suites, scoped ESLint and npm run build passed (existing chunk-size advisory). Orca production preview: Style retained its outline while typing and after Enter, Shift+Tab to Bold, toggle a selected word twice and leave the toolbar. Release check against origin/main passed in the shared worktree.
+- release: binary-impacting; queued an Unreleased fix, no version bump.

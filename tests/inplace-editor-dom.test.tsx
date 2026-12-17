@@ -171,6 +171,18 @@ describe("in-place session on a choice field (Style)", () => {
     expect(container.querySelector("[contenteditable]")).toBeNull();
   });
 
+  it.each(["#123456", "none"] as const)("preserves the outer stroke setting (%s) while editing", (stroke) => {
+    openEditor("styleLine", {
+      editLayerOf: (layer) => layer.kind === "text" ? {
+        ...layer, style: { ...layer.style, stroke },
+        lines: [{ ...layer.lines[0], text: "Lager" }],
+      } : layer,
+    });
+    const input = container.querySelector<HTMLInputElement>('[aria-label="Edit style text"]')!;
+    // happy-dom drops -webkit-text-stroke but exposes the stroke-before-fill order.
+    expect(input.parentElement!.style.paintOrder).toBe(stroke === "none" ? "" : "stroke fill");
+  });
+
   it("commits once when the session ends, however many keystrokes it took", () => {
     const onEditText = vi.fn();
     const onEditCommit = vi.fn();

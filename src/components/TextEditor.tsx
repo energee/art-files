@@ -375,13 +375,13 @@ export function useTextField(opts: {
     const root = rootRef.current;
     const sel = window.getSelection();
     if (!root || !sel || sel.rangeCount === 0) return false;
-    const range0 = sel.getRangeAt(0);
-    const selected = range0.toString();
+    const range = sel.getRangeAt(0);
+    const selected = range.toString();
     // A run lives inside ONE line-div. Compare the range's line containers,
     // not the text: Range.toString() has no "\n" at a div boundary, and a
     // range ending at offset 0 of the next line (which linesInSelection
     // drops as a graze) would otherwise extract text out of both lines.
-    if (closestLineEl(range0.startContainer, root) !== closestLineEl(range0.endContainer, root))
+    if (closestLineEl(range.startContainer, root) !== closestLineEl(range.endContainer, root))
       return false;
     const sels = linesInSelection(root);
     if (sels.length !== 1) return false;
@@ -407,15 +407,11 @@ export function useTextField(opts: {
       // another, which is exactly what selecting across an existing run
       // does. A partly-covered span is split and re-nested; the blur reseed
       // flattens it back to canonical form.
-      const range = sel.getRangeAt(0);
       span.appendChild(range.extractContents());
       range.insertNode(span);
-      // Keep the run selected, so the toggle reads as pressed and a second
-      // press undoes it.
-      const after = document.createRange();
-      after.selectNodeContents(span);
-      sel.removeAllRanges();
-      sel.addRange(after);
+      // Update the live range: adding a new one refocuses the editable in
+      // Chromium, pulling keyboard focus off the inspector's toggle.
+      range.selectNodeContents(span);
     }
     repaintLine(line, paint);
     emitChange();

@@ -8,14 +8,14 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "@/i18n";
 import { facesOf } from "@/planLayers";
 import type { LayerBox } from "@/hittestLayers";
-import type { Face } from "@/plan";
+import { strokeSpec, type Face } from "@/plan";
 import type { TextLayer, TextLine } from "@/model/layers";
 import { uppercaseOf } from "@/model/layers";
 import { FONT_ASC, FONT_DESC, PAGE } from "@/layout";
 import type { Style } from "@/types";
 import { FACE_WEIGHT } from "@/fonts";
 import { TextToolbarButtons, useTextField, type LinePaint } from "./TextEditor";
-import { corner, cqh, inkOf } from "./previewOverlay";
+import { corner, cqh, inkOf, textStroke } from "./previewOverlay";
 
 /** An in-place field's painter for a text layer: plain runs in the layer's
  *  base face, bold runs / header lines in its bold face (facesOf — the same
@@ -136,6 +136,7 @@ export function InPlaceRichField(props: {
           // Unkerned, like the canvas under it and the PDF (#86, #144).
           fontKerning: "none",
           letterSpacing: cqh(layer.style.letterSpacing ?? 0),
+          ...textStroke(strokeSpec(layer.style)),
           textAlign: align,
         }}
         // The wrapper's click/dblclick handlers hit-test the canvas;

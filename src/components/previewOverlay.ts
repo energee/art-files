@@ -8,6 +8,7 @@
 // width); no React state. Split out of PreviewCompare.tsx (#433).
 import type { ResizeHandle } from "@/model/edit";
 import { ART, cssFill, PAGE } from "@/layout";
+import type { StrokeSpec } from "@/plan";
 import type { Style } from "@/types";
 
 /** The eight selection ticks, which double as resize handles. hx/hy name
@@ -156,3 +157,12 @@ export const corner = (x: number, y: number): React.CSSProperties => ({
  *  not the screen's). */
 export const inkOf = (st: Style) =>
   (st.layer === "white" ? "#FFFFFF" : cssFill(st.fill));
+
+/** Match the canvas's outer stroke: the fill covers the inner half. */
+export function textStroke(stroke: StrokeSpec | null): React.CSSProperties | undefined {
+  if (!stroke) return;
+  return {
+    WebkitTextStroke: `${cqh(2 * stroke.w)} ${cssFill(stroke.fill)}`,
+    paintOrder: "stroke fill",
+  };
+}
