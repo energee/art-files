@@ -1502,6 +1502,15 @@ no status, no attempts, no delta.
 - evidence: energee/edit-label-text-in — 234 tests passed in 6 focused suites, scoped ESLint and npm run build passed (existing chunk advisory), node scripts/check-release.mjs origin/main passed. Orca: zero horizontal and vertical overflow in Stroke at 1500×900 and 1080×560, including off at 1080×560, and Fill at 1080×560. Visually checked both slider extremes and the updated guide image.
 - release: binary-impacting; updated Unreleased notes, no version bump.
 
+## 2026-12-17 save-from-floating-fill
+
+- finding: PR #855 CI found two keyboard save tests looking for the hex input before opening Fill.
+- status: done
+- attempts: 1/3
+- delta: Open the toolbar picker in both save flows. Keep the assertions for short hex expansion and preservation of a preceding Style edit.
+- evidence: energee/edit-label-text-in — 116 tests passed across save-races and colorfield, scoped ESLint and Knip 6.38.0 passed.
+- release: tests only; no additional release note.
+
 ## 2026-12-17 in-place-choice-stroke
 - finding: [UX/med] src/components/InPlacePlainField.tsx:80 — editing Style replaced the outlined canvas text with a fill-only input.
 - status: done
