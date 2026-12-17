@@ -10,7 +10,8 @@ that section to the new version (see .agents/release-steward.md).
 - **Choose HEX or CMYK** in the fill and stroke pickers. Enter four ink percentages for exact text and vector colours. **Settings → Output → PDF colors → CMYK** also converts images, textures and hex colours while keeping White Ink separate. Leave **Original** selected for existing output.
 - **Use your printer’s ICC profile.** Import a CMYK `.icc` or `.icm` in Output settings to convert RGB artwork for your press and embed the profile in print and artwork PDFs. The separate mask stays unchanged.
 - **Proof colors** in the preview toolbar compares your artwork with a simulation of the selected printer profile. It leaves the label, White Ink mask and exports unchanged.
-- **Gamut warnings** in the HEX picker stripe colours the selected printer profile cannot closely reproduce. You can still choose any colour.
+- **Gamut warnings** in the HEX picker stripe colours the selected printer profile cannot closely reproduce. Click the suggested swatch to apply a close printable match, or keep your original.
+- **Gamut warning** in the preview toolbar highlights out-of-gamut artwork in magenta, with or without Proof colors. The highlights never print.
 
 ### Changed
 - **Icons drawn for label printing.** The white ink toggle, the Metallic mask and Background rows, and the one-can and four-pack buttons have their own icons, and every icon is drawn with a lighter line. On the recovery bar, Discard is a trash button (hover for its name) and Restore is green.

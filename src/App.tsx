@@ -2999,15 +2999,24 @@ export const DocumentEditor = memo(function DocumentEditor({
               ))}
             </div>
             {view === "compare" && <span id={compareId} className="ml-2 shrink-0 text-xs text-muted-foreground">{t("Compare")}</span>}
-            {proofProfile && view !== "mask" && (
-              <button type="button" aria-pressed={proof.enabled} aria-busy={proof.pending}
+            {proofProfile && view !== "mask" && <>
+              <button type="button" aria-pressed={proof.enabled} aria-busy={proof.pending && !proof.warning}
                 title={t("Preview print colors with {{profile}}", { profile: proofProfile.name })}
                 onClick={proof.toggle}
                 className={`ml-2 flex shrink-0 items-center gap-1.5 rounded border border-border ${segmentClass(proof.enabled)}`}>
-                {proof.pending && <span aria-hidden="true" className="size-3 animate-spin rounded-full border border-current border-r-transparent" />}
+                {proof.pending && !proof.warning && <span aria-hidden="true" className="size-3 animate-spin rounded-full border border-current border-r-transparent" />}
                 {t("Proof colors")}
               </button>
-            )}
+              <button type="button" aria-pressed={proof.warning} aria-busy={proof.pending && proof.warning}
+                title={t("Highlight colors outside {{profile}} in magenta", { profile: proofProfile.name })}
+                onClick={proof.toggleWarning}
+                className={`ml-2 flex shrink-0 items-center gap-1.5 rounded border border-border ${segmentClass(proof.warning)}`}>
+                <span aria-hidden="true" className={proof.pending && proof.warning
+                  ? "size-3 animate-spin rounded-full border border-current border-r-transparent"
+                  : "size-3 rounded-sm border border-foreground/25 bg-[#ff00ff]"} />
+                {t("Gamut warning")}
+              </button>
+            </>}
             {viewMode === "can" && (
               <div role="group" aria-label={t("Cans shown")}
                 className="ml-2 flex shrink-0 overflow-hidden rounded border border-border">
