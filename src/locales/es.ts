@@ -110,7 +110,7 @@ const es: Record<keyof typeof en, string> = {
   "Proof colors": "Colores de prueba",
   "Gamut warning": "Aviso de gama",
   "Could not check colors against this printer profile. Gamut warning is off.": "No se pudieron comprobar los colores con este perfil de impresión. El aviso de gama está desactivado.",
-  "Highlight colors outside {{profile}} with magenta stripes": "Resaltar con rayas magenta los colores fuera de la gama de {{profile}}",
+  "Highlight colors outside {{profile}} in magenta": "Resaltar en magenta los colores fuera de la gama de {{profile}}",
   "Checking gamut…": "Comprobando gama…",
   "Gamut unavailable": "Gama no disponible",
   "Out of gamut": "Fuera de gama",

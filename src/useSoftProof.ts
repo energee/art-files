@@ -12,21 +12,12 @@ import type { SoftProof } from "@/softProof";
 
 // The render source holds decoded ImageBitmaps. Never repaint those in place:
 // the white-ink plate needs the originals, as does switching the proof off.
-/** A bitmap's display pixels and, for a gamut warning (`flag`), an alpha
- *  mask of its out-of-gamut pixels; no mask when none are. */
-async function proofBitmap(bitmap: ImageBitmap, proof: SoftProof, signal: AbortSignal, flag: boolean) {
+async function proofBitmap(bitmap: ImageBitmap, proof: SoftProof, signal: AbortSignal) {
   const canvas = document.createElement("canvas");
   canvas.width = bitmap.width;
   canvas.height = bitmap.height;
   const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
   ctx.drawImage(bitmap, 0, 0);
-  let flags: HTMLCanvasElement | undefined;
-  let any = false;
-  if (flag) {
-    flags = document.createElement("canvas");
-    flags.width = bitmap.width;
-    flags.height = bitmap.height;
-  }
   // Bound temporary pixel buffers and yield between expensive chunks so a
   // replacement or a second click can cancel a large texture mid-conversion.
   const rows = Math.max(1, Math.floor(65536 / canvas.width));
@@ -38,15 +29,10 @@ async function proofBitmap(bitmap: ImageBitmap, proof: SoftProof, signal: AbortS
       start = performance.now();
     }
     const band = ctx.getImageData(0, y, canvas.width, Math.min(rows, canvas.height - y));
-    const marks = flags && new ImageData(band.width, band.height);
-    proof.rgba(band.data, marks?.data);
+    proof.rgba(band.data);
     ctx.putImageData(band, 0, y);
-    if (marks?.data.some((value, i) => i % 4 === 3 && value)) {
-      any = true;
-      flags!.getContext("2d")!.putImageData(marks, 0, y);
-    }
   }
-  return { canvas, flags: any ? flags : undefined };
+  return canvas;
 }
 
 type Mode = "proof" | "warning" | "both";
@@ -56,7 +42,7 @@ class GamutUnavailable extends Error {}
 
 // Retain only the last preview mode's converted pixels for each bitmap.
 function proofCache(id: string, name: string) {
-  const images = new WeakMap<CanvasImageSource, { mode: Mode; canvas: HTMLCanvasElement; flags?: HTMLCanvasElement }>();
+  const images = new WeakMap<CanvasImageSource, { mode: Mode; canvas: HTMLCanvasElement }>();
   let transform: Promise<SoftProof> | undefined;
   function softProof() {
     return transform ??= Promise.all([import("@/softProof"), readPrinterProfile({ id, name })])
@@ -71,20 +57,18 @@ function proofCache(id: string, name: string) {
     });
     const proof = gamut ? gamut.highlight(base) : base!;
     const proofImages: NonNullable<CanvasAssets["images"]> = {};
-    const gamutFlags: NonNullable<CanvasAssets["gamutFlags"]> = {};
     for (const [key, bitmap] of Object.entries(assets.images ?? {})) {
       if (!bitmap || key === PAGE_ART_ID.mask) continue;
       signal.throwIfAborted();
       let cached = images.get(bitmap);
       if (cached?.mode !== mode) {
-        cached = { mode, ...await proofBitmap(bitmap as ImageBitmap, proof, signal, mode !== "proof") };
+        cached = { mode, canvas: await proofBitmap(bitmap as ImageBitmap, proof, signal) };
         signal.throwIfAborted();
         images.set(bitmap, cached);
       }
       proofImages[key] = cached.canvas;
-      if (cached.flags) gamutFlags[key] = cached.flags;
     }
-    return { ...assets, proof, proofImages, gamutFlags };
+    return { ...assets, proof, proofImages };
   };
 }
 

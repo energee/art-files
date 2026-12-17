@@ -109,7 +109,7 @@ const en = {
   "Proof colors": "Proof colors",
   "Gamut warning": "Gamut warning",
   "Could not check colors against this printer profile. Gamut warning is off.": "Could not check colors against this printer profile. Gamut warning is off.",
-  "Highlight colors outside {{profile}} with magenta stripes": "Highlight colors outside {{profile}} with magenta stripes",
+  "Highlight colors outside {{profile}} in magenta": "Highlight colors outside {{profile}} in magenta",
   "Checking gamut…": "Checking gamut…",
   "Gamut unavailable": "Gamut unavailable",
   "Out of gamut": "Out of gamut",

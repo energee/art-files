@@ -1,6 +1,6 @@
 // printerGamut.ts — which sRGB colours a printer profile can't closely
 // reproduce: the HEX picker's warning, stripes and suggestion, and the
-// flags behind the preview's striped Gamut warning (canvas/draw.ts paints them).
+// preview's magenta Gamut warning.
 import engine from "jscolorengine";
 import { loadPrinterProfile, type PrinterProfile } from "./icc";
 import { cssFill, isNeutral, parseHexFill } from "./layout";
@@ -117,25 +117,27 @@ export function createPrinterGamut(profile: PrinterProfile): PrinterGamut {
       let distances = new Uint8ClampedArray(0);
       return {
         warningOnly: !proof,
-        color: (fill, rasterTint) => proof?.color(fill, rasterTint) ?? cssFill(fill),
-        flagged: (fill, rasterTint = false) => {
+        color: (fill, rasterTint = false) => {
           // Direct vector recipes and neutral HEX vectors already specify
           // printer inks. Raster tints, greys included, are flattened to RGB
           // before printing, just like image pixels.
-          if (fill === "none") return false;
           const hex = cssFill(fill) as Hex;
-          return rasterTint ? rasterOutside(hex) : fill.startsWith("#") && this.outside(hex);
+          const flagged = rasterTint ? rasterOutside(hex) : fill.startsWith("#") && this.outside(hex);
+          if (fill !== "none" && flagged) return "#ff00ff";
+          return proof?.color(fill, rasterTint) ?? hex;
         },
-        rgba(data, flags) {
+        rgba(data) {
           // Classify the original pixels, not the already gamut-mapped proof.
           // The distance LUT writes four identical bytes per pixel (no alpha).
-          if (flags) {
-            if (distances.length < data.length) distances = new Uint8ClampedArray(data.length);
-            map.array(data, true, false, false, data.length / 4, distances);
-            // Under 50% alpha (anti-aliased edges) is never flagged.
-            for (let i = 3; i < data.length; i += 4) flags[i] = distances[i - 3] > LIMIT && data[i] >= 128 ? 255 : 0;
-          }
+          if (distances.length < data.length) distances = new Uint8ClampedArray(data.length);
+          map.array(data, true, false, false, data.length / 4, distances);
           proof?.rgba(data);
+          for (let i = 0; i < data.length; i += 4) {
+            if (distances[i] <= LIMIT || !data[i + 3]) continue;
+            data[i] = 255;
+            data[i + 1] = 0;
+            data[i + 2] = 255;
+          }
         },
       };
     },
