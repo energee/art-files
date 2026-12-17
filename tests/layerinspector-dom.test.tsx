@@ -731,7 +731,7 @@ describe("LayerInspector override badges", () => {
     expect(onReset).toHaveBeenLastCalledWith("y", "label");
     // A guide or binding override, set before Position was hidden, too.
     const guides = render(bg, { overridden: from(["guideX"], ["binding"]) });
-    click(byLabel("Reset Horizontal guide to the master")!);
+    click(byLabel("Reset Vertical guide to the master")!);
     expect(guides.onReset).toHaveBeenLastCalledWith("guideX", "variant");
     click(byLabel("Reset Binding to this label's master value")!);
     expect(guides.onReset).toHaveBeenLastCalledWith("binding", "label");
@@ -744,6 +744,21 @@ describe("LayerInspector override badges", () => {
     render(text(), { overridden: from([], ["x"]) });
     expect(byLabel("Reset X to the master")).toBeNull();
     expect(byLabel("Reset X to this label's master value")).not.toBeNull();
+  });
+});
+
+// A guide is named by its line's direction, as the picker names it
+// ("Vertical guide at …"): guideX places on a vertical line, guideY on a
+// horizontal one.
+describe("LayerInspector guide badge names", () => {
+  it("names guideX the vertical guide and guideY the horizontal guide", () => {
+    const { onReset } = render(text({ guideX: "left", guideY: "top" }), {
+      overridden: { variant: new Set(), label: new Set(["guideX", "guideY"]) },
+    });
+    click(byLabel("Reset Vertical guide to this label's master value")!);
+    expect(onReset).toHaveBeenLastCalledWith("guideX", "label");
+    click(byLabel("Reset Horizontal guide to this label's master value")!);
+    expect(onReset).toHaveBeenLastCalledWith("guideY", "label");
   });
 });
 
@@ -787,13 +802,13 @@ describe("LayerInspector guide relationships", () => {
       overridden: { variant: new Set(["guideX"]), label: new Set(["guideX"]) },
       others: [{ layer: text({ id: "other", guideX: "right" }) }],
     });
-    const variant = byLabel("Reset Horizontal guide to the master")!;
-    const label = byLabel("Reset Horizontal guide to this label's master value")!;
+    const variant = byLabel("Reset Vertical guide to the master")!;
+    const label = byLabel("Reset Vertical guide to this label's master value")!;
     click(label);
     expect(onReset).toHaveBeenLastCalledWith("guideX", "label");
     click(variant);
     expect(onReset).toHaveBeenLastCalledWith("guideX", "variant");
-    click(byLabel("Selected layers differ. Click to set Horizontal guide on all of them.")!);
+    click(byLabel("Selected layers differ. Click to set Vertical guide on all of them.")!);
     // The parent re-anchors each layer in place (useGuideAnchors.matchSelected).
     expect(onMatchGuide).toHaveBeenLastCalledWith("x");
     expect(byLabel("Detach X from guide")).toBeNull();

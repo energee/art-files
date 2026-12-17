@@ -239,7 +239,7 @@ it("matching a mixed guide anchors the peers to it without moving them", async (
   await act(async () => probe.preview!.onPick("volume", {}));
   await act(async () => probe.preview!.onPick("name", { toggle: true }));
   const before = measured("volume");
-  const match = document.querySelector<HTMLButtonElement>('[aria-label="Selected layers differ. Click to set Horizontal guide on all of them."]')!;
+  const match = document.querySelector<HTMLButtonElement>('[aria-label="Selected layers differ. Click to set Vertical guide on all of them."]')!;
   await act(async () => match.click());
   const volume = probe.preview!.layers.find((l) => l.id === "volume")!;
   expect(volume.guideX).toEqual({ line: "left", edge: "left" });
@@ -254,7 +254,7 @@ it("matching a mixed guide to none detaches the peers in place", async () => {
   await act(async () => picker.onChoose({ axis: "x", line: "left", edge: "left" }));
   await act(async () => probe.preview!.onPick("volume", { toggle: true }));
   const before = measured("name");
-  const match = document.querySelector<HTMLButtonElement>('[aria-label="Selected layers differ. Click to set Horizontal guide on all of them."]')!;
+  const match = document.querySelector<HTMLButtonElement>('[aria-label="Selected layers differ. Click to set Vertical guide on all of them."]')!;
   await act(async () => match.click());
   const name = probe.preview!.layers.find((l) => l.id === "name")!;
   expect(layerTarget(name, "x")).toBeUndefined();

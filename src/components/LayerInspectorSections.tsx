@@ -85,8 +85,10 @@ export const Position = memo(function Position(props: Ctx & {
       onChange={(v) => set({ y: v })}
     />
   );
-  const xBadge = showX && badge(["guideX", "anchor"], t("Horizontal guide"));
-  const yBadge = showY && badge(["guideY", "vAnchor"], t("Vertical guide"));
+  // Named by the line's direction, as the picker names it: guideX places on
+  // a vertical line, guideY on a horizontal one.
+  const xBadge = showX && badge(["guideX", "anchor"], t("Vertical guide"));
+  const yBadge = showY && badge(["guideY", "vAnchor"], t("Horizontal guide"));
   // Image layers are the one kind no backend rotates: raster art places as
   // a bare rect with no transform, so honoring it would mean adding one to
   // all three backends. Hide the control rather than ship a toggle that

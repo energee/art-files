@@ -106,10 +106,12 @@ export interface LayerBase {
    *  right-hand column hangs from the bottom margin. Ignored when `y` is a
    *  binding (a bound layer's top follows the layer above). */
   vAnchor?: "top" | "bottom";
-  /** Offset from a horizontal guide. A string attaches its matching edge;
+  /** Offset from a vertical guide line (left, center, right or a custom
+   *  vertical line). A string attaches its matching edge;
    *  an object chooses the line and edge independently. none/absent = absolute x. */
   guideX?: "none" | Anchor | Omit<Extract<GuideTarget, { axis: "x" }>, "axis">;
-  /** Offset from a vertical guide; none/absent keeps absolute y. */
+  /** Offset from a horizontal guide line (top, middle, bottom or a custom
+   *  horizontal line); none/absent keeps absolute y. */
   guideY?: "none" | "top" | "middle" | "bottom" | Omit<Extract<GuideTarget, { axis: "y" }>, "axis">;
   /** 90 = rotated counter-clockwise, reading bottom-to-top (a
    *  right-hand column). Absent = 0. */

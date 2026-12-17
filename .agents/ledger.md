@@ -1685,3 +1685,13 @@ no status, no attempts, no delta.
 - evidence: see the validation line in PR #866 for this revision.
 - ruling: the guideX badge wording still waits on the user.
 - release: binary-impacting; Fixed bullets under Unreleased, no version bump.
+
+## 2026-12-17 review-guides-857-badge-names
+- finding: [UX/low] src/components/LayerInspectorSections.tsx:88, src/components/LayerInspector.tsx:74 — guideX (a vertical line) was labelled "Horizontal guide" and guideY "Vertical guide" in the reset badge and mixed mark, the reverse of the picker's "Vertical guide at …".
+- status: done
+- attempts: 1/3
+- delta: swapped the two labels in both places (the locale keys already exist in all five locales, unchanged); guideX/guideY doc comments in layers.ts name the line direction. Red first: layerinspector-dom "names guideX the vertical guide and guideY the horizontal guide"; four existing assertions updated to the approved wording.
+- attempted-in: .agents/worktrees/fix-guides @ fix/review-guides
+- evidence: npx tsc --noEmit clean; npm test 243 files / 2892 tests passed; npm run lint clean; npx knip@6.38.0 clean; node scripts/check-release.mjs origin/main passed.
+- ruling: user approved item 7 (name guides by line direction everywhere).
+- release: binary-impacting; Fixed bullet under Unreleased, no version bump.

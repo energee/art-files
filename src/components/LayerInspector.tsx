@@ -71,8 +71,8 @@ import { useStableCallback } from "@/useStableCallback";
 /** Position's badge path groups, for page art that hides Position but may
  *  still carry an override from before (see `stalePosition`). */
 const STALE_POSITION = [
-  [["x"], "X"], [["y"], "Y"], [["guideX", "anchor"], "Horizontal guide"],
-  [["guideY", "vAnchor"], "Vertical guide"], [["binding"], "Binding"],
+  [["x"], "X"], [["y"], "Y"], [["guideX", "anchor"], "Vertical guide"],
+  [["guideY", "vAnchor"], "Horizontal guide"], [["binding"], "Binding"],
 ] as const;
 
 /** Every section's More rows hidden: the default without view prefs. */
