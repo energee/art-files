@@ -95,8 +95,10 @@ export function useGuideAnchors({
     const id = crypto.getRandomValues(new Uint32Array(1))[0] + 1;
     setFree((old) => [...old, { id, axis, point: guidePoint(pagePoint) }]);
   });
-  const move = useStableCallback((id: number, pagePoint: number, held = false) => {
-    const point = guidePoint(pagePoint);
+  /** `held` is given only for an arrow-key move (true on auto-repeat): a key
+   *  steps by exact points, while a pointer drop snaps to output pixels. */
+  const move = useStableCallback((id: number, pagePoint: number, held?: boolean) => {
+    const point = held === undefined ? guidePoint(pagePoint) : roundToStep(pagePoint - shift, PT_STEP);
     const guide = attached.get(id);
     // A locked layer stays put on the canvas, so the guide it hangs from does.
     if (guide?.layers.some((l) => l.locked)) return;
@@ -111,7 +113,7 @@ export function useGuideAnchors({
       return [owner.id, target.axis === "x"
         ? { guideX: { line, edge: target.edge } }
         : { guideY: { line, edge: target.edge } }];
-    }), held);
+    }), held ?? false);
   });
 
   function detach(owners: readonly Layer[], axis: GuideAxis) {

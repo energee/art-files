@@ -198,7 +198,7 @@ it("folds a held guide key's repeats into one undo step", async () => {
   await act(async () => picker.onChoose({ axis: "x", line: { id, point: point - BLEED_SHIFT }, edge: "left" }));
   const start = measured("name").x;
   for (let i = 1; i <= 5; i++) await act(async () => probe.rulers!.onMoveManual(id, point + i, i > 1));
-  expect(measured("name").x).toBeCloseTo(start + 5, 1); // within the 0.12pt pixel grid
+  expect(measured("name").x).toBeCloseTo(start + 5);
   await act(async () => {
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true }));
   });
@@ -323,4 +323,19 @@ it("snaps added and moved guides to whole output pixels", async () => {
   await act(async () => probe.rulers!.onMoveManual(id, point + 15.123456789));
   const saved = probe.preview!.layers.find((l) => l.id === "name")!.guideX as { line: { point: number } };
   onGrid(saved.line.point);
+});
+
+// Arrow keys step a guide by exact points (1, or 10 with Shift); only a
+// pointer drop snaps to output pixels.
+it("moves a guide by exact points from the keyboard", async () => {
+  await mountEditor();
+  await act(async () => probe.rulers!.onAddManual("x", 220));
+  const { id, point } = probe.rulers!.manual[0];
+  await act(async () => probe.preview!.onPick("name", {}));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click());
+  await act(async () => (await startPicking()).onChoose({ axis: "x", line: { id, point: point - BLEED_SHIFT }, edge: "left" }));
+  const line = () => (probe.preview!.layers.find((l) => l.id === "name")!.guideX as { line: { point: number } }).line.point;
+  const start = line();
+  await act(async () => probe.rulers!.onMoveManual(id, probe.rulers!.manual[0].point + 1, false));
+  expect(line()).toBe(roundToStep(start + 1, PT_STEP));
 });

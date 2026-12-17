@@ -157,8 +157,9 @@ export const Rulers = memo(function Rulers(props: {
   onMarginChange: (points: number) => void;
   manual: readonly ManualGuide[];
   onAddManual: (axis: GuideAxis, point: number) => void;
-  /** `held`: an auto-repeat of the arrow key that started this move, which
-   *  folds into that press's undo step. */
+  /** `held` marks an arrow-key move, which steps by exact points; true on an
+   *  auto-repeat, which folds into the press's undo step. A pointer drop
+   *  passes none and snaps to whole output pixels. */
   onMoveManual: (id: number, point: number, held?: boolean) => void;
   onRemoveManual: (id: number) => void;
   /** Where a dragged guide should actually land: App snaps it to the layers,
