@@ -205,6 +205,20 @@ describe("printer ICC output", () => {
 
 // Review #858: browsers colour-manage tagged art for the preview and the
 // proof, so the export must separate it from its own profile, not as sRGB.
+describe("mask PDF rasters", () => {
+  it.each([false, true])("carries no unused copy of image-layer art with CMYK %s", async (cmyk) => {
+    const jpgBytes = new Uint8Array(encode({ width: 6, height: 1, data: new Uint8Array(pixels) }, 100).data);
+    const { doc, images } = await imagesIn(await buildMaskPdf([raster("image"), raster("image", "jpeg")], {
+      ...assets, cmyk, images: { raster: { kind: "png", bytes: pngBytes }, jpeg: { kind: "jpg", bytes: jpgBytes } },
+    }));
+    // Only the PNG's alpha footprint (one ink sample, repeated) and its soft mask remain.
+    const colour = images.filter((image) => image.dict.get(PDFName.of("ColorSpace")) !== PDFName.of("DeviceGray"));
+    expect(colour).toHaveLength(1);
+    expect(new Set(decodePDFRawStream(colour[0]).decode()).size).toBeLessThanOrEqual(4);
+    expect(softMask(doc, colour[0])).toBeDefined();
+  });
+});
+
 describe("embedded source profiles", () => {
   const gsDir = execFileSync("gs", ["-q", "-dNODISPLAY", "-c", "currentuserparams /ICCProfilesDir get print quit"], { encoding: "utf8" }).trim();
   const adobeRgb = new Uint8Array(readFileSync(join(gsDir, "a98.icc")));
@@ -315,9 +329,9 @@ describe("CMYK raster output", () => {
       ...assets, cmyk: true,
       images: { raster: { kind: "png", bytes: new Uint8Array(PNG.sync.write(opaque)) } },
     });
+    // The mask draws only the footprint; the art raster is not in the file (review #858).
     const { images } = await imagesIn(bytes);
-    expect(images.map((image) => [...decodePDFRawStream(image).decode()])).toEqual([[0, 0, 255, 0]]);
-    expect(images[0].dict.has(PDFName.of("SMask"))).toBe(false);
+    expect(images).toEqual([]);
     const stream = await contentStreamText(bytes);
     expect(stream).not.toMatch(/\b(?:rg|RG|g|G)\b/);
     const paints = [...stream.matchAll(/^[\d.]+ [\d.]+ [\d.]+ [\d.]+ k$/gm)].map((match) => match[0]);

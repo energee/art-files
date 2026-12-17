@@ -45,6 +45,7 @@ that section to the new version (see .agents/release-steward.md).
 - **Typing cmyk(…) in the HEX box keeps focus.** The cursor moves to the cyan field instead of leaving the field, so Backspace no longer deletes the selected layer.
 - **Printer profiles with padding after the profile now import.** Files that other colour tools accept are no longer rejected, and the PDF embeds just the profile.
 - White-ink text you edit on the label stays white with only Gamut warning on, unless its colour is flagged.
+- **Smaller mask PDFs.** The separate mask no longer carries an unused copy of each image layer's artwork.
 
 ## [0.1.125] - 2026-12-12
 
