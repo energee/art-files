@@ -7,6 +7,7 @@ that section to the new version (see .agents/release-steward.md).
 ## [Unreleased]
 
 ### Fixed
+- Detaching or deleting a guide after a label fails to load now reports the failure instead of saying it is still loading. The guide and its layers stay unchanged until loading succeeds.
 - **Numbers on the label accept a decimal comma.** `5,8` saves and prints as typed; arrow steps keep its comma and precision and respect the limits.
 
 ## [0.1.126] - 2026-12-17

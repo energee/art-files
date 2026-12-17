@@ -766,9 +766,10 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  without them (#708). A failed assembly never brings them, so it doesn't
    *  count: the edit's own refusal then says why. */
   const assembling = () => !canvasAssets && !assetsFailed;
-  /** A removal refused while `assembling`: says so instead of going quiet (#766). */
-  const waitForBoxes = () =>
-    notify.info(t("Still loading."), { id: toastId("still-loading") });
+  /** Box-dependent edits report pending loads and failed loads separately. */
+  const waitForBoxes = () => assetsFailed
+    ? notify.error(t("Cannot change guides because the label could not load. Fix the loading error and try again."), { id: toastId("still-loading") })
+    : notify.info(t("Still loading."), { id: toastId("still-loading") });
   function onRemoveLayer(id: string) {
     // The selection can hold an id that no longer exists (an undone add, a
     // deleted variant's layer); removing it would throw and delete nothing.

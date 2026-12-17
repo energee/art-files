@@ -658,6 +658,7 @@ const pt: Record<keyof typeof en, string> = {
   "override \"{{id}}\" has invalid {{key}}": "substituição \"{{id}}\" tem {{key}} inválido",
   "override \"{{id}}\" has invalid y": "substituição \"{{id}}\" tem y inválido",
   "Still loading.": "Ainda carregando.",
+  "Cannot change guides because the label could not load. Fix the loading error and try again.": "Não é possível alterar as guias porque o rótulo não pôde ser carregado. Corrija o erro de carregamento e tente novamente.",
   "Open cancelled because this label changed. Open the file again to retry.": "A abertura foi cancelada porque este rótulo mudou. Abra o arquivo novamente para tentar de novo."
 };
 

@@ -1748,6 +1748,16 @@ no status, no attempts, no delta.
 - ruling: user approved item 7 (name guides by line direction everywhere).
 - release: binary-impacting; Fixed bullet under Unreleased, no version bump.
 
+## 2026-12-17 guide-load-error
+- finding: [fail-fast/med] src/App.tsx:770, src/useGuideAnchors.ts:118 — guide detach and delete report "Still loading." after render-source assembly has already failed.
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/guide-load-error @ fix/guide-load-error
+- delta: shared missing-box feedback now reports a useful failure in all five locales while retaining pending-load feedback. Both actions leave shared guides and owners unchanged while unavailable, and succeed in place after recovery. Added the recovery instruction to the guide documentation.
+- evidence: RED before implementation: `npx vitest run tests/gesture-races-dom.test.tsx -t 'guide (detach|delete)'` exited 1, with 2 failed, 2 passed, 14 skipped; failed detach and delete both expected "Cannot change guides because the label could not load. Fix the loading error and try again." but that message was absent (local://56.log).
+- evidence: GREEN after implementation: `npx vitest run tests/gesture-races-dom.test.tsx -t 'guide (detach|delete)' --reporter=verbose` exited 0, with 4 passed, 14 skipped in 4.06s (local://57.log). Covers failed and pending detach/delete, untouched owners/guides, and successful retry without movement. Real-timer harness emitted React act warnings; no full checks or browser verification run by this worker.
+- release: binary-impacting; Fixed bullet queued under Unreleased, version unchanged; release steward and broader verification owned by Main.
+- evidence: fix/guide-load-error — npx tsc --noEmit, npm test (2939 passed), npm run lint, npx knip@6.38.0 and node scripts/check-release.mjs origin/main passed. Orca with unavailable fonts: both Detach X and Delete on the ruler showed the failure message, leaving ABV attached to the same 0.335 in guide.
 ## 2026-12-17 decimal-comma-number-input
 - finding: [correctness/med] src/model/fields.ts, src/components/InPlacePlainField.tsx — on-label number input kept `5,8` as raw text but rejected it during validation and print resolution, and arrow steps could not parse it.
 - status: done
