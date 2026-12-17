@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation, t as translate } from "@/i18n";
 import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { X } from "lucide-react";
+import { Trash2, X } from "lucide-react";
 import { DocumentEditor, type DocumentMeta, type FileToOpen } from "@/App";
 import { exportFailures, exportsRunning, useAnyExporting } from "@/exportsRunning";
 import { labelFilter, labelTypes, isAbort } from "@/filePickers";
@@ -838,8 +838,18 @@ export default function TabsShell() {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="destructive" onClick={() => finishRecovery(false)}>{t("Discard")}</Button>
-            <Button onClick={() => finishRecovery(true)}>{t("Restore")}</Button>
+            {/* Discard is the trash icon, named for the tooltip and for a
+                screen reader. Restore keeps its word (no icon says it) and
+                is green, the colour of getting work back, in the same soft
+                fill as Discard's red. */}
+            <Button variant="destructive" size="icon" aria-label={t("Discard")} title={t("Discard")}
+              onClick={() => finishRecovery(false)}>
+              <Trash2 />
+            </Button>
+            <Button className="bg-success-soft text-success-text hover:bg-success/20"
+              onClick={() => finishRecovery(true)}>
+              {t("Restore")}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

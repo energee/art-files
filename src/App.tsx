@@ -90,6 +90,7 @@ import { useOwnedToast } from "@/useOwnedToast";
 import {
   BLEED_SHIFT, PAGE, setBleed as setLayoutBleed, setOutputDpi,
 } from "@/layout";
+import { Can, FourPack } from "@/components/icons";
 import { LayerList } from "@/components/LayerList";
 import { createLayerHover } from "@/components/layerHover";
 import { useStableCallback } from "@/useStableCallback";
@@ -2993,9 +2994,10 @@ export const DocumentEditor = memo(function DocumentEditor({
                 {([1, 4] as const).map((n) => (
                   <button key={n} type="button" aria-pressed={cans === n}
                     title={n === 1 ? t("One can") : t("Four-pack")}
+                    aria-label={n === 1 ? t("One can") : t("Four-pack")}
                     onClick={() => setCans(n)}
-                    className={`tabular-nums ${segmentClass(cans === n)}`}>
-                    {n}
+                    className={segmentClass(cans === n)}>
+                    {n === 1 ? <Can className="size-4" /> : <FourPack className="size-4" />}
                   </button>
                 ))}
               </div>

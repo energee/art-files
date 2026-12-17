@@ -23,7 +23,8 @@
 // the renderers would draw it. There is no escape for a literal pair; adding
 // one would change the run grammar both renderers parse.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { CaseUpper, Bold, Droplet, Heading as HeaderIcon } from "lucide-react";
+import { CaseUpper, Bold, Heading as HeaderIcon } from "lucide-react";
+import { WhiteInk } from "./icons";
 import type { Style } from "@/types";
 import type { Choice, Symbology, TextLine } from "@/model/layers";
 import { validateLayerInput } from "@/model/fields";
@@ -572,13 +573,13 @@ export function TextToolbarButtons(props: {
         </ToolbarToggle>
       )}
       {/* White ink is a print layer (a separate underlay plate), not a text
-          colour, hence the explicit label — Droplet alone reads ambiguously
-          next to a colour swatch. */}
+          colour, hence the explicit label and a glyph that shows a plate
+          under a sheet rather than a drop of colour. */}
       <ToolbarToggle
         label={t("Toggle white ink underlay")} tip={t("White ink underlay")}
         pressed={caret.white} onPress={() => toggle("white")}
       >
-        <Droplet />
+        <WhiteInk />
       </ToolbarToggle>
     </>
   );

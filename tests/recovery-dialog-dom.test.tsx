@@ -63,9 +63,19 @@ import { dialogOpen } from "../src/keys";
 const dialog = () => Array.from(document.querySelectorAll('[role="dialog"]'))
   .find((d) => d.textContent?.includes("Recover unsaved work?")) ?? null;
 const press = async (label: string) => {
-  const button = Array.from(dialog()!.querySelectorAll("button")).find((b) => b.textContent === label)!;
+  const button = Array.from(dialog()!.querySelectorAll("button")).find((b) => (b.getAttribute("aria-label") ?? b.textContent) === label)!;
   await act(async () => { button.click(); });
 };
+
+it("offers Discard as an icon button that keeps its name, and Restore as a word", () => {
+  const [discard, restore] = Array.from(dialog()!.querySelectorAll("button"));
+  expect(discard.getAttribute("aria-label")).toBe("Discard");
+  expect(discard.getAttribute("title")).toBe("Discard");
+  expect(discard.querySelector("svg")).not.toBeNull();
+  expect(discard.textContent).toBe("");
+  expect(restore.textContent).toBe("Restore");
+  expect(restore.querySelector("svg")).toBeNull();
+});
 
 it("is a plain bar: nothing dims and the label's shortcuts keep working", () => {
   expect(dialog()!.getAttribute("data-bar")).toBe("plain");
