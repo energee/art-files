@@ -558,6 +558,10 @@ export const DocumentEditor = memo(function DocumentEditor({
   // those keys even when a press beside its box left focus on <body>.
   const editSessionRef = useRef(editSession);
   editSessionRef.current = editSession;
+  // Each in-place session's history key: its edits fold into one step, and an
+  // undo mid-session (which clears the key) makes the next edit a step of its own.
+  const inPlaceSessions = useRef(0);
+  const inPlaceStep = (first: boolean) => `in-place-${first ? ++inPlaceSessions.current : inPlaceSessions.current}`;
   const [layerHover] = useState(createLayerHover);
   const [transforming, setTransforming] = useState(false);
   // The header carries no messages; everything reported here is a toast
@@ -710,11 +714,11 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  the LABEL as an override, never in the master. The master is the template
    *  and changes only through the reviewed Save Master (see edit.ts's
    *  patchLayers for the rule). */
-  const patch = (id: string, p: DeepPartial<Layer>, coalesce?: boolean) =>
+  const patch = (id: string, p: DeepPartial<Layer>, coalesce?: Coalesce) =>
     patchMany([[id, p]], coalesce);
   /** patch for several layers in ONE doc edit (one clone, one undo entry) —
    *  a group drag patches every selected layer per pointermove. */
-  const patchMany = (entries: [string, DeepPartial<Layer>][], coalesce?: boolean) =>
+  const patchMany = (entries: [string, DeepPartial<Layer>][], coalesce?: Coalesce) =>
     edit((d) => patchLayers(d, entries), coalesce);
   /** An image layer holding raster art (PNG/JPEG), which has no plate toggle. */
   const isRaster = (l: Layer) =>
@@ -2893,10 +2897,10 @@ export const DocumentEditor = memo(function DocumentEditor({
               // learn no choice (every prefix would join the list); the
               // session's final value is learned once, on commit, inside
               // that same undo step.
-              onEditUppercase={(id, uppercase, first) => patch(id, { style: { uppercase } }, !first)}
+              onEditUppercase={(id, uppercase, first) => patch(id, { style: { uppercase } }, inPlaceStep(first))}
               fontFamily={family}
-              onEditType={phone ? undefined : (id, change, first) => patch(id, change, !first)}
-              onEditText={(id, lines, first) => edit((d) => setContentIn(d, id, lines, false), !first)}
+              onEditType={phone ? undefined : (id, change, first) => patch(id, change, inPlaceStep(first))}
+              onEditText={(id, lines, first) => edit((d) => setContentIn(d, id, lines, false), inPlaceStep(first))}
               onEditCommit={(id) => edit((d) => learnValueIn(d, id), true)}
               onDrag={onDrag}
               onResize={onResize}

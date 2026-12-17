@@ -102,8 +102,8 @@ export function InPlaceRichField(props: {
     });
   };
 
-  // The pill follows the live box, so text that grows never runs under it,
-  // but holds still while one of its own controls (Size, Font) is in use.
+  // The pill moves off text that grows under it, and otherwise holds still:
+  // while typing, and while one of its own controls (Size, Font) is in use.
   const liveBox = useRef(box);
   const reposition = useRef(() => {});
   useLayoutEffect(() => {
@@ -135,8 +135,14 @@ export function InPlaceRichField(props: {
   }, [start, toolbarRef, props.liveView]);
   useLayoutEffect(() => {
     liveBox.current = box;
-    if (!toolbarRef.current?.contains(document.activeElement)) reposition.current();
-  }, [box, toolbarRef]);
+    const pill = toolbarRef.current;
+    if (!pill || pill.contains(document.activeElement)) return;
+    const sheet = start.sheet.getBoundingClientRect();
+    const scale = sheet.width / PAGE.w;
+    const left = sheet.left + box.x * scale, top = sheet.top + box.y * scale;
+    const p = pill.getBoundingClientRect();
+    if (p.left < left + box.w * scale && p.right > left && p.top < top + box.h * scale && p.bottom > top) reposition.current();
+  }, [box, toolbarRef, start]);
 
   // The hook has seeded the DOM. Let the browser resolve wrapped rows,
   // inline runs, zoom and rotation rather than measuring the text again.

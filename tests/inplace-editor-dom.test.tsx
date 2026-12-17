@@ -281,21 +281,29 @@ describe("rich session type controls", () => {
     expect(document.activeElement).not.toBe(field);
   });
 
-  // The pill follows the live box: text that grows (or a layer that moves)
-  // mid-session must not end up under a pill placed from the box at open.
-  it("moves the pill with the layer's box during the session", () => {
+  // Text that grows (or a layer that moves) under the pill mid-session moves
+  // the pill off it; elsewhere the pill holds still.
+  it("moves the pill off the layer's box only when the box runs under it", () => {
     const layers = lolevLayers();
     const render = openEditor("name", { layers, onEditType: vi.fn(() => true) });
     const pill = document.querySelector<HTMLElement>('[aria-label="Finish editing"]')!.closest<HTMLElement>(".fixed")!;
-    const before = pill.style.top;
-    render(layers.map((layer) => layer.id === "name" && layer.kind === "text"
-      ? { ...layer, y: (typeof layer.y === "number" ? layer.y : 0) + 50 } : layer));
-    expect(pill.style.top).not.toBe(before);
+    pill.getBoundingClientRect = () => {
+      const left = parseFloat(pill.style.left), top = parseFloat(pill.style.top);
+      return { left, top, right: left + 200, bottom: top + 40, width: 200, height: 40, x: left, y: top, toJSON: () => ({}) } as DOMRect;
+    };
+    const movedBy = (dy: number) => layers.map((layer) => layer.id === "name" && layer.kind === "text"
+      ? { ...layer, y: (typeof layer.y === "number" ? layer.y : 0) + dy } : layer);
+    const start = pill.style.top;
+    // Away from the pill (it sits above): it holds still.
+    render(movedBy(50));
+    expect(pill.style.top).toBe(start);
+    // Up into the pill: it moves off.
+    render(movedBy(-30));
+    expect(pill.style.top).not.toBe(start);
     // Scrubbing the pill's own Size holds it under the pointer.
     const moved = pill.style.top;
     act(() => { document.querySelector<HTMLInputElement>("#inline-name-size")!.focus(); });
-    render(layers.map((layer) => layer.id === "name" && layer.kind === "text"
-      ? { ...layer, y: (typeof layer.y === "number" ? layer.y : 0) + 120 } : layer));
+    render(movedBy(-60));
     expect(pill.style.top).toBe(moved);
   });
 
