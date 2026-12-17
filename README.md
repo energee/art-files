@@ -70,7 +70,8 @@ texture/mask/config argv, kept for golden re-baselines, is in
 
 Choose **CMYK** in the fill or stroke picker to specify exact ink percentages.
 In **Settings → Output → PDF colors → CMYK**, use **Import profile…** to
-convert sRGB artwork with the printer's CMYK ICC v2/v4 profile and embed it
+convert RGB artwork (from its embedded profile, or as sRGB) with the
+printer's CMYK ICC v2/v4 profile and embed it
 as the output intent in print and art PDFs. The separate mask is not colour
 managed. With no profile, CMYK conversion is unprofiled. **Original** (the
 default) bypasses conversion. Both preserve the White Ink spot. These PDFs
@@ -78,7 +79,10 @@ do not claim PDF/X compliance.
 
 With a printer profile selected, toggle **Proof colors** beside the view
 controls to compare the original artwork with an on-screen print simulation.
-The preview doesn't change the label or exports, or replace a press proof.
+Toggle **Gamut warning** to mark colours the profile can't closely reproduce
+in magenta. The HEX picker stripes them too, and offers a close printable
+colour to apply. Neither changes the label or exports, or replaces a press
+proof.
 
 ## Layout
 

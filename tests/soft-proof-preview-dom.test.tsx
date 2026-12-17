@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+// soft-proof-preview-dom.test.tsx — useSoftProof: conversion, caching,
+// failures and the toolbar state.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";

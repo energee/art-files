@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+// printer-profile-ui-dom.test.tsx — PrinterProfileField import, replace and
+// remove in Output settings.
 import { IDBFactory } from "fake-indexeddb";
 import { act, createElement, useState, type Dispatch, type SetStateAction } from "react";
 import { createRoot, type Root } from "react-dom/client";

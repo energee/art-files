@@ -1,3 +1,5 @@
+// softProof.ts — Proof colors: maps vector inks and raster pixels through the
+// printer profile and back to sRGB, the same separations the PDF writes.
 import engine from "jscolorengine";
 import { createPrinterRgbTransform, loadPrinterProfile } from "./icc";
 import type { PrinterProfile } from "./icc";

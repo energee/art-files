@@ -1,3 +1,5 @@
+// PrinterProfileField.tsx — Output settings' printer ICC profile: import,
+// validate, store, replace and remove.
 import { useEffect, useId, useRef, useState } from "react";
 import { createPrinterTransform, MAX_PROFILE_BYTES } from "@/icc";
 import { fileAsset, openThrough, readTarget } from "@/files";

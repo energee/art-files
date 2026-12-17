@@ -1,3 +1,4 @@
+// icc.test.ts — printer profile validation and the shared transform (src/icc.ts).
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";

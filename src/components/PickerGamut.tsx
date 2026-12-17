@@ -1,3 +1,5 @@
+// PickerGamut.tsx — the HEX picker's gamut row: In gamut / Out of gamut for
+// the selected printer profile, the plane's stripes and a suggested swatch.
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Check, TriangleAlert } from "lucide-react";
 import { useTranslation } from "@/i18n";

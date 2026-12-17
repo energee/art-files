@@ -1,3 +1,5 @@
+// icc.ts — printer ICC profiles: header checks, the sRGB (or embedded RGB)
+// to printer-CMYK transform shared by PDF export and soft proofing.
 import engine from "jscolorengine";
 
 export type PrinterProfile = { name: string; bytes: Uint8Array };

@@ -1,3 +1,6 @@
+// printerGamut.ts — which sRGB colours a printer profile can't closely
+// reproduce: the HEX picker's warning, stripes and suggestion, and the
+// preview's magenta Gamut warning.
 import engine from "jscolorengine";
 import { loadPrinterProfile, type PrinterProfile } from "./icc";
 import { cssFill, isNeutral, parseHexFill } from "./layout";

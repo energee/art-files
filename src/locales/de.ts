@@ -108,7 +108,7 @@ const de: Record<keyof typeof en, string> = {
   "CMYK ICC v2/v4 for print and art PDFs.": "CMYK-ICC v2/v4 für Druck- und Grafik-PDFs.",
   "Use Proof colors in the preview toolbar to compare.": "Zum Vergleichen in der Vorschauleiste „Farbproof“ wählen.",
   "Proof colors": "Farbproof",
-  "Gamut warning": "Farbumfang-Warnung",
+  "Gamut warning": "Farbraum-Warnung",
   "Highlight colors outside {{profile}} in magenta": "Farben außerhalb von {{profile}} in Magenta markieren",
   "Checking gamut…": "Farbraum prüfen…",
   "Gamut unavailable": "Farbraum nicht verfügbar",

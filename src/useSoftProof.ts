@@ -1,3 +1,5 @@
+// useSoftProof.ts — the preview toolbar's Proof colors and Gamut warning: a
+// per-tab view of the render source with converted colours and rasters.
 import { useEffect, useMemo, useState } from "react";
 import type { CanvasAssets, CanvasRenderSource } from "@/canvas/draw";
 import { t } from "@/i18n";

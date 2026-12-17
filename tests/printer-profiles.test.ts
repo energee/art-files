@@ -1,3 +1,4 @@
+// printer-profiles.test.ts — the IndexedDB profile store (src/printerProfiles.ts).
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { deletePrinterProfile, readPrinterProfile, savePrinterProfile } from "../src/printerProfiles";

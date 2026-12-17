@@ -1,3 +1,5 @@
+// printer-gamut.test.ts — the gamut check, suggestion, highlight and picker
+// stripes (src/printerGamut.ts).
 import { beforeAll, expect, it } from "vitest";
 import engine from "jscolorengine";
 import { parseHexFill } from "../src/layout";

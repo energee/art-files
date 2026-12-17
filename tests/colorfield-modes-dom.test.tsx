@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+// colorfield-modes-dom.test.tsx — ColorField's HEX and CMYK entry: format
+// switches, percentage drafts, paste, picker and focus.
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";

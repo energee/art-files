@@ -1,3 +1,5 @@
+// pdf/cmyk.ts — CMYK PDF rasters: decodes embedded PNG/JPEG art, reads its
+// embedded ICC profile, and rewrites it as DeviceCMYK in place.
 import { decodePDFRawStream, PDFDocument, PDFImage, PDFName, PDFRawStream } from "pdf-lib";
 import { decode } from "jpeg-js";
 import { unzlibSync } from "fflate";

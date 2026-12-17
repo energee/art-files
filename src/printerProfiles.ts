@@ -1,3 +1,5 @@
+// printerProfiles.ts — imported printer ICC profiles in IndexedDB, keyed by
+// a fresh id per import so a replacement never changes bytes in use.
 import type { PrinterProfile } from "@/icc";
 import { t } from "@/i18n";
 
