@@ -49,7 +49,7 @@ export interface CanvasAssets {
   /** Display-only, alpha-preserving transforms of the original bitmaps. */
   proofImages?: CanvasAssets["images"];
   /** Display-only art paint conversion; never used by the mask plate. */
-  proof?: Pick<SoftProof, "color">;
+  proof?: Pick<SoftProof, "color" | "warningOnly">;
 }
 
 /** Everything a view needs to render label plates from the display list:

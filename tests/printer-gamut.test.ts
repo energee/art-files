@@ -4,6 +4,7 @@ import { parseHexFill } from "../src/layout";
 import { createPrinterGamut, type PrinterGamut } from "../src/printerGamut";
 import { printerProfile } from "./icc-fixture";
 import { createSoftProof } from "../src/softProof";
+import { inkOf } from "../src/components/previewOverlay";
 
 let gamut: PrinterGamut;
 beforeAll(() => { gamut = createPrinterGamut(printerProfile()); });
@@ -98,4 +99,15 @@ it("never flags or replaces neutral HEX vectors, which print K-only, but still c
   const warning = gamut.highlight();
   expect(warning.color("#000000")).toBe("#000000");
   expect(warning.color("#000000", true)).toBe("#ff00ff");
+});
+
+// Review #860: with Gamut warning on and Proof colors off, the in-place
+// editor keeps its white-ink display unless the fill is flagged.
+it("keeps the editor's white-ink display under a warning-only highlight", () => {
+  const warning = gamut.highlight();
+  expect(inkOf({ fill: "#888888", layer: "white" }, warning)).toBe("#FFFFFF");
+  expect(inkOf({ fill: "#00ff00", layer: "white" }, warning)).toBe("#ff00ff");
+  expect(inkOf({ fill: "#888888", layer: "metallic" }, warning)).toBe("#888888");
+  const proof = createSoftProof(printerProfile());
+  expect(inkOf({ fill: "#888888", layer: "white" }, gamut.highlight(proof))).toBe(proof.color("#888888"));
 });

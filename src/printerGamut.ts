@@ -112,6 +112,7 @@ export function createPrinterGamut(profile: PrinterProfile): PrinterGamut {
     highlight(proof) {
       let distances = new Uint8ClampedArray(0);
       return {
+        warningOnly: !proof,
         color: (fill, rasterTint = false) => {
           // Direct vector recipes and neutral HEX vectors already specify
           // printer inks. Raster tints, greys included, are flattened to RGB
