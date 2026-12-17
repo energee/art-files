@@ -9,11 +9,16 @@ import type { Fill } from "./types";
 export interface SoftProof {
   /** Vector inks follow the PDF; raster tints first use the cssFill RGB approximation. */
   color(fill: Fill, rasterTint?: boolean): string;
-  /** Transform unpremultiplied sRGB pixels in place without changing alpha. */
-  rgba(data: Uint8ClampedArray): void;
-  /** A gamut warning with Proof colors off (printerGamut.ts highlight):
-   *  colour() changes only flagged colours, so display rules that differ from
-   *  the art, like the editor's white-ink text, still apply to the rest. */
+  /** Transform unpremultiplied sRGB pixels in place without changing alpha.
+   *  A gamut warning also sets `flags` (same RGBA layout) to alpha 255 where
+   *  a pixel is out of gamut. */
+  rgba(data: Uint8ClampedArray, flags?: Uint8ClampedArray): void;
+  /** Gamut warning only (printerGamut.ts highlight): whether this vector ink
+   *  or raster tint is out of gamut, for canvas/draw.ts to stripe. */
+  flagged?(fill: Fill, rasterTint?: boolean): boolean;
+  /** A gamut warning with Proof colors off: colours are the art's own, so
+   *  display rules that differ from the art, like the editor's white-ink
+   *  text, still apply. */
   warningOnly?: boolean;
 }
 

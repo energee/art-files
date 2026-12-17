@@ -79,7 +79,7 @@ do not claim PDF/X compliance.
 
 With a printer profile selected, toggle **Proof colors** beside the view
 controls to compare the original artwork with an on-screen print simulation.
-Toggle **Gamut warning** to mark colours the profile can't closely reproduce
+Toggle **Gamut warning** to stripe colours the profile can't closely reproduce
 in magenta. The HEX picker stripes them too, and offers a close printable
 colour to apply. Neither changes the label or exports, or replaces a press
 proof.

@@ -3008,12 +3008,12 @@ export const DocumentEditor = memo(function DocumentEditor({
                 {t("Proof colors")}
               </button>
               <button type="button" aria-pressed={proof.warning} aria-busy={proof.busy === "warning"}
-                title={t("Highlight colors outside {{profile}} in magenta", { profile: proofProfile.name })}
+                title={t("Highlight colors outside {{profile}} with magenta stripes", { profile: proofProfile.name })}
                 onClick={proof.toggleWarning}
                 className={`ml-2 flex shrink-0 items-center gap-1.5 rounded border border-border ${segmentClass(proof.warning)}`}>
                 <span aria-hidden="true" className={proof.busy === "warning"
                   ? "size-3 animate-spin rounded-full border border-current border-r-transparent"
-                  : "size-3 rounded-sm border border-foreground/25 bg-[#ff00ff]"} />
+                  : "size-3 rounded-sm border border-foreground/25 bg-[repeating-linear-gradient(45deg,#ff00ff_0_2px,transparent_2px_4px)]"} />
                 {t("Gamut warning")}
               </button>
             </>}

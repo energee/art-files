@@ -143,12 +143,10 @@ export const corner = (x: number, y: number): React.CSSProperties => ({
 
 /** Proofed editing follows the art fill regardless of its white-ink
  *  underlay. Without proof, retain the editor's legacy white-plate display;
- *  a warning-only highlight keeps it too, unless it flags the fill. */
+ *  a warning-only highlight keeps it too (DOM text can't draw its stripes). */
 export function inkOf(st: Style, proof?: CanvasAssets["proof"]): string {
-  const art = cssFill(st.fill);
-  const shown = proof?.color(st.fill) ?? art;
-  const plain = !proof || (proof.warningOnly && shown === art);
-  return plain && st.layer === "white" ? "#FFFFFF" : shown;
+  const plain = !proof || proof.warningOnly;
+  return plain && st.layer === "white" ? "#FFFFFF" : proof?.color(st.fill) ?? cssFill(st.fill);
 }
 
 /** Match the canvas's outer stroke: the fill covers the inner half. */

@@ -49,7 +49,10 @@ export interface CanvasAssets {
   /** Display-only, alpha-preserving transforms of the original bitmaps. */
   proofImages?: CanvasAssets["images"];
   /** Display-only art paint conversion; never used by the mask plate. */
-  proof?: Pick<SoftProof, "color" | "warningOnly">;
+  proof?: Pick<SoftProof, "color" | "flagged" | "warningOnly">;
+  /** Gamut warning: per image asset, an alpha mask of its out-of-gamut
+   *  pixels (useSoftProof.ts), striped over the art like flagged inks. */
+  gamutFlags?: Record<string, CanvasImageSource>;
 }
 
 /** Everything a view needs to render label plates from the display list:
@@ -115,10 +118,67 @@ const cssMask = (layer: Style["layer"]) =>
   layer === "metallic" ? L.WHITE_HEX : L.MASK_BLUE_HEX;
 /** An element's paint for the plate — psd/build.ts's paint() and
  *  pdf/build.ts's ink(), in CSS. Art-mode "none" is white, CMYK its RGB
- *  approximation (layout.ts's cssFill); with Proof colors or Gamut warning
- *  on, the art colour comes from `proof` instead (useSoftProof.ts). */
+ *  approximation (layout.ts's cssFill); with Proof colors on, the art colour
+ *  comes from `proof` instead (useSoftProof.ts). Gamut warning stripes are
+ *  drawPlate's Paint, on top. */
 const ink = (mode: Mode, fill: Fill, layer: Style["layer"], proof?: CanvasAssets["proof"]) =>
   mode === "art" ? (proof?.color(fill) ?? L.cssFill(fill)) : cssMask(layer);
+
+/** An element's resolved paint: ink(), or the gamut warning's stripes. */
+type Paint = (fill: Fill, layer: Style["layer"]) => string | CanvasPattern;
+
+// Gamut warning stripes: 45° magenta bands STRIPE device px wide over the
+// art's own colour, so no fill (cmyk(0,100,0,0) is #ff00ff) can pass for
+// the warning. One tile per base colour; "" is transparent, for rasters.
+const STRIPE = 6;
+const stripeTiles = new Map<string, HTMLCanvasElement>();
+function stripeTile(base: string): HTMLCanvasElement {
+  let tile = stripeTiles.get(base);
+  if (tile) return tile;
+  if (stripeTiles.size > 64) stripeTiles.clear(); // ponytail: colours on one label are few
+  tile = document.createElement("canvas");
+  tile.width = tile.height = 2 * STRIPE;
+  const t = tile.getContext("2d")!;
+  if (base) {
+    t.fillStyle = base;
+    t.fillRect(0, 0, tile.width, tile.height);
+  }
+  t.fillStyle = "#ff00ff";
+  for (let y = 0; y < tile.height; y++) for (let x = 0; x < tile.width; x++) {
+    if ((x + y) % tile.width < STRIPE) t.fillRect(x, y, 1, 1);
+  }
+  stripeTiles.set(base, tile);
+  return tile;
+}
+
+/** A stripe pattern for `c` whose bands stay STRIPE device px wide under
+ *  the plate's `scale`. */
+function stripes(c: Ctx, base: string, scale: number): CanvasPattern {
+  const pattern = c.createPattern(stripeTile(base), "repeat")!;
+  pattern.setTransform(new DOMMatrix().scale(1 / scale));
+  return pattern;
+}
+
+/** Stripe the opaque part of `alpha`, drawn at (x, y, w, h) under `c`'s
+ *  current transform, in device space over what's already painted: a
+ *  plate-sized scratch canvas, source-in, no pixel loop. */
+let scratch: HTMLCanvasElement | undefined;
+function stripeOver(c: Ctx, alpha: CanvasImageSource, x: number, y: number, w: number, h: number): void {
+  scratch ??= document.createElement("canvas");
+  scratch.width = c.canvas.width;
+  scratch.height = c.canvas.height;
+  const s = scratch.getContext("2d")!;
+  s.setTransform(c.getTransform());
+  s.drawImage(alpha, x, y, w, h);
+  s.setTransform(1, 0, 0, 1, 0, 0);
+  s.globalCompositeOperation = "source-in";
+  s.fillStyle = s.createPattern(stripeTile(""), "repeat")!;
+  s.fillRect(0, 0, scratch.width, scratch.height);
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.drawImage(scratch, 0, 0);
+  c.restore();
+}
 
 /** A bitmap repainted in `fill`, keeping its alpha — tintRgba's color
  *  overlay done by the compositor (source-in) instead of a pixel loop, so a
@@ -179,6 +239,11 @@ export function drawPlate(
   c.fillStyle = L.WHITE_HEX;
   c.fillRect(0, 0, L.PAGE.w, L.PAGE.h);
   const proof = mode === "art" ? assets.proof : undefined;
+  const flags = mode === "art" ? assets.gamutFlags : undefined;
+  const paint: Paint = (fill, layer) => {
+    const color = ink(mode, fill, layer, proof);
+    return proof?.flagged?.(fill) ? stripes(c, color, scale) : color;
+  };
   const bitmapOf = (asset: string) => assets.images?.[asset] ?? null;
   const proofImages = mode === "art" ? assets.proofImages : undefined;
   const hasMask = plan.some((r) => r.kind === "page" && r.role === "mask" && bitmapOf(r.asset));
@@ -197,7 +262,7 @@ export function drawPlate(
   const ring: Ring = (w) => bridgeOffsets(w, 1 / scale);
 
   for (const r of plan) {
-    if (r.kind === "text") drawText(c, r, mode, fontCss, ring, proof);
+    if (r.kind === "text") drawText(c, r, fontCss, ring, paint);
     else if (r.kind === "paths") {
       c.save();
       c.translate(r.x, r.y);
@@ -211,11 +276,11 @@ export function drawPlate(
       // tips never fold the stroke over itself. Re-measure with strokecap
       // before assuming otherwise.
       if (r.stroke) {
-        c.strokeStyle = ink(mode, r.stroke.fill, r.stroke.layer, proof);
+        c.strokeStyle = paint(r.stroke.fill, r.stroke.layer);
         c.lineWidth = 2 * r.stroke.w;
         for (const p of paths) c.stroke(p);
       }
-      c.fillStyle = ink(mode, r.fill, r.layer, proof);
+      c.fillStyle = paint(r.fill, r.layer);
       for (const p of paths) c.fill(p);
       c.restore();
     } else if (r.kind === "page") {
@@ -237,6 +302,13 @@ export function drawPlate(
         c.drawImage(pageLayer(bmp, r, c.canvas.width, c.canvas.height), 0, 0);
       }
       c.restore();
+      const flagged = flags?.[r.asset];
+      if (flagged) {
+        c.save();
+        c.translate(-L.BLEED_SHIFT, -L.BLEED_SHIFT);
+        stripeOver(c, flagged, r.x, r.y, r.w, r.h);
+        c.restore();
+      }
     } else if (r.kind === "image") {
       // The plan places this rect from a stored aspect alone before its
       // bytes ever loaded, or when it never had any — so a missing bitmap
@@ -252,7 +324,11 @@ export function drawPlate(
       else if (r.tint) bmp = tinted(original as ImageBitmap, proof?.color(r.tint, true) ?? L.cssFill(r.tint), mode);
       else bmp = proofImages?.[r.asset] ?? original;
       c.drawImage(bmp, r.x, r.y, r.w, r.h);
-    } else drawBarcode(c, r, mode, fontCss, ring, proof);
+      // A flagged tint stripes the art's whole footprint; otherwise its
+      // out-of-gamut pixels, if any.
+      const flagged = r.tint ? proof?.flagged?.(r.tint, true) && original : flags?.[r.asset];
+      if (flagged) stripeOver(c, flagged, r.x, r.y, r.w, r.h);
+    } else drawBarcode(c, r, fontCss, ring, paint);
   }
 }
 
@@ -263,7 +339,7 @@ export function drawPlate(
  *  than at each painter. */
 type Ring = (w: number) => { dx: number; dy: number }[];
 
-function drawText(ctx: Ctx, r: PlacedText, mode: Mode, fontCss: string, ring: Ring, proof?: CanvasAssets["proof"]) {
+function drawText(ctx: Ctx, r: PlacedText, fontCss: string, ring: Ring, ink: Paint) {
   ctx.font = `${FACE_WEIGHT[r.face]} ${r.size}px ${r.fontFamily ? labelFontCss(r.fontFamily) : fontCss}`;
   // Tracking in points: under the pt-scaled transform, user-space px ARE
   // points. Canvas letterSpacing also gaps after the final glyph, but that
@@ -295,7 +371,7 @@ function drawText(ctx: Ctx, r: PlacedText, mode: Mode, fontCss: string, ring: Ri
   ctx.translate(r.x, r.y);
   if (r.rotated) ctx.rotate(-Math.PI / 2); // y-down CCW = PDF's degrees(90)
   if (r.stroke) {
-    const strokeInk = ink(mode, r.stroke.fill, r.stroke.layer, proof);
+    const strokeInk = ink(r.stroke.fill, r.stroke.layer);
     // Bridge the cavities first, in the stroke's own ink, then stroke over
     // them: the copies sit inside the true envelope, so the stroke keeps the
     // outer edge.
@@ -304,7 +380,7 @@ function drawText(ctx: Ctx, r: PlacedText, mode: Mode, fontCss: string, ring: Ri
     ctx.lineWidth = 2 * r.stroke.w; // outer half is the w-wide stroke; fill covers the inner
     paint("strokeText");
   }
-  ctx.fillStyle = ink(mode, r.fill, r.layer, proof);
+  ctx.fillStyle = ink(r.fill, r.layer);
   paint("fillText");
   ctx.restore();
   ctx.letterSpacing = "0px";
@@ -312,7 +388,7 @@ function drawText(ctx: Ctx, r: PlacedText, mode: Mode, fontCss: string, ring: Ri
 
 /** Both plates of the barcode — the same paint logic as pdf/build.ts's
  *  drawBarcode, from the same item. */
-function drawBarcode(ctx: Ctx, item: PlacedBarcode, mode: Mode, fontCss: string, ring: Ring, proof?: CanvasAssets["proof"]) {
+function drawBarcode(ctx: Ctx, item: PlacedBarcode, fontCss: string, ring: Ring, ink: Paint) {
   const digit = (
     d: { text: string; x: number; y: number; w: number },
     paint: "fill" | "stroke",
@@ -343,8 +419,8 @@ function drawBarcode(ctx: Ctx, item: PlacedBarcode, mode: Mode, fontCss: string,
   // Same bars and digit glyphs as the PDF. Mask mode only swaps plate
   // colours, so the preview's white-ink shape matches the stroke.
   const bars = item.geo.bars;
-  const strokeInk = ink(mode, item.stroke, item.strokeLayer, proof);
-  const fillInk = ink(mode, item.fill, item.fillLayer, proof);
+  const strokeInk = ink(item.stroke, item.strokeLayer);
+  const fillInk = ink(item.fill, item.fillLayer);
   if (item.S > 0 && item.stroke !== "none") {
     // Halo only: the ink pass below repaints every bar body and digit, so
     // this pass strokes without filling (dead paint otherwise).
