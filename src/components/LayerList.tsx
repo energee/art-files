@@ -7,7 +7,8 @@ import { isMacOS } from "@/keys";
 // bottom rows like any other. Each row: kind icon, name (double-click or the
 // row menu to rename inline), a variant badge when a variant adds or changes
 // the layer (its row dimmed while that variant is off), a lock on a locked
-// row (click to unlock), then the Show eye. The list is for building a
+// row (click to unlock, or hover/focus an unlocked desktop row to lock), then
+// the Show eye. The list is for building a
 // label, so it carries no mark for what the label changed from its master;
 // the Save Master review lists that.
 // Right-click a row for the complete list of layer actions: Rename, Hide,
@@ -27,12 +28,13 @@ import { isMacOS } from "@/keys";
 // variant that owns the layer; spec: "Editing target selector" removed).
 import { gestureIds, modsOf, type SelectMods } from "@/selection";
 import {
-  Barcode, Eye, EyeOff, GripVertical, Image, Wallpaper, Lock, Plus,
+  Barcode, Eye, EyeOff, GripVertical, Image, Wallpaper, Lock, LockOpen, Plus,
   QrCode, Scan, Type, type LucideIcon,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Layer, LayerKind } from "@/model/layers";
 import { rowDraws, type LayerRow } from "@/model/rows";
+import { useRowHovered, type LayerHover } from "./layerHover";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "@/i18n";
 import { COARSE, useMedia } from "@/usePhoneLayout";
@@ -54,6 +56,7 @@ export interface LayerListProps {
    *  to back, the way a layers panel reads. */
   rows: LayerRow[];
   selected: readonly string[];
+  hover?: LayerHover;
   onSelect: (id: string, mods: SelectMods) => void;
   /** Visibility (`enabled`) and canvas lock. Hidden layers never draw
    *  (recorded, undoable — there is no session-only hide); locked layers
@@ -61,6 +64,8 @@ export interface LayerListProps {
   onToggle: (id: string, prop: "enabled" | "locked", value: boolean) => void;
   /** Inline rename committed (trimmed, non-empty, changed). */
   onRename: (id: string, name: string) => void;
+  /** Enter on the sole selected nonimage row opens its value editor. */
+  onEditContent?: (id: string) => void;
   /** Distance through the owning container’s draw order: positive = toward
    *  the front (up the visible list), negative = toward the back. */
   onReorder: (id: string, delta: number) => void;
@@ -141,11 +146,12 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
   /** A finger is the primary pointer: the menu offers Select. */
   touch: boolean;
 } & Pick<LayerListProps,
-  "onSelect" | "onToggle" | "onRename" | "onReorder" | "onRemove" | "onReset" | "selecting" | "onStartSelecting">) {
+  "hover" | "onSelect" | "onToggle" | "onRename" | "onEditContent" | "onReorder" | "onRemove" | "onReset" | "selecting" | "onStartSelecting">) {
   const { t } = useTranslation();
   const hintId = useId();
   const { layer } = row;
   const { id, name } = layer;
+  const hovered = useRowHovered(p.hover, id);
   const Icon = iconFor(layer);
   // Dimmed end to end when the layer isn't drawing: its own power is off, or
   // the variant that adds it is off.
@@ -159,6 +165,7 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
   const hint = invalid ? `${invalid} · ${dragHint}` : dragHint;
   // Page art can't be dragged (hittestLayers skips it), so it offers no lock.
   const page = layer.kind === "image" && (layer.role === "background" || layer.role === "mask");
+  const canEditContent = isSelected && !multi && layer.kind !== "image" && !!p.onEditContent;
   let variantTitle = "";
   if (row.variant) {
     let key = row.variant.enabled ? "Added by the {{name}} variant" : "Added by the {{name}} variant (off)";
@@ -206,12 +213,17 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
     });
   };
 
-  // Keys on the row's name button: Delete/Backspace removes, ⌥↑/⌥↓ = one
-  // reorder step. Gated on the row being selected, so a key never acts on a
-  // row that is merely focused.
+  // Keys act only on the selected name button, never a nested rename field.
+  // Unmodified Enter opens a single nonimage layer's value; the other keys
+  // keep their existing selection-wide remove and reorder behavior.
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (!isSelected) return;
-    if (e.key === "Delete" || e.key === "Backspace") {
+    if (!isSelected || e.target !== e.currentTarget) return;
+    if (e.key === "Enter" && canEditContent && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey
+      && !e.repeat && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      p.onEditContent?.(id);
+    } else if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
       removeSelected();
     } else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
@@ -228,9 +240,9 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
     )}>
       {/* The whole row is the select target and carries the hover/selected
           highlight end to end; every control inside stops propagation so
-          toggling a switch never changes the selection. Enter on the name
-          button fires a click that bubbles here the same way. Right-click or
-          a long-press opens the row menu, and the row selects itself as the
+          toggling a switch never changes the selection. Enter selects a
+          focused row unless it opens the selected layer's value editor.
+          Right-click or a long-press opens the row menu, and the row selects itself as the
           menu opens unless it is already part of the selection. The click a
           long-press's lift sends stops here: it neither selects again nor
           closes the phone's Layers overlay. */}
@@ -242,12 +254,17 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
         }}
       >
         <ContextMenu.Trigger
+          onPointerEnter={(e) => {
+            if (!e.buttons && e.pointerType !== "touch" && !inactive && !page) p.hover?.set(id);
+          }}
+          onPointerLeave={() => p.hover?.set(null)}
           onClick={(e) => {
             if (menuOpen) { e.stopPropagation(); return; }
             p.onSelect(id, p.selecting && !e.shiftKey ? { toggle: true } : modsOf(e));
           }}
           className={cn(
-            "flex cursor-pointer items-center gap-0.5 rounded-md pr-1 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+            "group/layer flex cursor-pointer items-center gap-0.5 rounded-md pr-1 hover:bg-sidebar-foreground/10 hover:text-sidebar-accent-foreground",
+            hovered && !isSelected && "bg-sidebar-foreground/10 text-sidebar-accent-foreground",
             // Selected is a primary tint, not the hover grey: the accent sat at
             // ~1.05:1 on the sidebar, so a selection was invisible once the
             // pointer left it.
@@ -282,7 +299,7 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
             // this capture element, so a span handler never fires (#115).
             onDoubleClick={() => setRenaming(true)}
             onKeyDown={(e) => { dragHandlers.onKeyDown?.(e); if (!e.defaultPrevented) onKeyDown(e); }}
-            aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+            aria-keyshortcuts={canEditContent ? "Enter Alt+ArrowUp Alt+ArrowDown" : "Alt+ArrowUp Alt+ArrowDown"}
             // The title is a mouse tooltip; for an invalid row aria-describedby
             // takes over as the description, so the hidden element below holds
             // the same text and the drag hint is not lost to the reason.
@@ -354,24 +371,31 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
           {invalid && <span id={hintId} className="sr-only">{hint}</span>}
 
           <div className="flex shrink-0 items-center" onClick={stop}>
-            {/* A state mark, not a column of buttons: only a locked row shows
-                it (and gives up the 24px), so the eyes stay in one column.
-                Locking is in the row menu and the inspector. */}
-            {locked && !page && (
-              <button
-                type="button"
-                onClick={() => {
-                  // The button unmounts with the lock, so focus moves to the row first.
-                  itemRef.current?.querySelector<HTMLElement>(NAME_BUTTON)?.focus();
-                  p.onToggle(id, "locked", false);
-                }}
-                aria-label={t("{{name}}: locked", { name })}
-                aria-pressed
-                title={`${t("Unlock on canvas.")} ${t("Locked on canvas: drag, resize and nudge are off. Typed values still apply.")}`}
-                className={cn(control, "text-sidebar-foreground")}
-              >
-                <Lock />
-              </button>
+            {/* Unlocked desktop rows give the name its full width until
+                hover/focus reveals Lock. The eye never moves; a locked row
+                keeps its state mark. Touch keeps Lock in the row menu. */}
+            {!page && (locked || !touch) && (
+              <div className={cn("relative h-[24px] shrink-0 touch:h-tap",
+                locked ? "w-[24px] touch:w-tap" : "w-0 group-hover/layer:w-[24px] group-focus-within/layer:w-[24px]")}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    // Unlock unmounts this button on touch; always keep focus on the row.
+                    itemRef.current?.querySelector<HTMLElement>(NAME_BUTTON)?.focus();
+                    p.onToggle(id, "locked", !locked);
+                  }}
+                  aria-label={t("{{name}}: locked", { name })}
+                  aria-pressed={locked}
+                  title={locked
+                    ? `${t("Unlock on canvas.")} ${t("Locked on canvas: drag, resize and nudge are off. Typed values still apply.")}`
+                    : t("Lock")}
+                  className={cn(control, "absolute right-0 top-0",
+                    locked ? "text-sidebar-foreground"
+                      : "pointer-events-none opacity-0 group-hover/layer:pointer-events-auto group-hover/layer:opacity-100 group-focus-within/layer:pointer-events-auto group-focus-within/layer:opacity-100")}
+                >
+                  {locked ? <Lock /> : <LockOpen />}
+                </button>
+              </div>
             )}
             <button
               type="button"
@@ -591,6 +615,7 @@ function LayerListView(props: LayerListProps): React.JSX.Element {
             <Row
               key={row.layer.id}
               row={row}
+              hover={props.hover}
               isSelected={selected.includes(row.layer.id)}
               multi={selected.length > 1 && selected.includes(row.layer.id)}
               atFront={peersOf(row)[0] === row}
@@ -602,6 +627,7 @@ function LayerListView(props: LayerListProps): React.JSX.Element {
               onSelect={props.onSelect}
               onToggle={props.onToggle}
               onRename={props.onRename}
+              onEditContent={props.onEditContent}
               onReorder={reorder}
               onRemove={props.onRemove}
               onReset={props.onReset}

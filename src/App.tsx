@@ -68,6 +68,7 @@ import {
 import { starterMaster } from "@/model/starterLayers";
 import { SHIPPED_MASTER_ID, hintPath, hintTrusted, labelRelativeHint, masterIndex, newMasterId, rememberMaster, removeFromLibrary, resolveDefaultMaster, resolveLabelMaster, resolveMasterById, saveTargetFor, type MasterSaveTarget, type ResolvedMaster } from "@/masters";
 import { layerBoxes, outsideGuides } from "@/planLayers";
+import { hitBoxesFromLayout, selectionBounds } from "@/hittestLayers";
 import type { Box } from "@/model/place";
 import { makeHiddenPropsEqual, unsaved, type TabMeta } from "@/tabs";
 import { discardCount, dropRecovery, keepRecovery, type RecoveredMaster } from "@/recovery";
@@ -90,9 +91,10 @@ import {
   BLEED_SHIFT, PAGE, setBleed as setLayoutBleed, setOutputDpi,
 } from "@/layout";
 import { LayerList } from "@/components/LayerList";
+import { createLayerHover } from "@/components/layerHover";
 import { useStableCallback } from "@/useStableCallback";
-import { LayerInspector } from "@/components/LayerInspector";
-import { ChoiceBox, TextEditor, tabOutKey } from "@/components/TextEditor";
+import { LayerInspector, type InspectorSection } from "@/components/LayerInspector";
+import { ChoiceBox, TextEditor, tabOutKey, usesRichText } from "@/components/TextEditor";
 import { FileDrop } from "@/components/FileDrop";
 import { MasterPicker, type LibraryEntry } from "@/components/MasterPicker";
 import { AssetDropOverlay } from "@/components/AssetDropOverlay";
@@ -229,7 +231,8 @@ function focusContentField(layerId: string, stillActive: () => boolean) {
     }
     const held = document.activeElement;
     if (held instanceof HTMLElement && held.closest("[data-sonner-toaster]")) held.blur();
-    field.focus();
+    if (field instanceof HTMLButtonElement) field.click();
+    else field.focus();
   };
   requestAnimationFrame(focusWhenMounted);
 }
@@ -539,10 +542,15 @@ export const DocumentEditor = memo(function DocumentEditor({
   // with nothing the selection shares.
   const picked = [...selected].reverse().flatMap((id) => rowById.get(id) ?? []);
   const inspected = picked.find((row) => !isPage(row.layer)) ?? picked[0];
+  // Keep the current task open when switching layers. Deselect to start fresh.
+  const [inspectorSection, setInspectorSection] = useState<InspectorSection | null>(null);
+  if (!inspected && inspectorSection) setInspectorSection(null);
   // The layer being edited in place on the preview, if any (reported by
   // PreviewCompare). While set, planLayers skips it via the render source's
   // skip set so the editor's live DOM text IS the layer — no doubled glyphs.
   const [editSession, setEditSession] = useState<string | null>(null);
+  const [layerHover] = useState(createLayerHover);
+  const [transforming, setTransforming] = useState(false);
   // The header carries no messages; everything reported here is a toast
   // (notify.ts). One that stays true until fixed belongs to the source that
   // raised it (useOwnedToast): its clear() dismisses only its own, so one
@@ -823,7 +831,8 @@ export const DocumentEditor = memo(function DocumentEditor({
   ), [inspected, master, label]);
   /** Per-property reset, targeted by SOURCE rather than by precedence: the
    *  badge says which one it clears and passes it here, so clearing a label
-   *  edit can never silently rewrite a variant in the master file. */
+   *  edit can never silently rewrite a variant in the master file. Always
+   *  open a step, even when resetting immediately after a quick edit. */
   const resetOverride = (path: string, source: "variant" | "label") => {
     if (!inspected) return;
     const id = inspected.layer.id;
@@ -834,7 +843,7 @@ export const DocumentEditor = memo(function DocumentEditor({
       const also = peersOf(id).filter((o) => sharesPath(inspected.layer, o, path)).map((o) => o.layer.id);
       editLabel((l) => also.reduce((next, k) =>
         getPath(next.overrides?.[k], path) === undefined ? next : clearLabelOverride(next, k, path),
-      clearLabelOverride(l, id, path)));
+      clearLabelOverride(l, id, path)), false);
       return;
     }
     edit((d) => {
@@ -844,7 +853,7 @@ export const DocumentEditor = memo(function DocumentEditor({
           m = clearOverride(m, v.id, id, path);
       }
       return { ...d, master: m };
-    });
+    }, false);
   };
 
   // The font gate right here and the preview's asset assembly (below) fail on
@@ -930,6 +939,21 @@ export const DocumentEditor = memo(function DocumentEditor({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+
+  // Enter edits the current value from the canvas. Focused controls (including
+  // a Layers row's own Enter action) always keep their native activation.
+  const editSelected = useStableCallback((e: KeyboardEvent) => {
+    if (!activeRef.current || e.key !== "Enter" || e.repeat || e.defaultPrevented
+      || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.isComposing
+      || e.target !== document.body || dialogOpen() || selected.length !== 1
+      || !inspected || inspected.layer.kind === "image" || editSession) return;
+    e.preventDefault();
+    focusContentField(inspected.layer.id, () => activeRef.current);
+  });
+  useEffect(() => {
+    document.addEventListener("keydown", editSelected);
+    return () => document.removeEventListener("keydown", editSelected);
+  }, [editSelected]);
 
   // Arrow-key nudge for the selection: 1pt a press, 10pt with shift. Inert
   // while typing, like undo and the bare-key commands; registered once and
@@ -2296,6 +2320,19 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  list, while the key listener dispatches off `key`. A ⌘ key here fires
    *  even inside a text field, so never bind one a field needs (A/C/V/X/Z). */
   const twoD = viewMode === "2d";
+  // Plain fields still need the inspector, notably Style's suggestions.
+  // Only the rich text toolbar replaces it while typing.
+  const editingLayer = editSession ? rowById.get(editSession)?.layer : undefined;
+  const richEditing = editingLayer?.kind === "text" && usesRichText(editingLayer);
+  const inspectorHidden = !phone && (transforming || panning || richEditing);
+  const inspectorBox = useMemo(() => {
+    if (phone || !twoD || !drawBoxes || !selected.length || inspectorHidden) return;
+    const layers = previewLayers.filter((l) => selected.includes(l.id));
+    return selectionBounds(hitBoxesFromLayout(layers, drawBoxes));
+    // hitBoxesFromLayout reads the bleed shift set by setLayoutBleed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phone, twoD, drawBoxes, selected, inspectorHidden, previewLayers, render.bleedIn]);
+  const inspectorPage = useStableCallback(() => previewRef.current?.getPageElement() ?? null);
   /** File → Save Master… and the picker's button: the review writes into the
    *  version the picker names, and both say which. */
   const saveLabel = version === null ? t("Save Master…") : t("Save Variant…");
@@ -2555,6 +2592,10 @@ export const DocumentEditor = memo(function DocumentEditor({
     setSelection(next);
     setModeSelection(next);
   });
+  const listEditContent = useStableCallback((id: string) => {
+    if (phone) closeLayers();
+    focusContentField(id, () => activeRef.current);
+  });
   // Show and lock on a selected row act on the whole selection, as its
   // drag, reorder and Delete do.
   const listToggle = useStableCallback((id: string, prop: "enabled" | "locked", value: boolean) => {
@@ -2663,8 +2704,9 @@ export const DocumentEditor = memo(function DocumentEditor({
               onSaveMaster={() => requestMasterSave(false)} saveLabel={saveLabel} templateMoved={templateMoved}
               onForget={forgetLibraryMaster}
               version={version} onVersion={switchVersion} />
-            <LayerList rows={rows} selected={selected}
+            <LayerList rows={rows} selected={selected} hover={active && twoD ? layerHover : undefined}
               onSelect={listSelect}
+              onEditContent={listEditContent}
               onToggle={listToggle}
               onRename={listRename}
               onReorder={listReorder}
@@ -2772,19 +2814,13 @@ export const DocumentEditor = memo(function DocumentEditor({
           narrow && active && inspected && "mb-(--bottom-sheet-height)")}>
           <div
             ref={previewPane}
-            // The inspector sheet is non-modal and portals over the window,
-            // so nothing reflows for it on its own: give the pane a margin
-            // the width of the sheet while it is open and the label — which
-            // is `m-auto` inside — recentres itself in what is left. Keeping
-            // it a MARGIN rather than padding also keeps this element's
-            // rect equal to the visible area, which is what clampView pans
-            // against. Width must match SheetContent's data-[side=right]:w-[300px] below.
-            // When the sheet is at the bottom the section above makes room.
-            // The preview toolbar under the pane carries the same right margin
-            // and transition, or its right end would sit under the sheet.
+            data-slot="preview-pane"
+            data-rulers={showRulers && twoD ? "" : undefined}
+            // Desktop floats over the artwork. Only a landscape phone
+            // reserves space on the right, including in the toolbar below.
             className={cn("relative flex min-h-0 flex-1 touch-none overflow-hidden border-l border-sidebar-border bg-background",
               "transition-[margin] duration-200",
-              active && inspected && !narrow && "mr-[300px]",
+              active && inspected && phone && !narrow && "mr-[300px]",
               panning && "cursor-grabbing")}
             onContextMenu={(e) => viewMode === "2d" && e.preventDefault()}
             // Clicking the pasteboard — the pane around the label sheet —
@@ -2826,7 +2862,7 @@ export const DocumentEditor = memo(function DocumentEditor({
                 containerType: "size",
                 ...(showRulers && { paddingTop: RULER_SIZE, paddingLeft: RULER_SIZE }),
               }}>
-            <PreviewCompare ref={previewRef} unit={unit}
+            <PreviewCompare ref={previewRef} unit={unit} hover={layerHover}
               canvasRender={active && viewMode === "2d" ? canvasSource : null}
               bleedIn={render.bleedIn}
               layers={previewLayers}
@@ -2839,12 +2875,18 @@ export const DocumentEditor = memo(function DocumentEditor({
               // session's final value is learned once, on commit, inside
               // that same undo step.
               onEditUppercase={(id, uppercase, first) => patch(id, { style: { uppercase } }, !first)}
+              fontFamily={family}
+              onEditType={phone ? undefined : (id, change, first) => patch(id, change, !first)}
               onEditText={(id, lines, first) => edit((d) => setContentIn(d, id, lines, false), !first)}
               onEditCommit={(id) => edit((d) => learnValueIn(d, id), true)}
               onDrag={onDrag}
               onResize={onResize}
               onDragCancel={cancelGesture}
               onEditSession={setEditSession}
+              onTransforming={setTransforming}
+              liveView={liveView}
+              onOpenProperties={phone ? undefined : () => setInspectorSection("kind")}
+              onTabOut={tabToLayer}
               onSplit={setSplit}
               bleed={showGuides}
               cornerRadiusPct={render.cornerRadius}
@@ -2904,7 +2946,7 @@ export const DocumentEditor = memo(function DocumentEditor({
               also grows to fit its 44px controls. */}
           <div className={cn("flex h-8 shrink-0 items-center overflow-x-auto border-t border-border bg-sidebar px-2 touch:h-auto",
             phone && "h-auto min-h-8 flex-wrap", "transition-[margin] duration-200",
-            active && inspected && !narrow && "mr-[300px]")}>
+            active && inspected && phone && !narrow && "mr-[300px]")}>
             {/* The "%" sits inside the border so the readout is one control;
                 clicking it focuses the input. */}
             <label className={`flex shrink-0 items-center px-1 py-0.5 focus-within:text-foreground focus-within:ring-2 focus-within:ring-ring ${STATUS_CONTROL}`}>
@@ -2981,8 +3023,7 @@ export const DocumentEditor = memo(function DocumentEditor({
             {active && <div ref={updateStatusHost} className="ml-auto shrink-0 pl-3" />}
           </div>
         </section>
-        {/* Inspector: a shadcn Sheet driven by the selection — on the right,
-            or rising from the bottom under 768px wide — open
+        {/* One selection-driven Sheet: floating on desktop, docked on phones. Open
             while a layer is selected, closed (Esc, the inspector's close button
             or a click on the empty pasteboard) by clearing it. Non-modal and
             overlay-free so the preview and the Layers list stay clickable
@@ -3004,7 +3045,8 @@ export const DocumentEditor = memo(function DocumentEditor({
               else clearSelection();
             } else if (details.reason === "close-press") clearSelection();
           }}>
-          <SheetContent side={narrow ? "bottom" : "right"} showOverlay={false} showCloseButton={false} inert={covered}
+          <SheetContent side={phone ? (narrow ? "bottom" : "right") : "floating"}
+            showOverlay={false} showCloseButton={false} inert={covered || inspectorHidden}
             // Opening follows a selection, so focus stays where the user
             // selected: Base UI's default would land in the rename box and
             // turn Backspace/arrows into text edits instead of delete/nudge.
@@ -3012,19 +3054,16 @@ export const DocumentEditor = memo(function DocumentEditor({
             finalFocus={(closeType) => closeType === "keyboard"}
             // The dialog's name is the layer's, from LayerInspector's name box (#616).
             aria-labelledby={inspected ? `${inspected.layer.id}-name` : undefined}
-            // Sized on the base's own `data-[side=right]:` variant so
-            // tailwind-merge REPLACES its w-3/4 and sm:max-w-sm (24rem, 312px
-            // at the 13px root); an unprefixed w-[300px] lost to both on
-            // specificity and left the sheet at 75% below 640px (#132). The
-            // bottom height (--bottom-sheet-height, which the section above
-            // reserves too) replaces the base's data-[side=bottom]:h-auto the
-            // same way. On a phone z-30 puts the sheet under the Layers
-            // overlay (z-40), which would otherwise open behind it; sideways
-            // too, where a wide saved Layers overlay reaches the right sheet.
-            className={cn("gap-0 overflow-y-auto border-l-0! bg-sidebar p-0 data-[side=right]:w-[300px] data-[side=right]:sm:max-w-none data-[side=bottom]:h-(--bottom-sheet-height)",
-              phone && "z-30")}>
+            className={cn("gap-0 p-0", phone
+              ? "z-30 overflow-y-auto border-l-0! bg-sidebar data-[side=right]:w-[300px] data-[side=right]:sm:max-w-none data-[side=bottom]:h-(--bottom-sheet-height)"
+              : "group/inspector pointer-events-none w-max max-w-screen max-h-dvh bg-transparent shadow-none transition-opacity duration-100 motion-reduce:transition-none",
+              inspectorHidden && "invisible")}>
             {inspected && (
               <LayerInspector key={inspected.layer.id} layer={inspected.layer}
+                anchor={phone ? undefined : {
+                  pane: previewPane, page: inspectorPage, liveView, box: inspectorBox, layerId: inspected.layer.id,
+                  section: inspectorSection, onSection: setInspectorSection,
+                }}
                 unit={unit}
                 more={{ typography: moreTypography, position: morePosition }}
                 onMore={(section) => (section === "typography" ? setMoreTypography : setMorePosition)((open) => !open)}
@@ -3037,10 +3076,13 @@ export const DocumentEditor = memo(function DocumentEditor({
                   const box = rowBoxes()?.get(inspected.layer.id);
                   if (box) patch(inspected.layer.id, bindingPatch(inspected.layer, to, side, box));
                 }}
-                content={<>
-                  {contentFor(inspected.layer)}
-                  {pastDie.has(inspected.layer.id) && <p className="pt-1 text-xs text-destructive-text">{t("Runs past the label edge")}</p>}
-                </>}
+                onEditText={twoD && rowDraws(inspected) && inspected.layer.kind === "text"
+                  && inspected.layer.input !== "code" && !inspected.layer.choices?.length
+                  ? () => !!previewPane.current && !!previewRef.current?.editText(
+                    inspected.layer.id, previewPane.current.getBoundingClientRect())
+                  : undefined}
+                content={contentFor(inspected.layer)}
+                pastDie={pastDie.has(inspected.layer.id)}
                 rasterArt={isRaster(inspected.layer)}
                 fontFamily={family}
                 others={peersOf(inspected.layer.id)}

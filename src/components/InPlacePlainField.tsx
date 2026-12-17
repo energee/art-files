@@ -1,9 +1,9 @@
-// InPlacePlainField.tsx — the IN-PLACE editing session for a number or code
-// text layer, opened by double-clicking it on the preview: one plain box over
+// InPlacePlainField.tsx — the IN-PLACE editor for choice, number and code
+// text layers, opened on the preview: one plain box over
 // the layer's drawn glyphs at label metrics (turned with the text for a
 // rotated layer), with the sidebar's validation error under it. Split out of
 // PreviewCompare.tsx (#433), which owns when a session opens and closes.
-import type { MeasureFace } from "@/plan";
+import { strokeSpec, type MeasureFace } from "@/plan";
 import { useTranslation } from "@/i18n";
 import { facesOf } from "@/planLayers";
 import type { LayerBox } from "@/hittestLayers";
@@ -13,10 +13,10 @@ import { validateLayerInput } from "@/model/fields";
 import { PAGE, trackedWidth } from "@/layout";
 import { FACE_WEIGHT } from "@/fonts";
 import { cn } from "@/lib/utils";
-import { cqh, inkOf, pageBox, SEL_PAD } from "./previewOverlay";
+import { cqh, inkOf, pageBox, SEL_PAD, textStroke } from "./previewOverlay";
+import { tabOutKey } from "./TextEditor";
 
-/** The IN-PLACE session for a number/code layer: the value as typed, flagged
- *  (not stripped) when the sidebar's check rejects it. */
+/** Keep the value as typed and flag it when the sidebar's check rejects it. */
 export function InPlacePlainField(props: {
   layer: TextLayer;
   fontCss: string;
@@ -25,6 +25,7 @@ export function InPlacePlainField(props: {
   /** The canvas's own measure, so a suffix lands where the render puts it. */
   measure: MeasureFace;
   onApply: (lines: TextLine[]) => void;
+  onTabOut: () => boolean;
   /** Ends the session, keeping what was typed: Enter or Escape. */
   onClose: () => void;
   /** Click-away guard (see PreviewCompare's pointerdown capture effect). */
@@ -38,13 +39,17 @@ export function InPlacePlainField(props: {
   const size = layer.size;
   const typed = layer.lines[0]?.text ?? "";
   const ls = st.letterSpacing ?? 0;
-  // A suffixed field (the ABV's unit tail) has to END where its glyphs
-  // end, so the redrawn tail lands where the render will put it: the
-  // same measure the canvas draws with, plus the one trailing gap CSS
-  // letter-spacing adds after the last glyph, plus 2px of caret room.
-  const fieldWidth = layer.suffix
-    ? `calc(${cqh(trackedWidth(measure(typed, size, faces.base, layer.fontFamily), typed, ls) + ls)} + 2px)`
-    : "100%";
+  const stroke = strokeSpec(st);
+  const edge = stroke?.w ?? 0;
+  const uppercase = uppercaseOf(layer);
+  // A native input clips ink at its content edges. Centre the value in
+  // its own advance plus room for the stroke and caret on both sides.
+  // Only remeasure when the box includes a suffix or has a fixed width.
+  let advance = rotated ? b.h : b.w;
+  if (layer.suffix || layer.width !== undefined) {
+    const text = uppercase ? typed.toUpperCase() : typed;
+    advance = trackedWidth(measure(text, size, faces.base, layer.fontFamily), text, ls) + ls;
+  }
   // The sidebar's check: input kept as typed, a bad value flagged.
   const check = typed === "" ? { ok: true } : validateLayerInput(layer, typed);
   const errorId = `${layer.id}-inplace-error`;
@@ -71,6 +76,7 @@ export function InPlacePlainField(props: {
       }}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
+      onKeyDown={tabOutKey(props.onTabOut)}
     >
       {/* The row the field sits on. Unrotated it just fills the box;
           rotated it is the SAME row, sized to the drawn column, centred
@@ -78,33 +84,53 @@ export function InPlacePlainField(props: {
           canvas. */}
       <div
         className="absolute flex items-center"
-        style={rotated ? {
-          left: "50%",
-          top: "50%",
-          width: cqh(b.h),
-          height: cqh(b.w),
-          transform: "translate(-50%, -50%) rotate(-90deg)",
-        } : { inset: 0 }}
+        style={{
+          ...textStroke(stroke),
+          justifyContent: layer.align === "justify" ? "left" : layer.align,
+          ...(rotated ? {
+            left: "50%",
+            top: "50%",
+            width: cqh(b.h),
+            height: cqh(b.w),
+            transform: "translate(-50%, -50%) rotate(-90deg)",
+          } : { inset: SEL_PAD }),
+        }}
       >
         <input
           autoFocus
           value={typed}
-          aria-label={t("Edit {{name}} text", { name: layer.name.toLowerCase() })}
+          inputMode={layer.input === "number" ? "decimal" : undefined}
+          aria-label={t("Edit {{name}} text", { name: (layer.title ?? layer.name).toLowerCase() })}
           aria-invalid={!check.ok || undefined} aria-describedby={check.ok ? undefined : errorId}
           onFocus={(e) => {
+            if (layer.input === "number") return e.currentTarget.select();
             const end = e.currentTarget.value.length;
             e.currentTarget.setSelectionRange(end, end);
           }}
           onChange={(e) => onApply([{ ...st, text: e.target.value }])}
           onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === "Escape") onClose();
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter" || e.key === "Escape") {
+              e.preventDefault(); e.stopPropagation(); onClose();
+            }
+            if (layer.input !== "number" || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+            e.preventDefault();
+            // Keep the native number field's unit step without normalizing
+            // partial decimals (or hiding invalid text) while typing.
+            const n = Number(typed);
+            if (!Number.isFinite(n)) return;
+            const digits = Math.min(100, typed.trim().split(".")[1]?.length ?? 0);
+            const stepped = Number((n + (e.key === "ArrowUp" ? 1 : -1)).toFixed(digits));
+            const next = Math.max(layer.min ?? -Infinity, Math.min(layer.max ?? Infinity, stepped));
+            if (String(next) !== typed) onApply([{ ...st, text: String(next) }]);
           }}
-          className={cn("h-full bg-transparent outline-none caret-sky-400",
-            !layer.suffix && "px-1")}
+          className="min-w-0 shrink-0 bg-transparent text-center outline-none caret-sky-400"
           style={{
-            width: fieldWidth,
-            textAlign: layer.align === "center" ? "center" : layer.align === "right" ? "right" : "left",
-            textTransform: uppercaseOf(layer) ? "uppercase" : undefined,
+            width: `calc(${cqh(advance + 2 * edge)} + 2px)`,
+            height: `calc(100% + ${cqh(2 * edge)})`,
+            // The extra ink must not move the value or its suffix.
+            marginInline: `calc(-${cqh(edge)} - 1px)`,
+            textTransform: uppercase ? "uppercase" : undefined,
           }}
         />
         {layer.suffix && (

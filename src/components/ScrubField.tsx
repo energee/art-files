@@ -11,6 +11,7 @@
 // NumberRoot and UnitInput.
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { MoveHorizontal } from "lucide-react";
 import { NumberField } from "@base-ui/react/number-field";
 import { Label } from "@/components/ui/label";
@@ -78,19 +79,38 @@ export function NumberRoot(props: {
  *  0.353 mm, 4800.25 px), and wider again on a touch screen, where the
  *  value is 16px. `compact` fills the rest of its row instead, for a
  *  FieldPair cell too narrow for either fixed width. */
-export function UnitInput(props: { unit: string; unitTitle?: string; placeholder?: string; compact?: boolean }) {
+export function UnitInput(props: { unit: string; unitTitle?: string; placeholder?: string; compact?: boolean; scrubUnit?: boolean }) {
+  const { t } = useTranslation();
+  const unit = <InputGroupText className="text-[10px]" title={props.unitTitle}>{props.unit}</InputGroupText>;
   const width = props.compact ? "min-w-0 flex-1" : WIDE_UNITS.has(props.unit) ? "w-28 touch:w-32" : "w-24 touch:w-30";
   return (
     <InputGroup className={`h-6 ${width}`}>
       <NumberField.Input
         render={<InputGroupInput className="h-6 text-xs" />}
         placeholder={props.placeholder}
+        // First click replaces the value. Once focused, ordinary clicks and
+        // drag-selection still position the caret. Scrubs start on the unit.
+        onMouseDown={(event) => {
+          const input = event.currentTarget;
+          if (event.button !== 0 || input === document.activeElement || event.shiftKey) return;
+          event.preventDefault();
+          input.focus();
+          input.select();
+        }}
         // NumberField maps Home/End to min/max; here they move the caret, as
         // in every other text field (End on X would throw a layer off-page).
         onKeyDown={(e) => { if (e.key === "Home" || e.key === "End") e.preventBaseUIHandler(); }}
       />
       <InputGroupAddon align="inline-end">
-        <InputGroupText className="text-[10px]" title={props.unitTitle}>{props.unit}</InputGroupText>
+        {props.scrubUnit ? (
+          <NumberField.ScrubArea pixelSensitivity={1} title={t("Drag to change")}
+            className="cursor-ew-resize select-none touch:pointer-events-none">
+            {unit}
+            <NumberField.ScrubAreaCursor className="drop-shadow">
+              <MoveHorizontal className="size-4" aria-hidden="true" />
+            </NumberField.ScrubAreaCursor>
+          </NumberField.ScrubArea>
+        ) : unit}
       </InputGroupAddon>
     </InputGroup>
   );
@@ -133,6 +153,8 @@ export function ScrubField(props: {
   /** The input fills the field's cell instead of its fixed width — set
    *  inside a FieldPair, where two fields share one row. */
   compact?: boolean;
+  /** A toolbar field: keep the accessible label and scrub using the unit. */
+  inline?: boolean;
   /** The reset for an overridden value, drawn just left of the input. */
   badge?: ReactNode;
   onChange: (v: number) => void;
@@ -140,8 +162,8 @@ export function ScrubField(props: {
   const { t } = useTranslation();
   return (
     <NumberRoot {...props} onChange={(v) => { if (v !== null) props.onChange(v); }}
-      className="group/reset flex items-center justify-between gap-2">
-      <NumberField.ScrubArea
+      className={cn("group/reset flex items-center", props.inline ? "w-20 shrink-0" : "justify-between gap-2")}>
+      {props.inline ? <Label htmlFor={props.id} className="sr-only">{props.label}</Label> : <NumberField.ScrubArea
         render={<Label htmlFor={props.id} />}
         title={t("Drag to change")}
         // One step per pixel. At the default 2, NumberField applies only the
@@ -160,10 +182,10 @@ export function ScrubField(props: {
         <NumberField.ScrubAreaCursor className="drop-shadow">
           <MoveHorizontal className="size-4" aria-hidden="true" />
         </NumberField.ScrubAreaCursor>
-      </NumberField.ScrubArea>
-      <span className={`flex items-center gap-1.5 ${props.compact ? "min-w-0 flex-1" : ""}`}>
-        <BadgeSlot badge={props.badge} reserve={props.compact} />
-        <UnitInput unit={props.unit} unitTitle={props.unitTitle} compact={props.compact} />
+      </NumberField.ScrubArea>}
+      <span className={cn("flex items-center gap-1.5", (props.compact || props.inline) && "min-w-0 flex-1")}>
+        <BadgeSlot badge={props.badge} reserve={props.compact && !props.inline} />
+        <UnitInput unit={props.unit} unitTitle={props.unitTitle} compact={props.compact || props.inline} scrubUnit={props.inline} />
       </span>
     </NumberRoot>
   );

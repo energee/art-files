@@ -25,7 +25,7 @@ vi.mock("../src/components/PreviewCompare", async () => {
     SNAP_PT: 6,
     PreviewCompare: (props: PreviewProps & { ref?: import("react").Ref<PreviewCompareHandle> }) => {
       useImperativeHandle(props.ref, () => ({
-        showArt() {}, showMask() {}, getPageElement: () => null,
+        showArt() {}, showMask() {}, editText: () => false, getPageElement: () => null,
         layerGestureArmed: () => probe.armed, cancelLayerGesture: () => probe.cancel!(), endTap() {}, resizeFinger: () => null,
       }));
       probe.renders++; probe.preview = props; return null;

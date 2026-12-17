@@ -207,14 +207,14 @@ it("a third finger on a layer during a pinch moves no layer", async () => {
   expect(canUndo()).toBe(false);
 }, 60_000);
 
-it("a tick pressed during in-place editing leaves no finger behind: one finger still pans", async () => {
+it("in-place editing hides resize targets and a finger off the field still pans", async () => {
   select("description");
   const d = centre("description");
   act(() => { sheet.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: d.x, clientY: d.y })); });
   expect(pane.querySelector('[contenteditable="true"]')).not.toBeNull();
-  const t = tick("1,1");
-  finger(t, "pointerdown", 1, 100, 100);
-  finger(t, "pointerup", 1, 100, 100);
+  expect(tick("1,1")).toBeNull();
+  finger(sheet, "pointerdown", 1, 100, 100);
+  finger(sheet, "pointerup", 1, 100, 100);
   run("zoom-in"); run("zoom-in");
   finger(pane, "pointerdown", 2, 400, BOARD_Y);
   finger(pane, "pointermove", 2, 380, BOARD_Y - 10);
@@ -238,7 +238,10 @@ it("after a finger drag of a layer, a tap on another layer picks it", async () =
   const a = centre("name");
   finger(sheet, "pointerdown", 1, a.x, a.y);
   finger(sheet, "pointermove", 1, a.x + 30, a.y);
+  const inspector = document.querySelector('[data-side="floating"]')!;
+  expect(inspector.closest("[inert]")).not.toBeNull();
   finger(sheet, "pointerup", 1, a.x + 30, a.y); // no click follows a moved touch
+  expect(inspector.closest("[inert]")).toBeNull();
   const d = centre("description");
   tap(sheet, 2, d.x, d.y);
   expect(probe.preview!.selected).toEqual(["description"]);
@@ -461,6 +464,52 @@ const dblclickAt = (id: string) => {
 };
 const anyEditor = () => pane.querySelector('[aria-label^="Edit "][aria-label$=" text"]');
 
+it("the inspector opens the only rich text field on the label, and Tab moves to the next layer", async () => {
+  select("name");
+  const inspector = document.querySelector('[data-slot="sheet-content"]')!;
+  expect(inspector.querySelector("[contenteditable]")).toBeNull();
+  act(() => { inspector.querySelector<HTMLButtonElement>('button[aria-label="Edit name text"]')!.click(); });
+  expect(sheet.querySelector("[contenteditable]")).toBe(document.activeElement);
+  expect(inspector.querySelector("[contenteditable]")).toBeNull();
+  expect(inspector.closest("[inert]")).not.toBeNull();
+  act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })); });
+  await vi.waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Edit description text"));
+  expect(probe.preview!.selected).toEqual(["description"]);
+});
+
+it("keeps the Style picker usable when a second click starts editing on the label", () => {
+  tapAt("styleLine", 1000, sheet, "mouse");
+  const picker = document.querySelector<HTMLInputElement>("#styleLine-content")!;
+  tapAt("styleLine", 2000, sheet, "mouse");
+  const input = editorOf("style") as HTMLInputElement;
+  expect(document.activeElement).toBe(input);
+  expect(picker.closest("[hidden], [inert]")).toBeNull();
+
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Pale");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(picker.value).toBe("Pale");
+  act(() => { picker.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
+  act(() => { picker.focus(); });
+  const choice = document.querySelector<HTMLElement>("#styleLine-content-list [data-choice]")!;
+  act(() => { choice.click(); });
+  expect(layer("styleLine")).toMatchObject({ lines: [{ text: choice.textContent }] });
+  expect(probe.preview!.selected).toEqual(["styleLine"]);
+});
+
+it("a toolbar click over another layer keeps the original layer selected and editable", () => {
+  select("name");
+  dblclickAt("name");
+  const editor = document.activeElement;
+  const { x, y } = centre("description");
+  const bold = document.querySelector<HTMLButtonElement>('[aria-label="Toggle bold"]')!;
+  act(() => { bold.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: x, clientY: y })); });
+  expect(bold.getAttribute("aria-pressed")).toBe("true");
+  expect(probe.preview!.selected).toEqual(["name"]);
+  expect(document.activeElement).toBe(editor);
+});
+
 it("two taps on a text layer within 300ms edit it in place, and the first tap selects", async () => {
   tapAt("name", 1000);
   expect(probe.preview!.selected).toEqual(["name"]);
@@ -486,12 +535,55 @@ it("taps 301ms apart, or on two layers, do not", async () => {
   expect(anyEditor()).toBeNull();
 }, 60_000);
 
-it("two mouse clicks do not; a double-click still does", async () => {
-  tapAt("name", 1000, sheet, "mouse"); tapAt("name", 1100, sheet, "mouse");
+it("keeps the hovered outline during a held mouse press and adds grips on selection", () => {
+  const { x, y } = centre("name");
+  const mouse = (type: string) => act(() => {
+    sheet.dispatchEvent(new PointerEvent(type, {
+      pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0, clientX: x, clientY: y, bubbles: true,
+    }));
+  });
+  mouse("pointermove");
+  const frame = sheet.querySelector('[data-layer-frame="name"]');
+  expect(frame).not.toBeNull();
+  mouse("pointerdown");
+  expect(frame!.isConnected).toBe(true);
+  expect(probe.preview!.selected).toEqual([]);
+  expect(tick("1,1")).toBeNull();
+  mouse("pointerup");
+  expect(frame!.isConnected).toBe(true);
+  mouse("click");
+  expect(probe.preview!.selected).toEqual(["name"]);
+  expect(frame!.querySelectorAll("[data-resize-handle]")).toHaveLength(8);
+});
+
+it("clicks into selected text without a double-click and goes straight from typing to properties", () => {
+  tapAt("name", 1000, sheet, "mouse");
   expect(anyEditor()).toBeNull();
-  dblclickAt("name");
-  expect(editorOf(layer("name").name.toLowerCase())).not.toBeNull();
-}, 60_000);
+  tapAt("name", 2000, sheet, "mouse");
+  expect(editorOf("name")).toBe(document.activeElement);
+  const toolbar = document.querySelector('[aria-label="Finish editing"]')!.parentElement!;
+  act(() => { toolbar.querySelector<HTMLButtonElement>('[aria-label="Layer properties"]')!.click(); });
+  expect(anyEditor()).toBeNull();
+  expect(probe.preview!.selected).toEqual(["name"]);
+  expect(document.querySelector("#name-tracking")!.closest("[hidden]")).toBeNull();
+});
+
+it("Enter edits the selected value and Finish keeps the selection", async () => {
+  select("name");
+  act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  await vi.waitFor(() => expect(editorOf("name")).toBe(document.activeElement));
+  act(() => { document.querySelector<HTMLButtonElement>('[aria-label="Finish editing"]')!.click(); });
+  expect(anyEditor()).toBeNull();
+  expect(probe.preview!.selected).toEqual(["name"]);
+});
+
+it("a modifier click toggles selection without opening the editor", () => {
+  select("name");
+  const { x, y } = centre("name");
+  act(() => { sheet.dispatchEvent(new MouseEvent("click", { clientX: x, clientY: y, metaKey: true, bubbles: true })); });
+  expect(probe.preview!.selected).toEqual([]);
+  expect(anyEditor()).toBeNull();
+});
 
 it("a double-tap the browser aims at a tick of the selected layer still opens it", async () => {
   select("name");
@@ -570,7 +662,7 @@ it("the mousedowns Chrome sends after the opening tap are default-prevented, in 
   finger(field, "pointerup", 1, x, y);
 }, 60_000);
 
-it("a mouse press on another layer during a double-click session closes it, selects that layer, and keeps its mousedown", async () => {
+it("a mouse click while typing goes straight to editing the next layer and keeps its mousedown", async () => {
   dblclickAt("name");
   expect(editorOf(layer("name").name.toLowerCase())).not.toBeNull();
   const { x, y } = centre("description");
@@ -583,9 +675,80 @@ it("a mouse press on another layer during a double-click session closes it, sele
   expect(down.defaultPrevented).toBe(false);
   mouse("pointerup");
   act(() => { sheet.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: x, clientY: y })); });
-  expect(anyEditor()).toBeNull();
+  expect(editorOf("name")).toBeNull();
+  expect(editorOf("description")).toBe(document.activeElement);
   expect(probe.preview!.selected).toEqual(["description"]);
 }, 60_000);
+
+it("a touch tap while typing continues editing the next layer without waiting for a double-tap", () => {
+  select("name");
+  dblclickAt("name");
+  tapAt("description", 2000);
+  expect(editorOf("name")).toBeNull();
+  expect(editorOf("description")).toBe(document.activeElement);
+  expect(probe.preview!.selected).toEqual(["description"]);
+});
+
+it.each(["shiftKey", "metaKey", "ctrlKey", "altKey"] as const)(
+  "a %s click while typing changes selection without starting another editor", (modifier) => {
+    select("name"); dblclickAt("name");
+    const { x, y } = centre("description");
+    const init = { pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0, clientX: x, clientY: y, bubbles: true, [modifier]: true };
+    act(() => { sheet.dispatchEvent(new PointerEvent("pointerdown", init)); });
+    act(() => { sheet.dispatchEvent(new PointerEvent("pointerup", init)); });
+    act(() => { sheet.dispatchEvent(new MouseEvent("click", init)); });
+    expect(anyEditor()).toBeNull();
+  },
+);
+
+it("dragging another layer while typing moves it but never starts an editor", () => {
+  select("name"); dblclickAt("name");
+  const before = structuredClone(layer("description"));
+  tapAt("description", 2000, sheet, "mouse", 30);
+  expect(layer("description")).not.toEqual(before);
+  expect(anyEditor()).toBeNull();
+});
+
+it("dragging across locked text while typing never opens that layer", () => {
+  select("name"); dblclickAt("name");
+  const before = structuredClone(layer("warning"));
+  tapAt("warning", 2000, sheet, "mouse", 30);
+  expect(layer("warning")).toEqual(before);
+  expect(anyEditor()).toBeNull();
+});
+
+it("successive text sessions and a type control change keep separate undo boundaries", () => {
+  const before = structuredClone(layers());
+  select("name"); dblclickAt("name");
+  const type = (name: string, text: string) => act(() => {
+    const field = editorOf(name)!;
+    field.textContent = "";
+    const line = document.createElement("div");
+    line.textContent = text;
+    field.appendChild(line);
+    const sel = window.getSelection()!;
+    sel.selectAllChildren(line);
+    sel.collapseToEnd();
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  type("name", "Aurora");
+  tapAt("description", 2000, sheet, "mouse");
+  type("description", "Crisp and bright");
+  act(() => {
+    const size = document.querySelector<HTMLInputElement>("#inline-description-size")!;
+    size.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(size, "18");
+    size.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  act(() => { document.querySelector<HTMLButtonElement>('[aria-label="Toggle bold"]')!.click(); });
+  act(() => { document.querySelector<HTMLButtonElement>('[aria-label="Finish editing"]')!.click(); });
+  const changedName = structuredClone(layer("name"));
+  run("undo");
+  expect(layer("description")).toEqual(before.find((item) => item.id === "description"));
+  expect(layer("name")).toEqual(changedName);
+  run("undo");
+  expect(layers()).toEqual(before);
+});
 
 it("a pinch with a thumb on a layer and a finger on the pasteboard is no tap", async () => {
   const { x, y } = centre("warning");

@@ -68,6 +68,7 @@ it("typing in the inspector's Text field re-renders none of the Layers list, rul
     await act(async () => {
       (container.querySelector('[data-layer-id="name"] [data-slot="sidebar-menu-button"]') as HTMLButtonElement).click();
     });
+    await act(async () => { document.getElementById("name-content")!.click(); });
     const editor = document.querySelector('[contenteditable="true"]') as HTMLElement;
     expect(editor).not.toBeNull();
     // The first keystroke flips the document's dirty and undo state, which
@@ -114,6 +115,7 @@ it("moving a layer, by drag or by the X field, re-renders no Layers row", async 
     await vi.waitFor(() => expect(preview.canvasRender).not.toBeNull(), { timeout: 30_000 });
     // The first move sets the row's Changed mark, which the list does show.
     await act(async () => { preview.onDrag("name", 10, 0, true); });
+    await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click(); });
     const x = document.querySelector("#name-x") as HTMLInputElement;
     const start = x.value;
     const before = renders.LayerList;

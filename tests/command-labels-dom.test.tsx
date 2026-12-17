@@ -43,6 +43,7 @@ beforeEach(async () => {
   await act(async () => {
     (container.querySelector('[data-layer-id="name"] [data-slot="sidebar-menu-button"]') as HTMLButtonElement).click();
   });
+  await act(async () => { document.getElementById("name-content")!.click(); });
 });
 
 afterEach(async () => {

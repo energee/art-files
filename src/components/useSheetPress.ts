@@ -14,16 +14,19 @@ import type { SnapLines } from "./previewOverlay";
 import { extraFinger, foldTap, isTap, stillPress, type Point, type Tap } from "./touchPress";
 
 export function useSheetPress({
-  pageElement, boxesById, editing, hitOf, startEditing, selected, onPick, onDrag, onResize, onDragCancel,
+  pageElement, boxesById, editing, sessionRef, toolbarRef, endEditing, hitOf, startEditing, selected, onPick, onDrag, onResize, onDragCancel,
 }: {
   /** The sheet: its box turns client pixels into label points. */
   pageElement: RefObject<HTMLDivElement | null>;
   boxesById: Map<string, LayerBox>;
-  /** The layer open in place, if any: presses then neither move nor resize. */
+  /** The layer open in place, if any. Presses inside it keep native editing. */
   editing: string | null;
+  sessionRef: RefObject<HTMLDivElement | null>;
+  toolbarRef: RefObject<HTMLDivElement | null>;
+  endEditing: () => void;
   /** The layer under the event, null for bare sheet, undefined when it can't tell. */
   hitOf: (e: React.MouseEvent) => string | null | undefined;
-  /** Opens a text layer in place (a double-tap or a double-click). */
+  /** Opens a text layer in place on a selected click, double-click or double-tap. */
   startEditing: (e: React.MouseEvent<HTMLDivElement>, id: string) => void;
   selected: readonly string[];
   onPick: (id: string | null, mods: SelectMods) => void;
@@ -53,10 +56,9 @@ export function useSheetPress({
   // (capture on the tick, owned by `pointerId`) so it never competes with
   // the move drag on the wrapper: a tick that takes the press stops its
   // propagation, so the wrapper's move never starts. A press the tick does
-  // not take (during in-place editing, on a locked layer, an extra finger, a
-  // finger on any layer) bubbles on as any other press would. A finger
-  // resizes only past the tap slop; before that a second finger may pinch
-  // (resizeFinger). `last` is the finger's latest point.
+  // not take (an extra finger, a finger on any layer) bubbles on as any
+  // other press would. A finger resizes only past the tap slop; before
+  // that a second finger may pinch (resizeFinger). `last` is its latest point.
   const resize = useRef<{
     id: string; handle: ResizeHandle; pointerId: number; startClientX: number; startClientY: number;
     pxPerPtX: number; pxPerPtY: number; started: boolean; last: Point;
@@ -76,6 +78,11 @@ export function useSheetPress({
   const lastTap = useRef<Tap | null>(null);
   // A tap opened the in-place session, until the next press.
   const tapOpened = useRef(false);
+  // Set only by a real press outside the live field, not by a synthesized
+  // click. A drag, cancel, modifier or extra finger must never open text.
+  const continueEditing = useRef(false);
+  const editPress = useRef<Point | null>(null);
+  const editBlocked = useRef(false);
 
   /** Label points per CSS pixel for the page element, captured once per
    *  gesture (the wrapper's aspect ratio is locked to the page). */
@@ -85,7 +92,7 @@ export function useSheetPress({
   };
 
   function onHandleDown(e: React.PointerEvent<HTMLSpanElement>, id: string, handle: ResizeHandle) {
-    if (extraFinger(e) || e.button !== 0 || editing || boxesById.get(id)?.locked) return;
+    if (extraFinger(e) || e.button !== 0) return;
     // Chrome aims a finger NEAR a tick at the tick, but the event keeps the
     // finger's own position: on any layer it goes on to the sheet, which
     // moves and picks that layer; only on bare stock does it resize.
@@ -129,13 +136,24 @@ export function useSheetPress({
    *  first finger starts a tap unless a session is open (an extra one ends
    *  it: endTap). */
   function onPointerDownCapture(e: React.PointerEvent<HTMLDivElement>) {
+    // React portal events still traverse the sheet's capture handlers.
+    if (e.target instanceof Node && toolbarRef.current?.contains(e.target)
+      || e.target instanceof Element && e.target.closest('[data-slot="inline-font-list"]')) return;
     swallowClick.current = false;
     tapOpened.current = false;
     pressType.current = e.pointerType;
-    if (e.isPrimary) tapFrom.current = e.pointerType === "touch" && !editing ? { x: e.clientX, y: e.clientY } : null;
+    if (!extraFinger(e)) {
+      const native = e.target instanceof Node && !!sessionRef.current?.contains(e.target);
+      editPress.current = { x: e.clientX, y: e.clientY };
+      editBlocked.current = e.button !== 0 || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey;
+      continueEditing.current = !!editing && !native;
+      if (continueEditing.current) endEditing();
+      tapFrom.current = e.pointerType === "touch" && !native ? { x: e.clientX, y: e.clientY } : null;
+    }
   }
   function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    if (extraFinger(e) || e.button !== 0 || editing) return;
+    if (extraFinger(e) || e.button !== 0
+      || e.target instanceof Node && sessionRef.current?.contains(e.target)) return;
     const id = hitOf(e);
     if (!id) return; // bare sheet, or no source to hit-test
     const target = boxesById.get(id);
@@ -148,6 +166,7 @@ export function useSheetPress({
   }
   function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
     const at = { x: e.clientX, y: e.clientY };
+    if (editPress.current && !stillPress(e.pointerType, editPress.current, at)) editBlocked.current = true;
     if (tapFrom.current && !isTap(tapFrom.current, at)) tapFrom.current = null; // past the slop once is no tap
     const d = drag.current;
     if (!d) return;
@@ -172,7 +191,8 @@ export function useSheetPress({
       if (hit !== undefined) onPick(hit, {}); // under the finger, not the click
       const { open, last } = foldTap(lastTap.current, hit ?? null, e.timeStamp);
       lastTap.current = last;
-      if (open && hit) {
+      if ((open || continueEditing.current) && hit && !editBlocked.current
+        && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
         tapOpened.current = true;
         startEditing(e, hit);
       }
@@ -188,13 +208,25 @@ export function useSheetPress({
       return;
     }
     const id = hitOf(e);
-    if (id !== undefined) onPick(id, modsOf(e));
+    if (id === undefined) return;
+    const mods = modsOf(e);
+    // A second deliberate click can put the caret exactly where the user
+    // wants it, even after selecting from Layers. A drag never reaches here.
+    if (id && !editBlocked.current && (continueEditing.current || (selected.length === 1 && selected[0] === id && !editing))
+      && !mods.shift && !mods.toggle && !e.altKey && e.button === 0 && !e.defaultPrevented) {
+      if (continueEditing.current) onPick(id, mods);
+      continueEditing.current = false;
+      startEditing(e, id);
+    } else {
+      onPick(id, mods);
+    }
   }
   // Mouse and pen only: on touch the tap counter (onPointerUp) decides, and
   // Chrome's own dblclick, sent past our slop and window, is ignored. An open
   // session ignores it too: on a desktop the click-away has closed it by then.
   function onDoubleClick(e: React.MouseEvent<HTMLDivElement>) {
-    const id = editing || pressType.current === "touch" ? undefined : hitOf(e);
+    const id = editing || pressType.current === "touch" || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey
+      ? undefined : hitOf(e);
     if (id) startEditing(e, id);
   }
   // The mousedowns Chrome sends after the tap that opened the field would blur it
@@ -206,7 +238,10 @@ export function useSheetPress({
   // layer back, as Escape and a starting pinch do; an ignored extra finger's
   // cancel leaves the first finger's gesture alone.
   function onPointerCancel(e: React.PointerEvent<HTMLDivElement>) {
-    if (!extraFinger(e)) cancelLayerGesture();
+    if (!extraFinger(e)) {
+      editBlocked.current = true;
+      cancelLayerGesture();
+    }
   }
 
   // Held in a ref so cancelLayerGesture keeps one identity: App passes a new
@@ -223,6 +258,7 @@ export function useSheetPress({
     drag.current = null;
     resize.current = null;
     tapFrom.current = null;
+    continueEditing.current = false;
     setSnap({ x: null, y: null, dx: 0, dy: 0 });
     setReadout(null);
     return started;
@@ -248,7 +284,7 @@ export function useSheetPress({
   const gesture = useMemo(() => ({
     layerGestureArmed: () => !!(drag.current || resize.current),
     cancelLayerGesture,
-    endTap: () => { tapFrom.current = null; },
+    endTap: () => { tapFrom.current = null; continueEditing.current = false; editBlocked.current = true; },
     resizeFinger: () => {
       const d = resize.current;
       return d && { pointerId: d.pointerId, ...d.last, started: d.started };

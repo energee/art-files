@@ -1,12 +1,11 @@
-// LayerInspector.tsx — the right-hand inspector for ONE resolved v3 layer
+// LayerInspector.tsx — the floating inspector (phone: sheet) for a resolved layer
 // (spec: docs/superpowers/specs/2026-09-04-master-as-layers-design.md, "UI"
-// and "Relative position"). Sections, top to bottom: header (kind icon,
-// inline rename (commits on Enter or blur, Escape cancels, like the Layers
+// and "Relative position"). Layer actions include inline rename
+// (commits on Enter or blur, Escape cancels, like the Layers
 // row's), Show (the list's eye), Lock (not on page art) and Remove buttons
-// that act on the whole selection, close button, an off-variant note), the
-// parent's content editor (no heading: its caption names it), kind-specific
-// geometry/typography, Position (not on page art), Style, and expandable
-// template field settings.
+// that act on the whole selection, close and expandable template settings.
+// The parent supplies the content editor; the toolbar opens kind-specific
+// geometry/typography, Position and the two ink pickers directly.
 //
 // With several layers selected (`others`) it still shows `layer`, the
 // last-picked one, but only the controls the selection shares: the header
@@ -43,32 +42,31 @@
 // field settings (fill contract, vocabulary) in LayerInspectorTemplate.tsx.
 // Those sections are memoized (#715), so this file hands them stable
 // callbacks; the header and `content` here still render with every edit.
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  Barcode, EqualNot, Eye, EyeOff, Image, Lock, LockOpen, QrCode, Trash2, Type, XIcon, type LucideIcon,
+  Ellipsis, EqualNot, Eye, EyeOff, Lock, LockOpen, Move, SlidersHorizontal, Trash2, Type, XIcon,
 } from "lucide-react";
 import { isMixed, pickPaths, type Peer } from "@/model/multiEdit";
-import type { BindingSide, Layer, LayerKind } from "@/model/layers";
+import type { BindingSide, Layer } from "@/model/layers";
 import type { OverrideBadges as Overridden } from "@/model/edit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SheetClose } from "@/components/ui/sheet";
+import { Toggle } from "@/components/ui/toggle";
+import { InspectorInk } from "./InspectorInk";
+import { cn } from "@/lib/utils";
+import { InspectorQuickTools } from "./InspectorQuickTools";
+import { FloatingInspectorGrip, type InspectorAnchor } from "./FloatingInspectorGrip";
 import {
   Badge, type Ctx, type Patch,
 } from "./LayerInspectorControls";
 import type { LengthUnit } from "@/rulers";
 import {
-  BarcodeGeometry, ImageGeometry, Position, QrGeometry, StyleSection, TextGeometry,
+  BarcodeGeometry, ImageGeometry, Position, QrGeometry, TextGeometry,
 } from "./LayerInspectorSections";
 import { FillContract, Vocabulary } from "./LayerInspectorTemplate";
 import { useTranslation } from "@/i18n";
 import { useStableCallback } from "@/useStableCallback";
-
-/** One icon per kind — the same four the Layers list rows use, so the
- *  header and the row never disagree about what a kind looks like. */
-const KIND_ICONS: Record<LayerKind, LucideIcon> = {
-  text: Type, image: Image, barcode: Barcode, qr: QrCode,
-};
 
 /** Position's badge path groups, for page art that hides Position but may
  *  still carry an override from before (see `stalePosition`). */
@@ -80,7 +78,14 @@ const STALE_POSITION = [
 /** Every section's More rows hidden: the default without view prefs. */
 const COLLAPSED: Ctx["more"] = { typography: false, position: false };
 
+export type InspectorSection = "kind" | "position";
+
 export function LayerInspector(props: {
+  /** Keep the same task open across selections, not the previous layer's drafts. */
+  anchor?: InspectorAnchor & {
+    section: InspectorSection | null;
+    onSection: (section: InspectorSection | null) => void;
+  };
   /** The app's length unit (rulers.ts) for X, Y, gap, width, height, wrap
    *  width, module width, QR size and stroke width; set from the ruler corner or View →
    *  Units, never here. Absent = points. */
@@ -103,6 +108,9 @@ export function LayerInspector(props: {
   /** The kind's content editor (rich text, image drop, code value), built by
    *  the parent and rendered under the header. */
   content?: ReactNode;
+  /** The type icon opens text or a number on the sheet. False if it isn't visible. */
+  onEditText?: () => boolean;
+  pastDie?: boolean;
   /** The master's typeface, display only. */
   fontFamily?: string;
   /** An image layer holding raster art (PNG/JPEG): it always prints on
@@ -162,8 +170,9 @@ export function LayerInspector(props: {
   ), [sets, onReset, peers, set]);
   const overridden = useCallback((paths: readonly string[]) =>
     paths.some((p) => sets.variant.has(p) || sets.label.has(p)), [sets]);
+  const floating = !!props.anchor;
   const ctx: Ctx = {
-    set, badge, unit: props.unit ?? "pt", overridden,
+    set, badge, unit: props.unit ?? "pt", overridden, floating,
     more: props.more ?? COLLAPSED, onMore,
   };
   // The name box commits like the Layers row's rename (LayerList's
@@ -177,19 +186,85 @@ export function LayerInspector(props: {
     if (next && next !== layer.name) set({ name: next });
     setNameDraft(null);
   };
-  const Icon = KIND_ICONS[layer.kind];
+  // The inspector is keyed by layer. If the sheet can't show the text,
+  // keep its alternative field mounted for this selection while typing.
+  const [editHere, setEditHere] = useState(false);
+  const editOnLabel = !multi && !editHere && props.onEditText;
+  const contentId = `${layer.id}-content`;
+  useEffect(() => {
+    if (editHere) document.getElementById(contentId)?.focus();
+  }, [editHere, contentId]);
+  const editLabel = editOnLabel ? t("Edit {{name}} text", { name: (layer.title ?? layer.name).toLowerCase() }) : undefined;
   const page = layer.kind === "image" && (layer.role === "background" || layer.role === "mask");
   const enabled = layer.enabled && props.offVariant === undefined;
   const sameKind = !props.others?.some((o) => o.layer.kind !== layer.kind);
   // Page art hides Position, so a position override left on it needs its own reset.
   const stalePosition = page && STALE_POSITION.some(([paths]) => overridden(paths));
+  const [showActions, setShowActions] = useState(false);
+  const section = page ? null : props.anchor?.section;
+  const geometry = sameKind && !page && (!floating || section === "kind");
+  const position = !page && (!floating || section === "position");
+  const actions = !floating || (showActions && !section);
+  const kindTitle = { text: t("Typography"), image: t("Image"), barcode: t("Barcode"), qr: t("QR") }[layer.kind];
+  const content = props.content !== undefined && !multi && !editOnLabel;
+  const showBody = actions || geometry || position || stalePosition || content || !!props.offVariant || (!multi && props.pastDie);
+  const editButton = editOnLabel && (
+    <Button id={contentId} variant="ghost" size={floating ? "icon-lg" : "icon-sm"} className={cn(!floating && "touch:mr-auto")}
+      aria-label={editLabel} title={editLabel} onClick={() => { if (!editOnLabel()) setEditHere(true); }}>
+      <Type aria-hidden="true" />
+    </Button>
+  );
 
-  return (
-    <div className="space-y-1 px-4 py-3">
-      {/* On a touch screen the four 44px actions leave the name too little
-          room in a 300px sheet: the name takes its own line under them. */}
-      <div className="group/reset flex items-center gap-2 touch:flex-wrap">
-        <Icon className="size-3.5 shrink-0 text-muted-foreground touch:mr-auto" aria-hidden="true" />
+  const toggleSection = (next: InspectorSection) => {
+    setShowActions(false);
+    props.anchor?.onSection(section === next ? null : next);
+  };
+  const toolbar = props.anchor && (
+    <div data-slot="inspector-tools"
+      className="pointer-events-auto flex shrink-0 flex-wrap items-center gap-1 rounded-xl border bg-popover p-1.5 shadow-lg">
+      <FloatingInspectorGrip anchor={props.anchor} />
+      {editButton}
+      {multi && <span className="truncate px-1 text-xs font-medium">
+        {t("{{count}} layer", { count: props.others!.length + 1 })}
+      </span>}
+      {sameKind && !page && (
+        <InspectorQuickTools layer={layer} fontFamily={props.fontFamily} {...ctx} />
+      )}
+      {!page && <InspectorInk layer={layer} rasterArt={props.rasterArt} {...ctx} />}
+      {page && !multi && <span className="truncate px-1 text-xs font-medium">{layer.name}</span>}
+      <div className="ml-auto flex items-center gap-1 border-l pl-1.5">
+        {sameKind && !page && (
+          <Toggle variant="format" size="icon" aria-label={kindTitle} title={kindTitle}
+            aria-expanded={geometry} aria-controls={`${layer.id}-properties`} pressed={geometry}
+            onPressedChange={() => toggleSection("kind")}>
+            <SlidersHorizontal />
+          </Toggle>
+        )}
+        {!page && (
+          <Toggle variant="format" size="icon" aria-label={t("Position")} title={t("Position")}
+            aria-expanded={position} aria-controls={`${layer.id}-position`} pressed={position}
+            onPressedChange={() => toggleSection("position")}>
+            <Move />
+          </Toggle>
+        )}
+        <Toggle variant="format" size="icon" aria-label={t("Layer actions")} title={t("Layer actions")}
+          aria-expanded={actions} aria-controls={`${layer.id}-actions`} pressed={actions}
+          onPressedChange={(open) => {
+            props.anchor?.onSection(null);
+            setShowActions(open);
+          }}>
+          <Ellipsis />
+        </Toggle>
+      </div>
+    </div>
+  );
+
+  // Keep the fields mounted across layout switches so half-typed drafts survive.
+  const body = (
+    <div hidden={!showBody} className={cn("space-y-1 px-4 py-3", floating &&
+      "pointer-events-auto min-h-0 max-h-[50dvh] w-[min(340px,var(--inspector-max-width,90vw))] self-end overflow-y-auto overscroll-contain rounded-xl border bg-popover shadow-lg")}>
+      <div id={`${layer.id}-actions`} hidden={!actions} className="group/reset flex items-center gap-2 touch:flex-wrap">
+        {!floating && editButton}
         {multi ? (
           // A name is one layer's: the count stands in, and names the dialog.
           <h2 id={`${layer.id}-name`} className="flex-1 truncate text-xs font-medium">
@@ -203,6 +278,7 @@ export function LayerInspector(props: {
           value={nameDraft ?? layer.name}
           data-draft={nameDraft !== null ? "" : undefined}
           aria-invalid={(nameDraft !== null && !nameDraft.trim()) || undefined}
+          onFocus={() => setShowActions(true)}
           onChange={(e) => setNameDraft(e.target.value)}
           onBlur={commitName}
           onKeyDown={(e) => {
@@ -245,20 +321,17 @@ export function LayerInspector(props: {
         </p>
       )}
 
-      {props.content !== undefined && !multi && (
-        // No heading: the editor's own caption (Text, Code, Link, Texture…)
-        // names it.
-        <div className="pt-2">{props.content}</div>
+      {content && <div className={cn(actions && "pt-2")}>{props.content}</div>}
+
+      {!multi && props.pastDie && <p className="pt-1 text-xs text-destructive-text">{t("Runs past the label edge")}</p>}
+      {sameKind && !page && (
+        <div id={`${layer.id}-properties`} hidden={!geometry} className={cn(floating && content && "pt-3")}>
+          {layer.kind === "text" && <TextGeometry layer={layer} fontFamily={props.fontFamily} {...ctx} />}
+          {layer.kind === "image" && <ImageGeometry layer={layer} rasterArt={props.rasterArt} {...ctx} />}
+          {layer.kind === "barcode" && <BarcodeGeometry layer={layer} {...ctx} />}
+          {layer.kind === "qr" && <QrGeometry layer={layer} {...ctx} />}
+        </div>
       )}
-
-      {sameKind && layer.kind === "text" && <TextGeometry layer={layer} fontFamily={props.fontFamily} {...ctx} />}
-      {sameKind && layer.kind === "image" && <ImageGeometry layer={layer} rasterArt={props.rasterArt} {...ctx} />}
-      {sameKind && layer.kind === "barcode" && <BarcodeGeometry layer={layer} {...ctx} />}
-      {sameKind && layer.kind === "qr" && <QrGeometry layer={layer} {...ctx} />}
-
-      {/* Page art has no Position: the renderer stretches it over the whole
-          page and ignores x/y (planLayers), so the fields would change nothing.
-          A position override still left on it keeps its reset badges here. */}
       {stalePosition && (
         <div className="group/reset flex items-center justify-between gap-2 pt-2">
           <p className="text-[11px] text-muted-foreground">{t("Unused position override")}</p>
@@ -268,24 +341,29 @@ export function LayerInspector(props: {
           </span>
         </div>
       )}
-      {!page && <Position layer={layer} layerNames={props.layerNames} onUnbind={onUnbind} onBind={props.onBind && onBind} multi={multi} {...ctx} />}
-
-      {/* Nor ink of its own to colour or stroke — the texture IS the colour
-          and the mask IS the plate — so like the old Document layers it
-          carries no Style stack. */}
-      {!page && <StyleSection layer={layer} rasterArt={props.rasterArt} {...ctx} />}
-      {/* A barcode has no `input` to hang a contract off, but its tier list is
-          the same vocabulary a style has. */}
+      {!page && (
+        <div id={`${layer.id}-position`} hidden={!position} className={cn(floating && content && "pt-3")}>
+          <Position layer={layer} layerNames={props.layerNames} onUnbind={onUnbind} onBind={props.onBind && onBind} multi={multi} {...ctx} />
+        </div>
+      )}
+      {!floating && !page && <InspectorInk layer={layer} rasterArt={props.rasterArt} {...ctx} />}
       {!multi && (layer.kind === "text" || layer.kind === "barcode") && (
-        <details className="mt-7">
-          <summary className="cursor-pointer rounded py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <details hidden={!actions} className={floating ? "mt-2" : "mt-7"}>
+          <summary className="cursor-pointer rounded py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/40">
             {t("Template field settings")}
           </summary>
-          <div className="space-y-3 pt-2">
+          <div className="flex flex-col gap-3 pt-2">
             {layer.kind === "text" ? <FillContract layer={layer} {...ctx} /> : <Vocabulary layer={layer} {...ctx} />}
           </div>
         </details>
       )}
+    </div>
+  );
+
+  return (
+    <div className={cn(floating && "flex min-h-0 flex-col gap-2 group-data-[placement=above]/inspector:flex-col-reverse")}>
+      {toolbar}
+      {body}
     </div>
   );
 }

@@ -3,7 +3,18 @@ title: Inspector
 description: Edit a layer's content, type, position and colour, or several layers at once.
 ---
 
-Pick a layer in the list or on the preview and the right-hand inspector opens. The **✕** at the top right, Esc, or a click on the empty pasteboard clears the selection and shuts it. One panel at a time. Esc inside a field or during a drag only cancels that, and Esc in an on-preview text edit finishes it, keeping what you typed; the inspector stays open.
+Pick a layer in the list or on the preview. On desktop, a small toolbar floats beside the selection without resizing the label. For text, **T** edits on the label. Click the size once to replace it, or drag **pt** sideways to adjust it. Alignment, image fit and QR style take one click.
+
+- **Sliders** open Typography, Image, Barcode or QR settings. **Position** (four arrows) opens coordinates, guides and binding. Pick another layer to keep working in the same section.
+- The solid **Fill** circle opens colour, saved swatches and plate settings. The **Stroke** ring shows the outline colour and thickness. A slash means the stroke is off. Hover for the width in your current unit, or click to change the colour, width or plate. The **Metallic** button beside the swatches changes the fill plate directly.
+- Hover or focus a changed control to reveal its reset arrow.
+- **Layer actions** (three dots) holds rename, visibility, lock, remove and template field settings.
+
+On a phone the inspector opens as a sheet with the settings together.
+
+Drag the grip to move the toolbar, or focus the grip and use the arrow keys. Click the grip or press Enter to return it to the selection. The toolbar steps aside while you move, resize or edit a layer on the label.
+
+Esc, a click on the empty pasteboard or **✕** in Layer actions clears the selection and closes the inspector. Esc inside a field or during a drag only cancels that change. Esc while editing on the label finishes the edit and keeps what you typed.
 
 Lengths show in the app's one unit: inches, millimetres, points or pixels, picked in the ruler corner or under View → **Units** (see [Preview](/docs/preview#rulers-and-guides)). It is display only; under the hood it's still PDF points. It converts X, Y, binding gap, width, height, wrap width, barcode module width, QR size and stroke width. Type size and letter spacing stay in points (the typographic unit) and character height in millimetres; hover a field's unit to see why.
 
@@ -21,9 +32,9 @@ A **≠** beside a control means the selected layers differ there; the field sho
 
 Show and lock on a selected row in the Layers list act on the whole selection too, as drag, reorder and Delete do.
 
-## Header
+## Layer actions
 
-Kind icon, the layer's name, then **Show** (the list's eye), **Lock** and **Remove** buttons, so they work with the Layers sidebar hidden (`⌘B`). With several layers selected, each acts on all of them. Page art (texture and mask) has no lock: it can't be dragged anyway.
+Beside the layer's name are **Show** (the list's eye), **Lock** and **Remove**. They work with the Layers sidebar hidden (`⌘B`). With several layers selected, each acts on all of them. Page art (texture and mask) has no lock: it can't be dragged anyway.
 
 The name box renames the way a Layers row does: type, then press Enter or click away to rename (one undo step). Esc puts the old name back. An empty name is never saved; leaving the box empty restores the name.
 
@@ -35,7 +46,7 @@ The **lock** is canvas-only: drag, resize and nudge are off, but values typed he
 
 Sits right under the header, captioned by what it is (Text, Code, Link, Texture…). Depends on the kind:
 
-- **Text.** The WYSIWYG editor ([Editing](/docs/editing)). Number layers (ABV) are a number box that takes plain decimals (`6`, `6.5`, `-1`), not `1e1` or `6.`; blank counts as not filled yet. Code-as-text layers validate like a barcode.
+- **Text and numbers.** In Label, Mask and Compare, the **T** button opens the [on-label editor](/docs/editing) instead of showing a second field. If the layer is out of view, the field opens here instead. Rendered and Can keep the field here. Choice lists (Style) and code boxes stay here in every view. Number layers (ABV) take plain decimals (`6`, `6.5`, `-1`), not `1e1` or `6.`; blank counts as not filled yet. Code-as-text layers validate like a barcode.
 - **Image.** Drop or pick a file. SVG logos take the slot's fill. Rasters print as you authored them.
 - **Barcode.** The code string, plus a choice list if the master offers tiers. A UPC-A can be typed as printed (`0 36000 29145 2` or with hyphens); it is stored as bare digits. A wrong check digit says which digit it should be.
 - **QR.** A **Link** box and a **followed by** picker of text layers (or “nothing”). The selected text is made safe for a link. The Lolev master uses `https://lolev.beer/beer/{name|slug}`; that derived URL is what gets encoded.
@@ -76,21 +87,21 @@ QR: square size, style (square, rounded, dots), and error correction (L, M, Q, H
 
 - **Fill.** Colour picker (screen eyedropper on Chromium), hex field, and **no ink**, except on barcodes and QR. On a text layer it recolours every line at once. Those have to scan. Colours are 3- or 6-digit hex (`#fff` reads as `#ffffff`) or CMYK percentages typed into the same field as `cmyk(15,25,70,5)`. A CMYK colour prints exactly those inks; the preview, the PSD and tinted raster images show an RGB approximation. Picking from the colour picker switches back to hex. Saved swatches keep CMYK colours as CMYK. A hand-edited `.label` or `.master` with a named colour such as `gold` is refused on open, naming the layer.
 - **Metallic.** On knocks out of the white-ink plate (bare stock). Off lays white ink under it — on a text layer, under every line; a line or run given the toolbar's White ink underlay is on white ink either way. Raster images (PNG, JPEG) always print on white ink (a PNG only under its non-transparent pixels), so their Metallic toggle is greyed out and its tooltip says to use an SVG for metallic art. With Fill set to **no ink** the toggle is greyed out: there is nothing to plate.
-- **Stroke.** One reset: beside the switch while the stroke is off, beside its colour while it is on. Optional outer stroke with its own colour, metallic flag, and width in the app's unit (the default is 1.8pt, 0.635mm). The file saves the width in pixels at 600 DPI, so the physical width holds at any export DPI; with the unit on pixels the field counts pixels at the PSD resolution, like every other length. Codes default the halo to white. Everything else defaults a dark keyline. A barcode can also turn on **Solid background**: the stroke colour fills the whole barcode box, quiet zone included, instead of only outlining the bars and digits.
+- **Stroke.** Optional outer stroke with its own colour, metallic flag, and width in the app's unit (the default is 1.8pt, 0.635mm). The file saves the width in pixels at 600 DPI, so the physical width holds at any export DPI; with the unit on pixels the field counts pixels at the PSD resolution, like every other length. Codes default the halo to white. Everything else defaults a dark keyline. A barcode can also turn on **Solid background**: the stroke colour fills the whole barcode box, quiet zone included, instead of only outlining the bars and digits.
 
 ## Resetting a value
 
-A field looks the same whether or not this label changed it. Point at a changed field, or tab into it, and a reset (↶) appears just left of the control; click it to go back to the master's value. On a touch screen, which has no pointer to hover with, the reset always shows beside a changed field, at finger size. Setting the value back by hand does the same. To reset a whole layer, right-click its row in the Layers list (or press and hold it on a touch screen) and choose **Reset to Master**.
+Point at a changed field, or tab into it, and click the reset arrow (↶) to go back to the master's value. For colour or plate settings, open the relevant swatch first. On a touch screen the reset always shows beside a changed field, at finger size. Setting the value back by hand does the same. To reset a whole layer, right-click its row in the Layers list (or press and hold it on a touch screen) and choose **Reset to Master**.
 
 A teal ↶ means an enabled variant sets the property. Clicking it changes the master file, and its tooltip says so. Each reset clears only its own source, so clearing your beer's edit cannot rewrite the shipped variant.
 
 ## Fill contract
 
-**Template field settings**, folded at the foot of a text layer's inspector. This is what someone filling the layer is allowed to put in. It belongs to the master and shows up in Save Master review:
+Open **Layer actions** → **Template field settings** (at the foot of the inspector on a phone). These settings control what someone filling the layer is allowed to put in. They belong to the master and show up in Save Master review:
 
 - Field label (caption above the fill widget). Left blank, the caption names the input: **Number**, **Code**, or **Text**
 - **Input**: Rich text, Number, or Code. Number makes the fill a number box; Code validates it like a barcode, with its **Symbology**
 - **Minimum** and **Maximum** for a Number input (blank means no limit)
 - Choices (a list you can pick from; typing something new is still allowed and is learned once you commit it with Enter or by clicking away, on the canvas as in the sidebar)
-- Placeholder on empty text (on screen only: an empty field prints blank)
+- An empty text layer with a matching placeholder uses the layer name. Rename it once to change both. Choose **Customize placeholder** for a different hint or clear the hint to show nothing. Custom hints such as `#` for ABV stay independent. Empty text prints blank.
 - Suffix after a Number or Code value (`% alc by vol` and friends)

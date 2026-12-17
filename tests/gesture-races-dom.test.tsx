@@ -122,6 +122,7 @@ const title = () => onMeta.mock.lastCall?.[0].title as string;
 /** The inspector's in-place Name edit: a field-keyed edit from outside the gesture. */
 async function rename(name: string) {
   await pick("name");
+  await act(async () => { document.getElementById("name-content")!.click(); });
   const field = document.querySelector('[contenteditable="true"]') as HTMLElement;
   await act(async () => {
     field.innerHTML = `<div>${name}</div>`;

@@ -173,9 +173,13 @@ export function masterChanges(
     if (!was) continue;
     if (was.name !== l.name)
       out.push({ kind: "renamed", layerId: l.id, layerName: l.name, from: was.name, to: l.name });
-    for (const path of changedPaths(was, l))
+    for (const path of changedPaths(was, l)) {
+      // A linked placeholder is part of the rename, not another decision.
+      if (path === "placeholder" && was.kind === "text" && l.kind === "text"
+        && was.placeholder === was.name && l.placeholder === l.name) continue;
       out.push({ kind: "property", layerId: l.id, layerName: l.name, path,
                  from: getPath(was, path), to: getPath(l, path) });
+    }
   }
 
   // The variants live in the same .master file, so an edit inside one is just

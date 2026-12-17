@@ -10,8 +10,8 @@ import type {
 import type { Box } from "./place";
 import { parseMaster } from "./layers";
 import { isImportedFontId, type ImportedFontId } from "../fontCatalog";
-import { isPlain, deepMerge, unsafePath, type DeepPartial } from "./merge";
-import { resolveLayers } from "./resolveLayers";
+import { isPlain, unsafePath, type DeepPartial } from "./merge";
+import { mergeLayer, resolveLayers } from "./resolveLayers";
 import { CENTER_X, GOLD } from "../layout";
 import { KEYLINE } from "../defaults";
 import { DEFAULT_STROKE_LAYER } from "../strokes";
@@ -269,7 +269,7 @@ export function moveLayers(master: Master, ids: readonly string[], id: string, d
  *  content all come through here. A `y` patch replaces a number with a
  *  binding or back; a partial `{ y: { gap } }` keeps the binding's `below`. */
 export function setLayer(master: Master, id: string, patch: LayerPatch): Master {
-  return withLayer(master, id, (l) => deepMerge(l, patch as DeepPartial<Entry>));
+  return withLayer(master, id, (l) => mergeLayer(l, patch));
 }
 
 /** Deletes own keys from the layer's own record (master.layers entry or the
@@ -313,7 +313,7 @@ export function setLayerIn(master: Master, variant: string, id: string, patch: L
   if (!master.layers.some((l) => l.id === id) && !(id in v.layers))
     throw new Error(`Layer "${id}" is not a master layer; setLayer edits a variant-added layer in place`);
   return withVariant(master, variant, (x) =>
-    withEntries(x, { ...x.layers, [id]: deepMerge(x.layers[id] ?? {}, patch as DeepPartial<Entry>) }));
+    withEntries(x, { ...x.layers, [id]: mergeLayer(x.layers[id] ?? {}, patch) }));
 }
 
 /** Variant-targeted inspector edits use the same optional-key clear rule. */
