@@ -120,6 +120,7 @@ const de: Record<keyof typeof en, string> = {
   "Could not preview this printer profile. Showing original colors.": "Vorschau mit diesem Druckprofil nicht möglich. Die Originalfarben werden angezeigt.",
   "Could not read printer profile. Please choose the file again.": "Druckprofil konnte nicht gelesen werden. Wähle die Datei erneut aus.",
   "Unsupported printer profile. Choose a CMYK ICC v2 or v4 file.": "Druckprofil nicht unterstützt. Wähle eine CMYK-ICC-Datei der Version 2 oder 4.",
+  "Printer profile is too large. Choose a file up to 32 MB.": "Druckprofil ist zu groß. Wähle eine Datei bis 32 MB.",
   "Could not save printer profile. Check available storage and try again.": "Druckprofil konnte nicht gespeichert werden. Prüfe den freien Speicherplatz und versuche es erneut.",
   "Use CMYK for PDFs": "CMYK für PDFs verwenden",
   "Original": "Original",

@@ -188,3 +188,23 @@ it("treats picker cancellation as no change and no error", async () => {
   expect(current.printerProfile).toBeUndefined();
   expect(notify.error).not.toHaveBeenCalled();
 });
+
+// Review #858 (PrinterProfileField.tsx:104): an oversize file said "read
+// failed, choose again", which choosing again can't fix.
+it.each(["picker", "file input"] as const)("names the size limit for an oversize profile from the %s", async (path) => {
+  await mount();
+  const big = { name: "Huge.icc", bytes: new Uint8Array(32 * 1024 * 1024 + 1) };
+  if (path === "picker") {
+    vi.mocked(readTarget).mockResolvedValueOnce(big);
+    await click("Import profile…");
+  } else {
+    pickProfile.mockResolvedValue(undefined);
+    await click("Import profile…");
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const file = { name: "Huge.icc", size: big.bytes.length } as File;
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+  }
+  expect(current.printerProfile).toBeUndefined();
+  expect(notify.error).toHaveBeenLastCalledWith("Printer profile is too large. Choose a file up to 32 MB.");
+});

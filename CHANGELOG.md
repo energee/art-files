@@ -44,6 +44,7 @@ that section to the new version (see .agents/release-steward.md).
 - **Switching HEX and CMYK on several layers keeps each layer's colour.** Each selected layer converts its own fill or stroke, and strokes that were off stay off.
 - **Typing cmyk(…) in the HEX box keeps focus.** The cursor moves to the cyan field instead of leaving the field, so Backspace no longer deletes the selected layer.
 - **Printer profiles with padding after the profile now import.** Files that other colour tools accept are no longer rejected, and the PDF embeds just the profile.
+- A printer profile over 32 MB now says it is too large instead of asking you to choose the file again.
 - White-ink text you edit on the label stays white with only Gamut warning on, unless its colour is flagged.
 - **Smaller mask PDFs.** The separate mask no longer carries an unused copy of each image layer's artwork.
 - CMYK export handles large JPEG photos up to about 80 megapixels instead of failing at about 40.

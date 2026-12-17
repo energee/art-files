@@ -119,6 +119,7 @@ const en = {
   "Could not preview this printer profile. Showing original colors.": "Could not preview this printer profile. Showing original colors.",
   "Could not read printer profile. Please choose the file again.": "Could not read printer profile. Please choose the file again.",
   "Unsupported printer profile. Choose a CMYK ICC v2 or v4 file.": "Unsupported printer profile. Choose a CMYK ICC v2 or v4 file.",
+  "Printer profile is too large. Choose a file up to 32 MB.": "Printer profile is too large. Choose a file up to 32 MB.",
   "Could not save printer profile. Check available storage and try again.": "Could not save printer profile. Check available storage and try again.",
   "Use CMYK for PDFs": "Use CMYK for PDFs",
   "Original": "Original",
