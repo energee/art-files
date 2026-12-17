@@ -22,20 +22,22 @@ import { corner, cqh, inkOf, textStroke } from "./previewOverlay";
 import { paneBounds, toolbarPosition } from "./inspectorPlacement";
 import { QuickTypeFields } from "./InspectorQuickTools";
 import type { Patch } from "./LayerInspectorControls";
+import type { CanvasAssets } from "@/canvas/draw";
 
 /** An in-place field's painter for a text layer: plain runs in the layer's
  *  base face, bold runs / header lines in its bold face (facesOf — the same
  *  pair planLayers draws with), white-ink lines white, everything else in
  *  the layer's ink. FACE_WEIGHT is the one face→CSS-weight table measure and
  *  draw already share. Lines and runs inherit wrapping from the field. */
-function paintFor(faces: { base: Face; bold: Face }, st: Style): LinePaint {
+function paintFor(faces: { base: Face; bold: Face }, st: Style, proof?: CanvasAssets["proof"]): LinePaint {
   const plainWeight = String(FACE_WEIGHT[faces.base]);
   const boldWeight = String(FACE_WEIGHT[faces.bold]);
-  const ink = inkOf(st);
+  const ink = inkOf(st, proof);
+  const white = proof ? ink : "#FFFFFF";
   return (el, l) => {
     el.className = "outline-none";
     el.style.fontWeight = l.bold || l.header ? boldWeight : plainWeight;
-    el.style.color = l.white ? "#FFFFFF" : ink;
+    el.style.color = l.white ? white : ink;
   };
 }
 
@@ -57,6 +59,7 @@ export interface RichStart {
 export function InPlaceRichField(props: {
   layer: TextLayer;
   fontCss: string;
+  proof?: CanvasAssets["proof"];
   fontFamily?: string;
   onEditType?: (patch: Patch) => void;
   /** The layer's drawn box, label-space points, BLEED_SHIFT applied. */
@@ -81,12 +84,12 @@ export function InPlaceRichField(props: {
   const leading = (layer.leading ?? 1.2) * size;
   const faces = facesOf(layer);
   const rotated = layer.rotation === 90;
-  // Rebuilt only when the layer's faces or ink change — the field seeds
+  // Rebuilt only when the layer's faces, ink or proof change — the field seeds
   // from it, and every reseed repaints every line and run through it.
   const paint = useMemo(
-    () => paintFor(faces, layer.style),
+    () => paintFor(faces, layer.style, props.proof),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [faces.base, faces.bold, layer.style.fill, layer.style.layer],
+    [faces.base, faces.bold, layer.style.fill, layer.style.layer, props.proof],
   );
   const { rootRef, caret, toggle, toggleHeader, fieldProps, rememberSelection, restoreSelection } = useTextField({
     lines: layer.lines, onChange: onApply, base: layer.style,
@@ -201,7 +204,7 @@ export function InPlaceRichField(props: {
           // Unkerned, like the canvas under it and the PDF (#86, #144).
           fontKerning: "none",
           letterSpacing: cqh(tracking),
-          ...textStroke(strokeSpec(layer.style)),
+          ...textStroke(strokeSpec(layer.style), props.proof),
           textAlign: align,
           // Soft wraps never split a stored paragraph into new TextLines.
           whiteSpace: wrapWidth ? "pre-wrap" : "pre",

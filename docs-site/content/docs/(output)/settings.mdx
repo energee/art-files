@@ -22,6 +22,8 @@ Dates follow the selected app language. Numeric editing keeps its existing decim
 | **PSD resolution** | PSD raster resolution, which also sizes the Pixels length unit (72–1200 DPI, default 600). PDFs keep vector geometry and embed uploaded art at its original resolution. |
 | **Bleed** | Extra around the trim. Geometry for both plates. Ruler zero stays at trim. |
 | **Export as** | **One file** (the default): `⌘E` saves one PDF and `⇧⌘E` one PSD, each with White Ink inside. **Art + mask**: they save art + mask pairs instead, and the single artwork and mask PDFs show in the export menu. |
+| **PDF colors** | **Original** (default) keeps the original colour spaces. **CMYK** converts hex colours, images and textures on all [PDF exports](/docs/export#cmyk). PSDs stay RGB. |
+| **Printer ICC profile** | With **CMYK** selected, import the printer’s `.icc` or `.icm` file. Toggle [Proof colors](/docs/export#previewing-print-colors) in the preview toolbar to compare. Replace the profile for another press or remove it to return to unprofiled conversion. The profile stays on this machine, not in the label. |
 
 ## Can preview
 

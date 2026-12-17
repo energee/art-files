@@ -56,6 +56,24 @@ it("a render change from another window survives this window's next change", asy
   expect(loadRenderSettings()).toMatchObject({ bleedIn: 0.125, cornerRadius: 5 });
 });
 
+it("shares profile selections and removals without losing other render settings", async () => {
+  await act(async () => { root.render(createElement(TabsShell)); });
+  const printerProfile = { id: "printer-a", name: "Press.icc" };
+  await act(async () => {
+    localStorage.setItem("labellab.render", JSON.stringify({ ...DEFAULT_RENDER, cmykPdf: true, printerProfile }));
+    window.dispatchEvent(new StorageEvent("storage", { key: "labellab.render" }));
+  });
+  expect(editor.props.render.printerProfile).toEqual(printerProfile);
+  await act(async () => { editor.props.onRenderChange({ ...editor.props.render, dpi: 600 }); });
+  expect(loadRenderSettings()).toMatchObject({ dpi: 600, cmykPdf: true, printerProfile });
+  await act(async () => {
+    localStorage.setItem("labellab.render", JSON.stringify({ ...editor.props.render, printerProfile: undefined }));
+    window.dispatchEvent(new StorageEvent("storage", { key: "labellab.render" }));
+  });
+  expect(editor.props.render.printerProfile).toBeUndefined();
+  expect(editor.props.render.dpi).toBe(600);
+});
+
 it("a swatch saved in another window survives a save in this one", async () => {
   let shown: string[] = [];
   await act(async () => { root.render(createElement(() => { shown = useSwatches(); return null; })); });

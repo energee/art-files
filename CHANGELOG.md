@@ -6,10 +6,16 @@ that section to the new version (see .agents/release-steward.md).
 
 ## [Unreleased]
 
+### Added
+- **Choose HEX or CMYK** in the fill and stroke pickers. Enter four ink percentages for exact text and vector colours. **Settings → Output → PDF colors → CMYK** also converts images, textures and hex colours while keeping White Ink separate. Leave **Original** selected for existing output.
+- **Use your printer’s ICC profile.** Import a CMYK `.icc` or `.icm` in Output settings to convert RGB artwork for your press and embed the profile in print and artwork PDFs. The separate mask stays unchanged.
+- **Proof colors** in the preview toolbar compares your artwork with a simulation of the selected printer profile. It leaves the label, White Ink mask and exports unchanged.
+- **Gamut warnings** in the HEX picker stripe colours the selected printer profile cannot closely reproduce. You can still choose any colour.
+
 ### Changed
 - **Icons drawn for label printing.** The white ink toggle, the Metallic mask and Background rows, and the one-can and four-pack buttons have their own icons, and every icon is drawn with a lighter line. On the recovery bar, Discard is a trash button (hover for its name) and Restore is green.
 - In **Position**, hover a guide to preview the nearest edge or centre under your pointer. Click to anchor, choose another alignment icon, or fine-tune with the arrow keys after anchoring. Custom guides save with the layers anchored to them. Moving a guide moves those layers together; removing it leaves them in place.
-- **The desktop inspector floats beside the selected layer.** The stroke ring previews outline thickness; hover to read its width. The fill and stroke pickers fit their colour sliders inside the popup and include plate settings. The metallic button switches the fill plate in one click. Open Position or layer settings directly. Hover over a changed setting to reset it or a layer row to lock it. The toolbar follows your selection without shrinking the preview.
+- **The desktop inspector floats beside the selected layer.** The stroke ring previews outline thickness; hover to read its width. Fill and stroke pickers put the colour field and hue slider first, with a live colour preview and saved swatches above the print settings. The metallic button switches the fill plate in one click. Open Position or layer settings directly. Hover over a changed setting to reset it or a layer row to lock it. The toolbar follows your selection without shrinking the preview.
 - Click the **layer name** beside the sliders to rename, hide, lock or remove a layer and edit its settings. **Position** keeps coordinates, guides, rotation and binding together. Visibility and lock changes no longer add reset arrows.
 - **Edit text and numbers directly on the label.** In Label, Mask and Compare, click selected text again or press Enter on the canvas or selected layer row. Change font and size while typing, then click another text layer to continue there. Numbers select just the value, leaving the suffix intact. Code and choice fields remain available in the inspector.
 - **Find a layer without selecting it.** Hover over a row to outline the layer on the label, or point at the artwork to highlight the matching row. The same neutral outline stays in place as you click, with resize handles that stay centered and the same size at every zoom.

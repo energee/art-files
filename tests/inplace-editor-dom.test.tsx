@@ -8,6 +8,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PreviewCompare } from "../src/components/PreviewCompare";
 import { paneBounds, toolbarPosition } from "../src/components/inspectorPlacement";
+import { inkOf, textStroke } from "../src/components/previewOverlay";
+import { strokeSpec } from "../src/plan";
 import type { CanvasRenderSource } from "../src/canvas/draw";
 import { PAGE } from "../src/layout";
 import type { Layer, TextLine } from "../src/model/layers";
@@ -38,6 +40,7 @@ const rect = { x: 0, y: 0, left: 0, top: 0, right: W, bottom: H, width: W, heigh
  *  `editLayerOf` stands in for App's shownLayer (what the label holds). */
 function openEditor(id: string, opts: {
   layers?: Layer[]; editLayerOf?: (l: Layer) => Layer;
+  drawAssets?: CanvasRenderSource["drawAssets"];
   onEditText?: (id: string, lines: TextLine[], first: boolean) => void;
   onEditCommit?: (id: string) => void;
   onTabOut?: (id: string) => boolean;
@@ -45,7 +48,7 @@ function openEditor(id: string, opts: {
 } = {}) {
   const layers = opts.layers ?? lolevLayers();
   const source: CanvasRenderSource = {
-    m: measure, planAssets, drawAssets: {} as CanvasRenderSource["drawAssets"], skip: new Set<string>(), fontCss: "Test",
+    m: measure, planAssets, drawAssets: opts.drawAssets ?? {}, skip: new Set<string>(), fontCss: "Test",
   };
   const noop = () => {};
   const snap = () => ({ x: null, y: null, dx: 0, dy: 0 });
@@ -73,6 +76,46 @@ function openEditor(id: string, opts: {
   });
   return render;
 }
+
+describe("in-place soft proof", () => {
+  it("proofs editing fills and outer strokes independently of their white-ink assignments", () => {
+    const style = { fill: "#F3CD80", layer: "white", stroke: "#112233", strokeLayer: "white" } as const;
+    const proof = { color: vi.fn((fill: unknown) => fill === style.fill ? "#123456" : "#654321") };
+    expect(inkOf(style, proof)).toBe("#123456");
+    expect(textStroke(strokeSpec(style), proof)?.WebkitTextStroke).toContain("#654321");
+    expect(inkOf(style)).toBe("#FFFFFF");
+    expect(textStroke(strokeSpec(style))?.WebkitTextStroke).toContain("#112233");
+  });
+
+  it("repaints rich runs when the active proof changes, including white-underlay runs", () => {
+    const proof = { color: vi.fn(() => "#123456") };
+    const drawAssets: CanvasRenderSource["drawAssets"] = { proof };
+    const layers = lolevLayers().map((layer) => layer.id === "name" && layer.kind === "text"
+      ? { ...layer, lines: [{ ...layer.lines[0], text: "Aurora _White_" }] } : layer);
+    const render = openEditor("name", { layers, drawAssets });
+    const field = container.querySelector<HTMLElement>("[contenteditable]")!;
+    expect(field.firstElementChild!.getAttribute("style")).toContain("color: #123456");
+    expect(field.querySelector<HTMLElement>('span[data-white="true"]')!.style.color).toBe("#123456");
+    drawAssets.proof = { color: vi.fn(() => "#654321") };
+    render(layers);
+    expect(field.firstElementChild!.getAttribute("style")).toContain("color: #654321");
+  });
+
+  it("proofs plain field artwork but leaves its document fill intact", () => {
+    const proof = { color: vi.fn(() => "#123456") };
+    const onEditText = vi.fn();
+    const layers = lolevLayers();
+    const storedFill = layers.filter((layer) => layer.kind === "text").find((layer) => layer.id === "styleLine")!.style.fill;
+    openEditor("styleLine", { layers, drawAssets: { proof }, onEditText });
+    const input = container.querySelector<HTMLInputElement>('[aria-label="Edit style text"]')!;
+    expect(input.parentElement!.parentElement!.style.color).toBe("#123456");
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Lager");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(onEditText.mock.lastCall?.[1][0].fill).toBe(storedFill);
+  });
+});
 
 describe("rich session type controls", () => {
   const withName = (layer: Layer) => layer.kind === "text"

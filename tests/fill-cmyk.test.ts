@@ -21,6 +21,11 @@ describe("parseFill / normalizeFill", () => {
     expect(normalizeFill(fill!)).toBe(fill);
   });
 
+  it("keeps fractional ink percentages readable after normalization", () => {
+    const fill = normalizeFill("cmyk(0.0000001,0,0,25.5)");
+    expect(parseFill(fill!).cmyk).toEqual([1e-7, 0, 0, 25.5]);
+  });
+
   it("keeps hex fills as they were, with no CMYK", () => {
     expect(normalizeFill("#FFF")).toBe("#ffffff");
     expect(parseFill("#D0B070")).toEqual({ rgb: { r: 208 / 255, g: 176 / 255, b: 112 / 255 } });

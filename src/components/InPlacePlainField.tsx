@@ -15,11 +15,13 @@ import { FACE_WEIGHT } from "@/fonts";
 import { cn } from "@/lib/utils";
 import { cqh, inkOf, pageBox, SEL_PAD, textStroke } from "./previewOverlay";
 import { tabOutKey } from "./TextEditor";
+import type { CanvasAssets } from "@/canvas/draw";
 
 /** Keep the value as typed and flag it when the sidebar's check rejects it. */
 export function InPlacePlainField(props: {
   layer: TextLayer;
   fontCss: string;
+  proof?: CanvasAssets["proof"];
   /** The layer's drawn box, label-space points, BLEED_SHIFT applied. */
   box: LayerBox;
   /** The canvas's own measure, so a suffix lands where the render puts it. */
@@ -72,7 +74,7 @@ export function InPlacePlainField(props: {
         // preflight's `font: inherit` (#144).
         fontKerning: "none",
         letterSpacing: cqh(ls),
-        color: inkOf(st),
+        color: inkOf(st, props.proof),
       }}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
@@ -85,7 +87,7 @@ export function InPlacePlainField(props: {
       <div
         className="absolute flex items-center"
         style={{
-          ...textStroke(stroke),
+          ...textStroke(stroke, props.proof),
           justifyContent: layer.align === "justify" ? "left" : layer.align,
           ...(rotated ? {
             left: "50%",

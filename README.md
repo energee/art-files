@@ -68,13 +68,17 @@ texture/mask/config argv, kept for golden re-baselines, is in
 
 ## CMYK for the printer
 
-PDF exports do not embed an output ICC profile or claim PDF/X compliance.
-Colour-profile embedding is deferred under
-[#675](https://github.com/energee/art-files/issues/675); the sRGB source
-profile is retained in `color-profiles/sRGB-v2-magic.icc` for later use.
-A fill typed as `cmyk(c,m,y,k)` writes those exact CMYK percentages.
-For a CMYK-only printer, `tools/to-cmyk.sh LUPULA.pdf` (Ghostscript)
-still converts an export.
+Choose **CMYK** in the fill or stroke picker to specify exact ink percentages.
+In **Settings → Output → PDF colors → CMYK**, use **Import profile…** to
+convert sRGB artwork with the printer's CMYK ICC v2/v4 profile and embed it
+as the output intent in print and art PDFs. The separate mask is not colour
+managed. With no profile, CMYK conversion is unprofiled. **Original** (the
+default) bypasses conversion. Both preserve the White Ink spot. These PDFs
+do not claim PDF/X compliance.
+
+With a printer profile selected, toggle **Proof colors** beside the view
+controls to compare the original artwork with an on-screen print simulation.
+The preview doesn't change the label or exports, or replace a press proof.
 
 ## Layout
 

@@ -220,6 +220,13 @@ export function parseHexFill(fill: `#${string}` | "none"): { r: number; g: numbe
 const PCT = String.raw`\s*(\d{1,3}(?:\.\d+)?)\s*`;
 const CMYK = new RegExp(`^cmyk\\(${PCT},${PCT},${PCT},${PCT}\\)$`, "i");
 
+/** Keep small percentages in the decimal syntax accepted by the file format. */
+export function formatInk(value: number): string {
+  return value > 0 && value < 1e-6
+    ? value.toLocaleString("en-US", { useGrouping: false, maximumSignificantDigits: 21 })
+    : String(value);
+}
+
 /** A typed or stored colour in its canonical form: "#rrggbb" (see
  *  normalizeHex) or "cmyk(c,m,y,k)" with each ink a 0-100 percentage and no
  *  spaces; undefined when it is neither. */
@@ -227,7 +234,7 @@ export function normalizeFill(value: string): Fill | undefined {
   const m = CMYK.exec(value.trim());
   if (!m) return normalizeHex(value);
   const inks = m.slice(1).map(Number);
-  return inks.every((v) => v <= 100) ? `cmyk(${inks.join(",")})` : undefined;
+  return inks.every((v) => v <= 100) ? `cmyk(${inks.map(formatInk).join(",")})` : undefined;
 }
 
 /** Parse any Fill. `rgb` (0-1) is what the screen, the PSD and tinted
@@ -243,6 +250,14 @@ export function parseFill(fill: Fill): { rgb: { r: number; g: number; b: number 
     rgb: { r: (1 - c / 100) * w, g: (1 - mg / 100) * w, b: (1 - y / 100) * w },
     cmyk: [c, mg, y, k],
   };
+}
+
+/** Inverse of the unprofiled screen approximation above. Use the maximum
+ *  black component so neutral colours print on the K plate alone. */
+export function rgbToCmyk({ r, g, b }: { r: number; g: number; b: number }): [number, number, number, number] {
+  const peak = Math.max(r, g, b);
+  if (peak === 0) return [0, 0, 0, 100];
+  return [(1 - r / peak) * 100, (1 - g / peak) * 100, (1 - b / peak) * 100, (1 - peak) * 100];
 }
 
 /** A Fill as a CSS "#rrggbb" for the canvas, picker and swatches: "none"

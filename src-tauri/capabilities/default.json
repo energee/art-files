@@ -29,7 +29,9 @@
       "identifier": "fs:allow-read-file",
       "allow": [
         { "path": "**/*.[tT][tT][fF]" },
-        { "path": "**/*.[oO][tT][fF]" }
+        { "path": "**/*.[oO][tT][fF]" },
+        { "path": "**/*.[iI][cC][cC]" },
+        { "path": "**/*.[iI][cC][mM]" }
       ]
     },
     {

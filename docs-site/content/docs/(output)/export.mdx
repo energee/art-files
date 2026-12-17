@@ -81,10 +81,25 @@ With two-file export on, the mask PSD carries the white ink instead. It mirrors 
 
 ## CMYK
 
-PDF exports do not embed an output ICC profile or claim PDF/X compliance. Colour-profile embedding is deferred under [issue #675](https://github.com/energee/art-files/issues/675); CMYK fills and the White Ink spot separation remain available.
+Turn on **File → Export → Use CMYK for PDFs** before exporting. This is the same choice as **Settings → Output → PDF colors**. It applies to the combined print PDF, both files of a pair and individual plates. It doesn't change your label or PSD.
 
-Hex colours print as RGB (neutral greys and black as gray, so they stay on the black plate). A fill typed as `cmyk(c,m,y,k)` (see [Colour](/docs/inspector#colour)) writes those exact CMYK percentages. Images and textures stay RGB. **White Ink** is a separate spot colour.
+- **Original** (default) keeps hex colours in RGB, neutral greys and black in grayscale, and images and textures in RGB.
+- **CMYK** converts hex colours, images and textures to process inks. Neutral text and vector shapes use only the black plate.
 
-`tools/to-cmyk.sh` still converts an export to CMYK with Ghostscript's generic profile, for a printer that takes CMYK only.
+Both modes preserve [CMYK fills and strokes](/docs/inspector#colour) on text and vectors exactly. **White Ink** remains a separate spot colour in the combined PDF.
+
+### Using a printer profile
+
+In **Settings → Output**, select **CMYK**, then **Import profile…**. Choose the printer’s CMYK output profile (`.icc` or `.icm`, ICC v2 or v4, up to 32 MiB). Use the profile for the intended press and stock, not a monitor profile. The app keeps a local copy for future exports. **Original** bypasses the profile without removing it.
+
+The print and artwork PDFs treat RGB artwork as sRGB, convert it using relative colorimetric rendering with black point compensation, and embed the chosen profile as the output intent. The separate mask PDF describes ink coverage and does not use the printer profile.
+
+Without a profile, CMYK uses a generic conversion and embeds no output intent. If a selected profile becomes unavailable, reimport it or choose **Remove profile** before exporting. An embedded profile does not certify a PDF as PDF/X. Ask the printer to check the separations and proof.
 
 Conversion is not scan certification: verify exact QR and barcode payloads on the converted artwork and on the printer's proof/stock. The Lolev master's dots QR uses error correction Q; changing approved QR artwork still requires printed-label scan approval.
+
+### Previewing print colors
+
+With CMYK and a printer profile selected, toggle **Proof colors** beside the view buttons. Turn it off to compare with the original. This affects the artwork in Label, Rendered and Can views, including the artwork side of Compare. The White Ink mask, saved label and exports do not change.
+
+For a colour check, use **Label** on a calibrated display. The preview maps the printer’s process inks back to sRGB. Raster artwork uses the browser’s decoded preview, so native CMYK JPEGs may differ from the original ink values preserved in a PDF. Screen colours cannot reproduce every printable colour, metallic sheen or stock. Use a physical proof for approval.

@@ -10,6 +10,7 @@ import type { ResizeHandle } from "@/model/edit";
 import { ART, cssFill, PAGE } from "@/layout";
 import type { StrokeSpec } from "@/plan";
 import type { Style } from "@/types";
+import type { CanvasAssets } from "@/canvas/draw";
 
 /** The eight selection ticks, which double as resize handles. hx/hy name
  *  the grabbed edge (-1 left/top, 0 not grabbed, 1 right/bottom); position
@@ -140,17 +141,16 @@ export const corner = (x: number, y: number): React.CSSProperties => ({
   top: `${(y / PAGE.h) * 100}%`,
 });
 
-/** What a style paints as on screen: white-plate text renders white,
- *  anything else shows its fill (flat — the metallic sheen is the print's,
- *  not the screen's). */
-export const inkOf = (st: Style) =>
-  (st.layer === "white" ? "#FFFFFF" : cssFill(st.fill));
+/** Proofed editing follows the art fill regardless of its white-ink
+ *  underlay. Without proof, retain the editor's legacy white-plate display. */
+export const inkOf = (st: Style, proof?: CanvasAssets["proof"]) =>
+  proof?.color(st.fill) ?? (st.layer === "white" ? "#FFFFFF" : cssFill(st.fill));
 
 /** Match the canvas's outer stroke: the fill covers the inner half. */
-export function textStroke(stroke: StrokeSpec | null): React.CSSProperties | undefined {
+export function textStroke(stroke: StrokeSpec | null, proof?: CanvasAssets["proof"]): React.CSSProperties | undefined {
   if (!stroke) return;
   return {
-    WebkitTextStroke: `${cqh(2 * stroke.w)} ${cssFill(stroke.fill)}`,
+    WebkitTextStroke: `${cqh(2 * stroke.w)} ${proof?.color(stroke.fill) ?? cssFill(stroke.fill)}`,
     paintOrder: "stroke fill",
   };
 }

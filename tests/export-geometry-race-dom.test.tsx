@@ -10,11 +10,16 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { PDFDocument, PDFImage } from "pdf-lib";
+import { PDFDocument, PDFImage, PDFName } from "pdf-lib";
+import { IDBFactory } from "fake-indexeddb";
+import { savePrinterProfile } from "../src/printerProfiles";
+import { printerProfile } from "./icc-fixture";
 import { readPsd } from "ag-psd";
 import * as L from "../src/layout";
 import { PAGE_ART_ID, type Layer } from "../src/model/layers";
 import { notify } from "../src/notify";
+import { setCmykPdf } from "../src/settings";
+import { contentStreamText, laurelCustom, lolevLayers, onePxPng } from "./fixtures";
 
 const race = vi.hoisted(() => ({
   /** Where this test moves the geometry: a hook name below. */
@@ -66,7 +71,6 @@ vi.mock("../src/psd/offThread", async (real) => {
 });
 
 const { useExport } = await import("../src/useExport");
-const { laurelCustom, lolevLayers, onePxPng } = await import("./fixtures");
 
 /** A raster art layer, so a build embeds it and awaits its footprint. */
 const STYLE = lolevLayers()[0].style;
@@ -129,6 +133,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   L.setBleed(L.SHIPPED_BLEED_IN);
   L.setOutputDpi(L.DESIGN_DPI);
+  setCmykPdf(false);
 });
 
 /** Everything `run` saved, starting at START with the race armed at `at`. */
@@ -191,6 +196,47 @@ it("a PSD started from a hidden tab carries the live geometry to its worker (#69
   expect(race.jobs).toEqual([START]);
   expect(psdSize(bytes)).toEqual(startDoc);
 }, 30_000);
+
+it("keeps both PDF plates in the starting color mode when Settings changes during font loading", async () => {
+  const success = vi.spyOn(notify, "success");
+  setCmykPdf(true);
+  race.move = () => setCmykPdf(false);
+  const pair = await exported(() => api.buildFull({}, "pair"), "fonts");
+  expect(pair).toHaveLength(2);
+  for (const pdf of pair) {
+    const stream = await contentStreamText(pdf);
+    expect(stream).toMatch(/ k\b/);
+    expect(stream).not.toMatch(/ (rg|RG)\b/);
+  }
+  expect(success).not.toHaveBeenCalled();
+  const [original] = await exported(() => api.exportPdfPlate("art"));
+  expect(await contentStreamText(original)).toMatch(/ rg\b/);
+});
+
+it("keeps the starting print profile on the art plate only, even if disabled during export", async () => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  const selection = await savePrinterProfile(printerProfile());
+  setCmykPdf(true, selection);
+  race.move = () => setCmykPdf(true);
+  const [art, mask] = await exported(() => api.buildFull({}, "pair"), "fonts");
+  const intent = PDFName.of("OutputIntents");
+  expect((await PDFDocument.load(art)).catalog.has(intent)).toBe(true);
+  expect((await PDFDocument.load(mask)).catalog.has(intent)).toBe(false);
+  const [next] = await exported(() => api.buildFull());
+  expect((await PDFDocument.load(next)).catalog.has(intent)).toBe(false);
+});
+
+it("never saves unprofiled artwork in place of a missing printer profile", async () => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  setCmykPdf(true, { id: "missing", name: "press.icc" });
+  const failed = vi.spyOn(notify, "error");
+  await act(async () => { await api.buildFull(); });
+  expect(failed).toHaveBeenCalledOnce();
+  expect(race.saved).toEqual([]);
+  failed.mockRestore();
+  const [mask] = await exported(() => api.exportPdfPlate("mask"));
+  expect((await PDFDocument.load(mask)).catalog.has(PDFName.of("OutputIntents"))).toBe(false);
+});
 
 it("a geometry change during an export withholds Saved, like an edit (#400)", async () => {
   const success = vi.spyOn(notify, "success");

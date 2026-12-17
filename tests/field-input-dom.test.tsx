@@ -35,7 +35,7 @@ function mountColor() {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host); const change = vi.fn();
   act(() => root.render(createElement(ColorField, { label: "Fill", value: "#000000", onChange: change })));
-  const input = host.querySelector("input")!;
+  const input = host.querySelector<HTMLInputElement>('[aria-label="Fill color"]')!;
   return { input, change, done: () => { act(() => root.unmount()); host.remove(); } };
 }
 it.each([["FF0000", "#ff0000"], ["#f00", "#ff0000"], ["abc", "#aabbcc"]])("normalizes hex %s on commit (#315)", (typed, expected) => {
