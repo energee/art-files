@@ -1551,3 +1551,43 @@ no status, no attempts, no delta.
 - delta: draw both circles around the same SVG origin.
 - evidence: energee/edit-label-text-in — 29 focused tests, npm run build and check-release origin/main passed. Orca barcode screenshots and matching circle centers at 53, 35 and 1 px.
 - release: binary-impacting; queued an Unreleased fix, no version bump.
+
+## 2026-12-17 layer-actions-no-reset
+- finding: [KISS/low] src/components/LayerInspector.tsx — visibility and lock overrides inserted reset arrows in Layer actions.
+- status: done
+- attempts: 1/3
+- delta: removed both reset arrows while preserving mixed-selection controls.
+- evidence: energee/edit-label-text-in — 104 inspector DOM tests and release metadata passed. Verified hidden and locked state visually in isolated Orca inspector. App suites and build blocked by unrelated missing manual guide bindings in App.tsx.
+- release: binary-impacting; queued Unreleased change without version bump.
+
+## 2026-12-17 position-guide-anchors
+- finding: [KISS/medium] src/components/LayerInspectorSections.tsx — guide controls did not separate the reference line from the layer edge, or support custom guides.
+- status: done
+- attempts: 2/3
+- delta: anchor visually in Position, preview each alignment, keep offsets editable and save custom lines with the layers using them. Give each guide action a separate undo step.
+- evidence: energee/edit-label-text-in — 713 tests in 30 focused files, scoped ESLint, npm run build and check-release origin/main passed. In Orca at 1550×980 and 390×844 checked Style, custom guide recovery, preview, Escape, arrow and Shift nudges, offset reset, detach, rotation, binding menu, guide movement, deletion and undo.
+- release: binary-impacting; queued Unreleased change without version bump.
+
+## 2026-12-17 guide-alignment-buttons
+- finding: [KISS/medium] src/components/GuidePicker.tsx — the alignment popover and instructions obscured the label.
+- status: done
+- attempts: 1/3
+- delta: show just three alignment icons on the active line. Keep preview, keyboard selection and All guides for coincident or offscreen lines.
+- evidence: energee/edit-label-text-in — 94 tests across rulers, gesture boxes, app and i18n passed, including touch selection. Scoped ESLint, check-release origin/main and isolated Vite build passed. Orca at 1550×980 and 390×844: preview, Escape, keyboard selection, All guides and both axes applied to Style. npm run build was blocked by unrelated TS2353 in tests/printer-profile-ui-dom.test.tsx:31.
+- release: binary-impacting; revised the Position bullet under Unreleased, no version bump.
+
+## 2026-12-17 guide-hover-defaults
+- finding: [UX/medium] src/components/GuidePicker.tsx — a second pointer move was required even for the obvious edge.
+- status: done
+- attempts: 1/3
+- delta: immediately preview the matching alignment under the pointer. Custom lines use the closest trim edge or centre. Keyboard activation focuses the suggestion.
+- evidence: energee/edit-label-text-in — 88 tests in rulers, rulers DOM, gesture boxes and app v3 passed; scoped ESLint, tsc --noEmit, isolated Vite build and check-release origin/main passed. Orca verified all six cursor targets, bottom and left commits, hover exit, custom bottom and left suggestions, alternate selection, keyboard focus and Escape.
+- release: binary-impacting; updated the existing Position note under Unreleased without a version bump.
+
+## 2026-12-17 named-layer-properties
+- finding: [UX/medium] src/components/LayerInspector.tsx — layer actions and settings used separate unlabeled icons, while unrelated content competed with Position.
+- status: done
+- attempts: 2/3
+- delta: the sliders button names the selection and opens settings and layer actions together. Position keeps just placement controls, with explicit edits returning to the content field.
+- evidence: energee/edit-label-text-in — 355 tests across 15 inspector/editor suites passed after correcting the reset-and-remove test to reopen properties following Escape (36 app-v3 tests rerun). Scoped ESLint, tsc --noEmit, isolated Vite build and check-release origin/main passed. Orca at 1550×980 and 390×844 verified Style, Position, switching to Name, page art, phone controls, guide picking and Escape.
+- release: binary-impacting; updated the Unreleased inspector note without a version bump.

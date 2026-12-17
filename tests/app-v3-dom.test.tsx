@@ -795,7 +795,7 @@ it("the inspector reads an off variant's layer as Off and heads a multi-selectio
     const rowButton = (id: string) =>
       container.querySelector(`[data-layer-id="${id}"] [data-slot="sidebar-menu-button"]`) as HTMLButtonElement;
     await act(async () => rowButton("collabLead").click());
-    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Layer actions"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label$=": Layer properties"]')!.click());
     const enabled = () => document.querySelector('[aria-label="Enabled"]')!;
     expect(enabled().getAttribute("aria-pressed")).toBe("false");
     expect(document.querySelector('[id$="-selection-note"]')).toBeNull();
@@ -818,7 +818,7 @@ it("an inspector change and a row's power reach every selected layer, one undo s
     await act(async () => rowButton("barcode").click());
     await act(async () => rowButton("name").dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })));
     const locked = () => ["barcode", "name"].map((id) => !!layerOf(p(), id)?.locked);
-    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Layer actions"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label$=": Layer properties"]')!.click());
     await act(async () => (document.querySelector('[aria-label="Locked"]') as HTMLButtonElement).click());
     expect(locked()).toEqual([true, true]);
     await pressUndo();
@@ -849,7 +849,7 @@ it("Reset to Master clears a layer's overrides, and the header's Remove removes 
     const menuItem = (text: string) => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
       .find((el) => el.textContent?.trim().startsWith(text))!;
     await act(async () => rowButton("name").click());
-    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Layer actions"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label$=": Layer properties"]')!.click());
     await act(async () => (document.querySelector('[aria-label="Locked"]') as HTMLButtonElement).click());
     expect(layerOf(p(), "name").locked).toBe(true);
     // Right-click another row: it becomes the selection, and has nothing to reset.
@@ -868,8 +868,12 @@ it("Reset to Master clears a layer's overrides, and the header's Remove removes 
     expect(layerOf(p(), "name").locked).toBeFalsy();
 
     await act(async () => rowButton("barcode").dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })));
-    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Layer actions"]')!.click());
-    await act(async () => (document.querySelector('[aria-label="Remove layer"]') as HTMLButtonElement).click());
+    const properties = document.querySelector<HTMLButtonElement>('button[aria-label$=": Layer properties"]')!;
+    expect(properties.textContent).toBe("2 layers");
+    await act(async () => properties.click());
+    const remove = document.querySelector<HTMLButtonElement>('[aria-label="Remove layer"]')!;
+    expect(remove.closest("[hidden]")).toBeNull();
+    await act(async () => remove.click());
     expect(p().layers.some((l) => l.id === "name" || l.id === "barcode")).toBe(false);
   });
 }, 60_000);

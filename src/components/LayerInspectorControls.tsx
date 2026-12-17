@@ -7,15 +7,13 @@
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "@/i18n";
 import {
-  AlignCenterHorizontal, AlignCenterVertical,
-  ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, ChevronDown, Undo2, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart,
+  ChevronDown, Undo2, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart,
   type LucideIcon,
 } from "lucide-react";
 import type { Layer, Symbology } from "@/model/layers";
 import type { OverrideBadges as Overridden } from "@/model/edit";
 import { deepEqual, type DeepPartial } from "@/model/merge";
 import { cn } from "@/lib/utils";
-import type { Anchor } from "@/model/position";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -177,7 +175,7 @@ export function Field(props: { id?: string; label: string; badge?: ReactNode; ch
  *  row (the nearest `group/reset` ancestor) is hovered or holds focus. Every
  *  container a badge is drawn in carries that class. A touch screen has no
  *  hover, so there it always shows and is a 44px button, sitting in space its
- *  row gives it (Row, FieldPair, BadgeSlot's reserve), never over a field.
+ *  row gives it, never over a field.
  *
  *  `paths` are checked in order and the first hit is what Reset restores. A
  *  binding and a bound y are each ONE path to edit.ts's leaf-path walk
@@ -270,7 +268,7 @@ export function SwitchRow(props: {
   );
 }
 
-/** A single-choice segmented control (guide, align; undefined = nothing chosen). base-ui's
+/** A single-choice segmented control (align; undefined = nothing chosen). base-ui's
  *  ToggleGroup reports a re-click of the pressed item as an empty value;
  *  that is ignored so the field never goes blank. */
 export function Segmented<T extends string>(props: {
@@ -310,19 +308,6 @@ export function Segmented<T extends string>(props: {
 export function useInspectorOptions() {
   const { t } = useTranslation();
   return {
-    // One control per axis: picking a guide anchors that edge of the box ON
-    // the guide (offset 0). Empty selection = a legacy layer placed by an
-    // absolute x/y; choosing any guide converts it.
-    hGuides: [
-      { value: "left" as const, label: t("Anchor to left guide"), icon: ArrowLeftToLine },
-      { value: "center" as const, label: t("Anchor to center guide"), icon: AlignCenterVertical },
-      { value: "right" as const, label: t("Anchor to right guide"), icon: ArrowRightToLine },
-    ] satisfies readonly { value: Anchor; label: string; icon: LucideIcon }[],
-    vGuides: [
-      { value: "top" as const, label: t("Anchor to top guide"), icon: ArrowUpToLine },
-      { value: "middle" as const, label: t("Anchor to middle guide"), icon: AlignCenterHorizontal },
-      { value: "bottom" as const, label: t("Anchor to bottom guide"), icon: ArrowDownToLine },
-    ] satisfies readonly { value: NonNullable<Layer["guideY"]>; label: string; icon: LucideIcon }[],
     aligns: [
       { value: "left" as const, label: t("Align left"), icon: TextAlignStart },
       { value: "center" as const, label: t("Align center"), icon: TextAlignCenter },

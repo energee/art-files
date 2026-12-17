@@ -47,7 +47,7 @@ it("offers Uppercase once in the inspector: the Typography switch, not a toolbar
   // The inspector is a Sheet portalled to document.body.
   expect(document.querySelector("#name-content")).not.toBeNull();
   expect(document.querySelector('[aria-label="Toggle uppercase"]')).toBeNull();
-  await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Typography"]')!.click(); });
-  const toggle = document.querySelector('[role="switch"][aria-label="Uppercase"]');
-  expect(toggle).not.toBeNull();
+  await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label$=": Layer properties"]')!.click(); });
+  const toggle = document.querySelector('[role="switch"][aria-label="Uppercase"]')!;
+  expect(toggle.closest("[hidden]")).toBeNull();
 }, 30_000);
