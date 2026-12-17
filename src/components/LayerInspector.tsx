@@ -4,7 +4,7 @@
 // (commits on Enter or blur, Escape cancels, like the Layers
 // row's), Show (the list's eye), Lock (not on page art) and Remove buttons
 // that act on the whole selection, close and expandable template settings.
-// The layer-name button groups those actions with the layer's properties.
+// The sliders button groups those actions with the layer's properties.
 // Position and the two ink pickers open separately.
 //
 // With several layers selected (`others`) it still shows `layer`, the
@@ -240,14 +240,14 @@ export function LayerInspector(props: {
             <Move aria-hidden="true" />
           </Toggle>
         )}
-        <Toggle variant="format" size="sm" aria-label={propertiesLabel} title={propertiesLabel}
+        <Toggle variant="format" size={multi ? "sm" : "icon"} aria-label={propertiesLabel} title={propertiesLabel}
           aria-expanded={properties} pressed={properties}
           aria-controls={[
             `${layer.id}-actions`, hasGeometry && `${layer.id}-properties`, hasTemplate && `${layer.id}-template`,
           ].filter(Boolean).join(" ")}
           onPressedChange={(open) => props.onSection?.(open ? "properties" : null)}>
-          <SlidersHorizontal data-icon="inline-start" aria-hidden="true" />
-          <span className="max-w-32 truncate">{selectionName}</span>
+          <SlidersHorizontal data-icon={multi ? "inline-start" : undefined} aria-hidden="true" />
+          {multi && <span className="max-w-32 truncate">{selectionName}</span>}
         </Toggle>
       </div>
     </div>
