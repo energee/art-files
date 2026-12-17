@@ -1,3 +1,6 @@
+// floating-inspector-dom.test.tsx — where FloatingInspectorGrip places the
+// desktop inspector: beside the selection, following zoom and pan, held still
+// while in use, and moved by drag or the arrow keys.
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -251,4 +254,29 @@ it("removes floating geometry and subscriptions when switching to the phone insp
   expect(popup.style.getPropertyValue("--inspector-max-height")).toBe("");
   expect(popup.dataset.placement).toBeUndefined();
   expect(listeners.size).toBe(0);
+});
+
+// CSSOM rounds a written length ("713.333333px" reads back "713.333px"), so a
+// fractional pane must not read as resized on every update and drop the hold.
+it("holds still for a field in use when the pane's size is fractional", () => {
+  paneRect = rect(100, 50, 1000.3333333, 700.6666667);
+  // happy-dom keeps every digit; read back the way Chromium and WebKit do.
+  const style = popup.style;
+  const round = (v: string) => v.replace(/\d+\.\d+/, (n) => String(Number(Number(n).toFixed(3))));
+  Object.defineProperty(popup, "style", {
+    configurable: true,
+    value: new Proxy(style, {
+      get: (target, key) => {
+        const v = Reflect.get(target, key, target);
+        if (key === "maxWidth" || key === "maxHeight") return round(v);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+      set: (target, key, v) => Reflect.set(target, key, v, target),
+    }),
+  });
+  render();
+  const start = position();
+  act(() => { popup.querySelector("input")!.focus(); });
+  render({ ...anchor, box: { x: 300, y: 350, w: 100, h: 20 } });
+  expect(position()).toEqual(start);
 });

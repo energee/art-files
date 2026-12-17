@@ -1,4 +1,8 @@
+// layerHover.ts — the layer under the pointer, shared by the canvas outline
+// and the Layers rows, held outside React state so hovering never re-renders
+// the editor or touches the document.
 import { useSyncExternalStore } from "react";
+import { skipSubscribe } from "@/useViewPrefs";
 
 /** One per document, like the live zoom transform. Moving across the artwork
  *  updates the outline and matching rows, not the document or its history. */
@@ -25,7 +29,6 @@ export function createLayerHover(): LayerHover {
   };
 }
 
-const skipSubscribe = () => () => {};
 export const useHoveredLayer = (hover?: LayerHover) =>
   useSyncExternalStore(hover?.subscribe ?? skipSubscribe, () => hover?.get() ?? null);
 export const useRowHovered = (hover: LayerHover | undefined, id: string) =>

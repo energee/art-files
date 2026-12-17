@@ -44,7 +44,7 @@ function openEditor(id: string, opts: {
   onEditText?: (id: string, lines: TextLine[], first: boolean) => void;
   onEditCommit?: (id: string) => void;
   onTabOut?: (id: string) => boolean;
-  onEditType?: (id: string, patch: Patch, first: boolean) => void;
+  onEditType?: (id: string, patch: Patch, first: boolean) => boolean;
 } = {}) {
   const layers = opts.layers ?? lolevLayers();
   const source: CanvasRenderSource = {
@@ -131,7 +131,7 @@ describe("rich session type controls", () => {
   });
 
   it("types size without replacing text nodes, then formats the remembered selection in the same undo session", () => {
-    const onEditText = vi.fn(), onEditType = vi.fn(), onEditCommit = vi.fn();
+    const onEditText = vi.fn(), onEditType = vi.fn(() => true), onEditCommit = vi.fn();
     openEditor("name", {
       onEditText, onEditType, onEditCommit,
       editLayerOf: withName,
@@ -163,7 +163,7 @@ describe("rich session type controls", () => {
   });
 
   it("keeps portaled font choices inside the session and restores the text selection after choosing", async () => {
-    const onEditType = vi.fn(), onEditCommit = vi.fn();
+    const onEditType = vi.fn(() => true), onEditCommit = vi.fn();
     openEditor("name", {
       onEditType, onEditCommit,
       editLayerOf: withName,
@@ -194,7 +194,7 @@ describe("rich session type controls", () => {
 
   it("Escape dismisses the font list before it ends the rich session", async () => {
     const onEditCommit = vi.fn();
-    openEditor("name", { onEditType: vi.fn(), onEditCommit, editLayerOf: withName });
+    openEditor("name", { onEditType: vi.fn(() => true), onEditCommit, editLayerOf: withName });
     const field = container.querySelector<HTMLElement>("[contenteditable]")!;
     selectText(field, 0, 2);
     act(() => { document.querySelector<HTMLButtonElement>('[aria-label="Quick Font"]')!.click(); });
@@ -239,6 +239,109 @@ describe("rich session type controls", () => {
     } finally {
       document.caretPositionFromPoint = original;
     }
+  });
+
+  // Undo with focus in the pill changes the layer under an open session: the
+  // field must show it, or the next keystroke sends the undone text back.
+  it("shows an undo made from the pill and keeps the remembered selection", () => {
+    const named = (text: string) => lolevLayers().map((layer) => layer.id === "name" && layer.kind === "text"
+      ? { ...layer, lines: [{ ...layer.lines[0], text, bold: false, header: false }] } : layer);
+    let emitted: TextLine[] | undefined;
+    const render = openEditor("name", { layers: named("Aurora"), onEditType: vi.fn(() => true), onEditText: (_id, lines) => { emitted = lines; } });
+    const field = container.querySelector<HTMLElement>("[contenteditable]")!;
+    // A keystroke echoed back by the document does not reseed the field.
+    act(() => {
+      field.firstElementChild!.firstChild!.textContent = "Auroras";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const node = field.firstElementChild!.firstChild!;
+    render(named(emitted![0].text));
+    expect(field.firstElementChild!.firstChild).toBe(node);
+    selectText(field, 1, 4);
+    const size = document.querySelector<HTMLInputElement>("#inline-name-size")!;
+    act(() => { size.focus(); });
+    render(named("Borealis"));
+    expect(field.textContent).toBe("Borealis");
+    act(() => { document.querySelector<HTMLButtonElement>('[aria-label="Toggle bold"]')!.click(); });
+    expect(window.getSelection()!.toString()).toBe("ore");
+    expect(emitted![0].text).toBe("B**ore**alis");
+  });
+
+  // Tab from Size reaches the pill's next control; only a commit or a picker
+  // closing hands focus back to the text.
+  it("lets focus move from the pill's Size field to its next control", () => {
+    openEditor("name", { onEditType: vi.fn(() => true), editLayerOf: withName });
+    const field = container.querySelector<HTMLElement>("[contenteditable]")!;
+    selectText(field, 1, 4);
+    const size = document.querySelector<HTMLInputElement>("#inline-name-size")!;
+    const finish = document.querySelector<HTMLButtonElement>('[aria-label="Finish editing"]')!;
+    act(() => { size.focus(); });
+    // happy-dom's focus() sends no relatedTarget, so send the browser's focusout.
+    act(() => { size.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: finish })); });
+    expect(document.activeElement).not.toBe(field);
+  });
+
+  // The pill follows the live box: text that grows (or a layer that moves)
+  // mid-session must not end up under a pill placed from the box at open.
+  it("moves the pill with the layer's box during the session", () => {
+    const layers = lolevLayers();
+    const render = openEditor("name", { layers, onEditType: vi.fn(() => true) });
+    const pill = document.querySelector<HTMLElement>('[aria-label="Finish editing"]')!.closest<HTMLElement>(".fixed")!;
+    const before = pill.style.top;
+    render(layers.map((layer) => layer.id === "name" && layer.kind === "text"
+      ? { ...layer, y: (typeof layer.y === "number" ? layer.y : 0) + 50 } : layer));
+    expect(pill.style.top).not.toBe(before);
+    // Scrubbing the pill's own Size holds it under the pointer.
+    const moved = pill.style.top;
+    act(() => { document.querySelector<HTMLInputElement>("#inline-name-size")!.focus(); });
+    render(layers.map((layer) => layer.id === "name" && layer.kind === "text"
+      ? { ...layer, y: (typeof layer.y === "number" ? layer.y : 0) + 120 } : layer));
+    expect(pill.style.top).toBe(moved);
+  });
+
+  // A same-value type patch (re-picking the current font) records no undo
+  // step, so the session's next edit must still open one.
+  it("opens the undo step on the first real edit after a no-op type change", () => {
+    const onEditText = vi.fn();
+    openEditor("name", { onEditText, onEditType: vi.fn(() => false), editLayerOf: withName });
+    const size = document.querySelector<HTMLInputElement>("#inline-name-size")!;
+    act(() => {
+      size.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(size, "42");
+      size.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const field = container.querySelector<HTMLElement>("[contenteditable]")!;
+    act(() => {
+      field.innerHTML = "<div>Peregrine</div>";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(onEditText.mock.lastCall?.[2]).toBe(true);
+  });
+
+  // Before Safari 17, getRangeAt returns a copy: the new run must still end
+  // up selected, so the toggle reads pressed and a second press undoes it.
+  it("selects a new bold run where getRangeAt returns a copy", () => {
+    const onEditText = vi.fn();
+    openEditor("name", { onEditText, editLayerOf: withName });
+    const field = container.querySelector<HTMLElement>("[contenteditable]")!;
+    selectText(field, 1, 4);
+    const real = Selection.prototype.getRangeAt;
+    const copy = vi.spyOn(Selection.prototype, "getRangeAt").mockImplementation(function (this: Selection, i: number) {
+      return real.call(this, i).cloneRange();
+    });
+    try {
+      act(() => { document.querySelector<HTMLButtonElement>('[aria-label="Toggle bold"]')!.click(); });
+      expect(onEditText.mock.lastCall?.[1][0].text).toBe("A**uro**ra");
+      copy.mockRestore();
+      expect(window.getSelection()!.toString()).toBe("uro");
+    } finally {
+      copy.mockRestore();
+    }
+  });
+
+  it("names the field by the layer's title, like the plain box and the T button", () => {
+    openEditor("name", { editLayerOf: (l) => ({ ...withName(l), title: "Beer Name" }) });
+    expect(container.querySelector('[aria-label="Edit beer name text"]')?.getAttribute("contenteditable")).toBe("true");
   });
 
   it("repaints face weights without replacing the focused run or its selection", () => {
@@ -349,6 +452,31 @@ describe("in-place number/code field validation", () => {
     expect(input.isConnected).toBe(false);
   });
 
+  it("keeps the typed precision on an arrow step (5.0 → 6.0)", () => {
+    const onEditText = vi.fn();
+    openEditor("abv", { editLayerOf: holding("5.0"), onEditText });
+    const input = container.querySelector<HTMLInputElement>('[aria-label="Edit abv text"]')!;
+    act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })); });
+    expect(onEditText.mock.lastCall?.[1][0].text).toBe("6.0");
+  });
+
+  it("steps to a fractional bound as authored rather than rounding past it", () => {
+    const onEditText = vi.fn();
+    openEditor("abv", { editLayerOf: holding("9", { max: 9.5 }), onEditText });
+    const input = container.querySelector<HTMLInputElement>('[aria-label="Edit abv text"]')!;
+    act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })); });
+    expect(onEditText.mock.lastCall?.[1][0].text).toBe("9.5");
+  });
+
+  // WebKit sends the Enter that confirms an IME candidate after compositionend,
+  // with isComposing false but keyCode 229: it must not end the session.
+  it("keeps the session open on WebKit's IME-confirming Enter", () => {
+    openEditor("styleLine");
+    const input = container.querySelector<HTMLInputElement>('[aria-label="Edit style text"]')!;
+    act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true })); });
+    expect(input.isConnected).toBe(true);
+  });
+
   it("flags an out-of-range number under the box, like the sidebar", () => {
     openEditor("abv", { editLayerOf: holding("150") });
     const input = container.querySelector<HTMLInputElement>('[aria-label="Edit abv text"]')!;
@@ -428,6 +556,34 @@ describe("in-place session on a choice field (Style)", () => {
     openEditor("styleLine");
     expect(container.querySelector('[aria-label="Edit style text"]')?.tagName).toBe("INPUT");
     expect(container.querySelector("[contenteditable]")).toBeNull();
+  });
+
+  it("switches to the rich field when the open layer turns rich mid-session", () => {
+    const layers = lolevLayers();
+    const render = openEditor("styleLine", { layers });
+    const rich = layers.map((layer) => layer.id === "styleLine" && layer.kind === "text"
+      ? { ...layer, choices: undefined } : layer);
+    render(rich);
+    expect(container.querySelector('[aria-label="Edit style text"]')?.getAttribute("contenteditable")).toBe("true");
+  });
+
+  // A press in the box beside the narrow input must not drop focus to <body>,
+  // where Backspace is Remove Layer.
+  it("keeps focus in the input on a press inside the box but off the input", () => {
+    openEditor("styleLine");
+    const input = container.querySelector<HTMLInputElement>('[aria-label="Edit style text"]')!;
+    const box = input.parentElement!.parentElement!;
+    const down = (target: Element) => {
+      const e = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      act(() => { target.dispatchEvent(e); });
+      return e.defaultPrevented;
+    };
+    act(() => { input.blur(); });
+    expect(down(box)).toBe(true);
+    expect(document.activeElement).toBe(input);
+    expect(down(input.parentElement!)).toBe(true);
+    // A press on the value itself still places the caret.
+    expect(down(input)).toBe(false);
   });
 
   it.each(["#123456", "none"] as const)("preserves the outer stroke setting (%s) while editing", (stroke) => {

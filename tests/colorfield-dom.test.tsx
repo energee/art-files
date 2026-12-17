@@ -1,3 +1,6 @@
+// colorfield-dom.test.tsx — the ink swatch picker (src/components/ColorField.tsx):
+// the toolbar's compact swatches and their picker controls, HEX and CMYK
+// entry, and the phone sheet's inline rows.
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";

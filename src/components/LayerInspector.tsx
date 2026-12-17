@@ -37,8 +37,9 @@
 // so this file never builds a text editor of its own.
 //
 // The sections live in sibling files by family (#433): shared controls, unit
-// conversion and the override Badge in LayerInspectorControls.tsx; Position,
-// per-kind geometry and Style in LayerInspectorSections.tsx; the template
+// conversion and the override Badge in LayerInspectorControls.tsx; Position
+// and per-kind geometry in LayerInspectorSections.tsx; fill, stroke and plate
+// in InspectorInk.tsx; the template
 // field settings (fill contract, vocabulary) in LayerInspectorTemplate.tsx.
 // Those sections are memoized (#715), so this file hands them stable
 // callbacks; the header and `content` here still render with every edit.
@@ -47,6 +48,7 @@ import {
   EqualNot, Eye, EyeOff, Lock, LockOpen, Move, SlidersHorizontal, Trash2, Type, XIcon,
 } from "lucide-react";
 import { isMixed, pickPaths, type Peer } from "@/model/multiEdit";
+import { minModuleWarning } from "@/model/fields";
 import type { BindingSide, Layer } from "@/model/layers";
 import type { OverrideBadges as Overridden } from "@/model/edit";
 import { Button } from "@/components/ui/button";
@@ -112,6 +114,9 @@ export function LayerInspector(props: {
   content?: ReactNode;
   /** The type icon opens text or a number on the sheet. False if it isn't visible. */
   onEditText?: () => boolean;
+  /** Why the label's value for this layer is invalid (App's errors), shown
+   *  beside the type icon while the field it would show is on the label. */
+  error?: string;
   pastDie?: boolean;
   /** The master's typeface, display only. */
   fontFamily?: string;
@@ -178,7 +183,7 @@ export function LayerInspector(props: {
     paths.some((p) => sets.variant.has(p) || sets.label.has(p)), [sets]);
   const floating = !!props.anchor;
   const ctx: Ctx = {
-    set, badge, unit: props.unit ?? "pt", overridden, floating,
+    set, badge, mixed: mixedMark, unit: props.unit ?? "pt", overridden, floating,
     more: props.more ?? COLLAPSED, onMore,
   };
   // The name box commits like the Layers row's rename (LayerList's
@@ -225,6 +230,18 @@ export function LayerInspector(props: {
     </Button>
   );
 
+  // Status for what the toolbar holds, which the hidden panel can't show:
+  // the T button's value (the field itself is on the label) and the
+  // toolbar's Module width. A line of its own under the controls; inline-size
+  // containment keeps a long message from widening the toolbar.
+  const valueError = editOnLabel && props.error && (
+    <p className="basis-full px-1 text-xs text-destructive-text contain-inline-size">{props.error}</p>
+  );
+  const moduleWarning = floating && hasGeometry && layer.kind === "barcode" && minModuleWarning(layer.symbology, layer.moduleW);
+
+  // The section toggles are disclosures: aria-expanded carries their state,
+  // so aria-pressed is dropped and the pressed look keys off data-pressed.
+  const disclosure = "data-pressed:bg-foreground/15 data-pressed:inset-ring data-pressed:inset-ring-foreground/40 data-pressed:hover:bg-foreground/15";
   const toolbar = props.anchor && (
     <div data-slot="inspector-tools"
       className="pointer-events-auto flex shrink-0 flex-wrap items-center gap-1 rounded-xl border bg-popover p-1.5 shadow-lg">
@@ -234,14 +251,16 @@ export function LayerInspector(props: {
       {!page && <InspectorInk layer={layer} rasterArt={props.rasterArt} {...ctx} />}
       <div className="ml-auto flex min-w-0 items-center gap-1 border-l pl-1.5">
         {!page && (
-          <Toggle variant="format" size="icon" aria-label={t("Position")} title={t("Position")}
-            aria-expanded={position} aria-controls={`${layer.id}-position`} pressed={position}
+          <Toggle variant="format" size="icon" aria-label={t("Position")} title={t("Position")} className={disclosure}
+            aria-expanded={position} aria-pressed={undefined} aria-controls={`${layer.id}-position`} pressed={position}
             onPressedChange={(open) => props.onSection?.(open ? "position" : null)}>
             <Move aria-hidden="true" />
           </Toggle>
         )}
         <Toggle variant="format" size={multi ? "sm" : "icon"} aria-label={propertiesLabel} title={propertiesLabel}
-          aria-expanded={properties} pressed={properties}
+          // Multi keeps sm's padding for its count, at Position's 30px and 16px icon.
+          className={cn(disclosure, multi && "h-[30px] [&_svg:not([class*='size-'])]:size-[16px]")}
+          aria-expanded={properties} aria-pressed={undefined} pressed={properties}
           aria-controls={[
             `${layer.id}-actions`, hasGeometry && `${layer.id}-properties`, hasTemplate && `${layer.id}-template`,
           ].filter(Boolean).join(" ")}
@@ -250,6 +269,8 @@ export function LayerInspector(props: {
           {multi && <span className="max-w-32 truncate">{selectionName}</span>}
         </Toggle>
       </div>
+      {valueError}
+      {moduleWarning && <p className="basis-full px-1 text-[11px] text-warning-text contain-inline-size">{moduleWarning}</p>}
     </div>
   );
 
@@ -310,6 +331,7 @@ export function LayerInspector(props: {
           </SheetClose>
         )}
       </div>
+      {!floating && valueError}
       {props.offVariant !== undefined && (
         <p className="text-[11px] text-muted-foreground">
           {t("From {{variant}}. Turn on this variant to edit the layer.", { variant: props.offVariant })}

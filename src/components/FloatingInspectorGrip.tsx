@@ -1,3 +1,7 @@
+// FloatingInspectorGrip.tsx — the desktop inspector's drag grip, and the
+// effect that places the floating inspector beside the selection: it follows
+// zoom and pan, holds still while hovered or in use, and stays where a drag
+// or the arrow keys put it until Enter or a click resets it.
 import { useId, useLayoutEffect, useRef, type RefObject } from "react";
 import { GripVertical } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -36,6 +40,9 @@ export function FloatingInspectorGrip({ anchor }: { anchor: InspectorAnchor }) {
     let hovering = false;
     let previousHeight = 0;
     let previousWidth = 0;
+    // The pane size last written, as numbers: CSSOM rounds a fractional
+    // length when read back, so the written style can't be compared.
+    let previousPane = "";
     let frame: number | undefined;
     let observedPage: HTMLDivElement | null = null;
     const schedule = () => {
@@ -55,12 +62,14 @@ export function FloatingInspectorGrip({ anchor }: { anchor: InspectorAnchor }) {
       const bounds = paneBounds(pane);
       const maxWidth = `${bounds.right - bounds.left}px`;
       const maxHeight = `${bounds.bottom - bounds.top}px`;
-      const paneResized = sheet.style.maxWidth !== maxWidth || sheet.style.maxHeight !== maxHeight;
-      if (sheet.style.maxWidth !== maxWidth) {
+      const paneSize = `${maxWidth} ${maxHeight}`;
+      const paneResized = paneSize !== previousPane;
+      if (paneResized) {
+        previousPane = paneSize;
         sheet.style.maxWidth = maxWidth;
         sheet.style.setProperty("--inspector-max-width", maxWidth);
+        sheet.style.maxHeight = maxHeight;
       }
-      if (sheet.style.maxHeight !== maxHeight) sheet.style.maxHeight = maxHeight;
       const { width, height } = sheet.getBoundingClientRect();
       const previous = controller.current?.position;
       if (manual !== undefined) pinned = !!manual;
