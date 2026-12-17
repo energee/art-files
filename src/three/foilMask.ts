@@ -119,7 +119,23 @@ export class FoilMask {
     this.mesh.frustumCulled = false;
   }
 
+  /** Submit the first offscreen pass before the heavier lighting programs.
+   *  Only its uniforms depend on the mask pixels. */
+  precompile() {
+    this.renderer.compile(this.mesh, this.camera);
+  }
+
+  /** Link the foil variant before the first classification pass fills it. */
+  get texture(): THREE.Texture {
+    return this.output.texture;
+  }
+
   update(canvas: HTMLCanvasElement, blurPixels: number): THREE.Texture {
+    // WebGL2 storage is immutable. A new bleed can change the plate dimensions.
+    if (this.source && (this.output.width !== canvas.width || this.output.height !== canvas.height)) {
+      this.source.dispose();
+      this.source = null;
+    }
     if (!this.source) {
       this.source = new THREE.CanvasTexture(canvas);
       this.source.flipY = true;
@@ -127,9 +143,10 @@ export class FoilMask {
       this.source.minFilter = THREE.NearestFilter;
       this.source.magFilter = THREE.NearestFilter;
       this.source.generateMipmaps = false;
+    } else if (this.source.image !== canvas) {
+      this.source.image = canvas;
+      this.source.needsUpdate = true;
     }
-    this.source.image = canvas;
-    this.source.needsUpdate = true;
     this.output.setSize(canvas.width, canvas.height);
     this.classify.uniforms.mask.value = this.source;
 
@@ -143,10 +160,15 @@ export class FoilMask {
       this.renderer.autoClear = false;
       this.renderer.xr.enabled = false;
       this.renderer.shadowMap.enabled = false;
+      const blur = this.supportsBlur && blurPixels > 0;
+      // The horizontal pass reads LOD 0 for small radii. Only downsample
+      // the intermediate for wider kernels; always mip the final output.
+      this.output.texture.mipmapsAutoUpdate = !blur || blurPixels > MAX_SIGMA;
       this.draw(this.classify, this.output);
-      if (this.supportsBlur && blurPixels > 0) this.soften(blurPixels);
+      if (blur) this.soften(blurPixels);
       return this.output.texture;
     } finally {
+      this.output.texture.mipmapsAutoUpdate = true;
       // setRenderTarget restores the target's viewport/scissor (or the default
       // framebuffer's saved values). Global viewport/scissor and clear state
       // are never changed by this pass, nor are output color/tone settings.
@@ -210,6 +232,7 @@ export class FoilMask {
     uniforms.sourceLod.value = 0;
     uniforms.unpremultiply.value = true;
     this.setKernel(sigma * height / this.output.height);
+    this.output.texture.mipmapsAutoUpdate = true;
     this.draw(this.blur, this.output);
   }
 

@@ -25,6 +25,19 @@ it("omits the mask only for a flood with no visible knockouts", () => {
   expect(mask({ ...paths, layer: "metallic" })).not.toBeNull();
 });
 
+it("paints a small opening plate without losing mask resolution or changing settled dimensions", () => {
+  const plan = [{ ...paths, layer: "metallic" as const }];
+  const full = buildLabelTextures(plan, {}, "serif", null);
+  const first = buildLabelTextures(plan, {}, "serif", null, () => 800);
+  expect(first.art.width).toBe(800);
+  expect(first.mask!.canvas.width).toBe(full.art.width);
+  const refined = first.refine!();
+  expect([refined.width, refined.height]).toEqual([full.art.width, full.art.height]);
+  const large = buildLabelTextures(plan, {}, "serif", null, () => full.art.width);
+  expect(large.art.width).toBe(full.art.width);
+  expect(large.refine).toBeUndefined();
+});
+
 it("distinguishes unavailable, replaced and background-only page bitmaps", () => {
   expect(mask(page)).toBeNull();
   const first = { images: { mask: {} as ImageBitmap } };

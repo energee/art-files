@@ -74,6 +74,34 @@ jobs:
         with:
           workspaces: ./src-tauri -> target
       - run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets
+      - uses: actions/setup-node@v7
+        if: runner.os == 'Windows'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Build Windows installer (includes Vite baked asset checks)
+        if: runner.os == 'Windows'
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run desktop:build -- --bundles nsis -- --locked
+      - name: Exercise production previews in WebView2
+        if: runner.os == 'Windows'
+        timeout-minutes: 4
+        env:
+          WEBVIEW2_USER_DATA_FOLDER: ${{ runner.temp }}\captiva-webview
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222 --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader
+        run: |
+          $app = Start-Process .\src-tauri\target\release\label-lab.exe -PassThru
+          try { node scripts/check-windows-preview.mjs }
+          finally { Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue }
+      - uses: actions/upload-artifact@v7
+        if: failure() && runner.os == 'Windows'
+        with:
+          name: webview2-previews
+          path: out/webview2/*.png
+          if-no-files-found: ignore
+          retention-days: 7
 
   audit:
     # Fails on known advisories: high/critical in runtime npm deps (--omit=dev skips
