@@ -29,7 +29,8 @@ import type { CanvasAssets } from "@/canvas/draw";
  *  base face, bold runs / header lines in its bold face (facesOf — the same
  *  pair planLayers draws with), white-ink lines white (the layer's proofed
  *  ink while proofing), everything else in the layer's ink. FACE_WEIGHT is
- *  the one face→CSS-weight table measure and draw already share. Lines and runs inherit wrapping from the field. */
+ *  the one face→CSS-weight table measure and draw already share. Lines and
+ *  runs inherit wrapping from the field. */
 function paintFor(faces: { base: Face; bold: Face }, st: Style, proof?: CanvasAssets["proof"]): LinePaint {
   const plainWeight = String(FACE_WEIGHT[faces.base]);
   const boldWeight = String(FACE_WEIGHT[faces.bold]);
@@ -139,9 +140,12 @@ export function InPlaceRichField(props: {
     if (!pill || pill.contains(document.activeElement)) return;
     const sheet = start.sheet.getBoundingClientRect();
     const scale = sheet.width / PAGE.w;
-    const left = sheet.left + box.x * scale, top = sheet.top + box.y * scale;
+    const textLeft = sheet.left + box.x * scale;
+    const textTop = sheet.top + box.y * scale;
     const p = pill.getBoundingClientRect();
-    if (p.left < left + box.w * scale && p.right > left && p.top < top + box.h * scale && p.bottom > top) reposition.current();
+    const overlaps = p.left < textLeft + box.w * scale && p.right > textLeft
+      && p.top < textTop + box.h * scale && p.bottom > textTop;
+    if (overlaps) reposition.current();
   }, [box, toolbarRef, start]);
 
   // The hook has seeded the DOM. Let the browser resolve wrapped rows,

@@ -561,7 +561,10 @@ export const DocumentEditor = memo(function DocumentEditor({
   // Each in-place session's history key: its edits fold into one step, and an
   // undo mid-session (which clears the key) makes the next edit a step of its own.
   const inPlaceSessions = useRef(0);
-  const inPlaceStep = (first: boolean) => `in-place-${first ? ++inPlaceSessions.current : inPlaceSessions.current}`;
+  const inPlaceStep = (first: boolean): string => {
+    if (first) inPlaceSessions.current += 1;
+    return `in-place-${inPlaceSessions.current}`;
+  };
   const [layerHover] = useState(createLayerHover);
   const [transforming, setTransforming] = useState(false);
   // The header carries no messages; everything reported here is a toast
