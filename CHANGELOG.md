@@ -4,6 +4,11 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Fixed
+- **Numbers on the label accept a decimal comma.** `5,8` saves and prints as typed; arrow steps keep its comma and precision and respect the limits.
+
 ## [0.1.126] - 2026-12-17
 
 ### Added
