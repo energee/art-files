@@ -206,6 +206,14 @@ export const PreviewCompare = forwardRef<
   const hitBoxes = useMemo(() => plan && !(plan instanceof Error)
     ? hitBoxesFromLayout(layers, plan.boxes) : [], [layers, plan]);
   const boxesById = useMemo(() => new Map(hitBoxes.map((b) => [b.id, b])), [hitBoxes]);
+  // An invisible mask should never intercept a click on the artwork.
+  const artHits = useMemo(() => {
+    let masks: Set<string> | undefined;
+    for (const l of layers) {
+      if (l.kind === "image" && l.role === "printMask") (masks ??= new Set()).add(l.id);
+    }
+    return masks ? hitBoxes.filter((b) => !masks.has(b.id)) : hitBoxes;
+  }, [layers, hitBoxes]);
 
   // The one render path: repaint the visible plates (platesToPaint) straight from the display list
   // on every change, on a rAF so a burst of keystrokes coalesces into one
@@ -254,7 +262,7 @@ export const PreviewCompare = forwardRef<
     if (e.target instanceof Element && e.target.closest('[data-slot="resizable-handle"]')) return undefined;
     const p = pagePointOf(pageElement.current!, e.clientX, e.clientY);
     if (!p) return undefined;
-    return hitTestBoxes(p.xPt, p.yPt, hitBoxes);
+    return hitTestBoxes(p.xPt, p.yPt, p.xPt < PAGE.w * split / 100 ? hitBoxes : artHits);
   }
 
   // Inline text editing: double-click (or double-tap) a text layer to edit

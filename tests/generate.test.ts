@@ -18,7 +18,7 @@ import type { ImportedFontId } from "../src/fontCatalog";
 import { readImportedFont } from "../src/fontImport";
 import type { LabelAssets } from "../src/labelfile";
 import { lolevMaster } from "./fixtures/lolevMaster";
-import { lolevAssets } from "./fixtures";
+import { contentStreamText, lolevAssets } from "./fixtures";
 
 /** A tiny solid-white PNG, enough to embed and tint. */
 const whitePng = (): Uint8Array => {
@@ -448,6 +448,29 @@ describe("runGenerate", () => {
       "--variant", "collab", "--asset", "collabLeft=/left.png",
     ])).toBe(0);
     expect(io.files.has("/out/collab-label.pdf")).toBe(true);
+  });
+
+  it("prints a saved mask layer only in White Ink and rejects a non-PNG replacement before export", async () => {
+    const io = memIo();
+    const mask = {
+      id: "cut", name: "Cut", kind: "image", role: "printMask", enabled: true, asset: "",
+      x: 72, y: 36, anchor: "left", w: 42, style: { fill: "#000000", layer: "white" },
+    } as const;
+    const shape = new PNG({ width: 2, height: 1 });
+    shape.data.set([255, 0, 0, 255, 0, 0, 0, 0]);
+    io.files.set("/cut.label", packLabel({
+      formatVersion: 3, masterId: lolevMaster().id, enabledVariants: [],
+      values: { cut: "shape" }, overrides: { cut: mask },
+    }, { customImages: { shape: { name: "cut.png", bytes: PNG.sync.write(shape) } } }));
+    const args = ["--label", "/cut.label"];
+    expect(await io.runLolev([...args, "--out", "/out", "--format", "pdf"])).toBe(0);
+    const [, bytes] = [...io.files].find(([path]) => path.startsWith("/out/"))!;
+    const [art, ink] = (await contentStreamText(bytes)).split("/OC /OCW BDC");
+    expect(art).not.toContain("42 0 0 21 0 0 cm");
+    expect(ink).toContain("42 0 0 21 0 0 cm");
+    io.files.set("/shape.svg", new TextEncoder().encode('<svg viewBox="0 0 1 1"><path d="M0 0H1V1Z"/></svg>'));
+    expect(await io.runLolev([...args, "--asset", "cut=/shape.svg", "--check"])).toBe(1);
+    expect(io.stderr.join("")).toContain("use a transparent PNG");
   });
 
   it("new-form --asset background= and mask= feed the print PDF", async () => {

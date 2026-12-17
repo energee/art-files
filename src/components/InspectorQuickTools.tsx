@@ -89,7 +89,12 @@ export const InspectorQuickTools = memo(function InspectorQuickTools(props: Ctx 
           items={aligns} onChange={(align) => set({ align })} />
       </>
     );
-    case "image": return (
+    case "image": return layer.role === "printMask" ? (
+      <QuickField badge={badge(["w"], t("Width"))}>
+        <DimensionField id={`${id}-w`} label={quickLabel(t("Width"))} unit={props.unit}
+          value={layer.w} min={1} max={2000} {...PT} inline onChange={(w) => set({ w })} />
+      </QuickField>
+    ) : (
       <QuickChoices label={quickLabel(t("Fit"))} value={layer.fit ?? "contain"} badge={badge(["fit"], t("Fit"))}
         items={fits} onChange={(fit) => set({ fit })} />
     );

@@ -234,6 +234,18 @@ describe("planLayers image", () => {
     expect(free).toMatchObject({ w: 100, h: 50 });
   });
 
+  it("keeps inverted ink inside the fitted image, independently of other uses of the file", () => {
+    const shape = image({ id: "cut", asset: "shared", role: "printMask", w: 80, h: 20,
+      anchor: "center", x: 100, y: 12, tintRaster: true });
+    const items = planLayers([shape, { ...shape, id: "restore", maskEffect: "white", invertMask: true },
+      { ...shape, id: "art", role: "art" }], m, { custom: { shared: { aspect: 2 } } });
+    expect(items[0]).toMatchObject({ x: 80, y: 12, w: 40, h: 20, printMask: { effect: "metallic", invert: false } });
+    expect(items[0]).not.toHaveProperty("tint");
+    expect(items[1]).toMatchObject({ x: 80, y: 12, w: 40, h: 20, printMask: { effect: "white", invert: true } });
+    expect(items[2]).not.toHaveProperty("printMask");
+    expect(items[2]).toHaveProperty("tint", GOLD_METAL.fill);
+  });
+
   it("carries the layer's fill as `tint` only when tintRaster is on (#414)", () => {
     const custom = { art1: { aspect: 2 } };
     const [plain] = planLayers([image({ id: "i", asset: "art1", w: 70, x: 0, y: 0 })], m, { ...assets, custom }) as PlacedImage[];

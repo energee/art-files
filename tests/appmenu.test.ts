@@ -65,11 +65,12 @@ describe("file menu", () => {
 });
 
 describe("layer menu", () => {
-  it("sits between Edit and View with the four Add rows, a separator, then Remove Layer", () => {
+  it("groups selection actions after the Add rows", () => {
     expect(APP_MENUS.map((menu) => menu.text)).toEqual(["File", "Edit", "Layer", "View"]);
     const layer = APP_MENUS.find((menu) => menu.id === "layer-menu")!;
     expect(layer.items.map((entry) => entry.kind === "action" ? entry.id : entry.kind)).toEqual([
-      "layer-add-text", "layer-add-image", "layer-add-barcode", "layer-add-qr", "separator", "layer-remove",
+      "layer-add-text", "layer-add-image", "layer-add-mask", "layer-add-barcode", "layer-add-qr", "separator",
+      "layer-rename", "layer-duplicate", "layer-visibility", "layer-lock", "layer-remove",
     ]);
   });
 });

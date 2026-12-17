@@ -26,6 +26,8 @@ export const PAGE_ART_ID = { background: "texture", mask: "mask" } as const;
 
 export type Symbology = "upc-a" | "ean-13" | "code-128";
 export type LayerKind = "text" | "image" | "barcode" | "qr";
+/** A new mask is a positioned image, not another full-page mask slot. */
+export type AddLayerKind = LayerKind | "mask";
 
 /** Vertical binding: this layer's top edge sits at layer `below`'s resolved
  *  bottom edge plus `gap` points (positive = down). Chains resolve in
@@ -187,10 +189,13 @@ export interface ImageLayer extends LayerBase {
   fit?: "contain" | "cover";
   /** Raster art only: repaint non-transparent pixels in `style.fill`. */
   tintRaster?: boolean;
-  /** The background texture ("background") and the metallic mask ("mask")
-   *  are ordinary image layers drawn by their special roles; every other
-   *  image is `art`. Absent = art. */
-  role?: "background" | "mask" | "art";
+  /** `background` and `mask` use the shared page slots. `printMask` uses
+   *  this image's own asset and geometry on the White Ink plate only. */
+  role?: "background" | "mask" | "art" | "printMask";
+  /** A print mask paints through its alpha, or its complement inside the
+   *  fitted rectangle. By default it knocks out White Ink. */
+  maskEffect?: "metallic" | "white";
+  invertMask?: boolean;
   style: Style;
 }
 
@@ -343,6 +348,8 @@ function styleProblem(s: Record<string, unknown>, complete: boolean): string | u
  *  replace the layer's whole, so they must be complete. Normalizes in place
  *  like styleProblem, so the stored diff is what prints. */
 export function patchProblem(p: Record<string, unknown>): string | undefined {
+  const mask = maskProblem(p);
+  if (mask) return mask;
   if (p.guideX != null && !validGuide(p.guideX, "x")) return t("has invalid guideX");
   if (p.guideY != null && !validGuide(p.guideY, "y")) return t("has invalid guideY");
   if (p.style != null) {
@@ -351,6 +358,12 @@ export function patchProblem(p: Record<string, unknown>): string | undefined {
     if (s) return t("style {{problem}}", { problem: s });
   }
   return p.lines == null ? undefined : linesProblem(p.lines);
+}
+
+function maskProblem(layer: { maskEffect?: unknown; invertMask?: unknown }): string | undefined {
+  if (layer.maskEffect != null && layer.maskEffect !== "metallic" && layer.maskEffect !== "white")
+    return t("has {{key}} {{value}}, which is not white or metallic", { key: "maskEffect", value: JSON.stringify(layer.maskEffect) });
+  if (layer.invertMask != null && typeof layer.invertMask !== "boolean") return t("has invalid invertMask");
 }
 
 /** What is wrong with a text layer's lines (or a stored value of lines), or
@@ -408,6 +421,8 @@ export function validateLayer(l: Layer, ctx: string, importedFonts?: ReadonlySet
   } else if (l.kind === "image") {
     if (typeof l.asset !== "string") fail(typed("image", t("missing asset")));
     if (typeof l.w !== "number") fail(typed("image", t("missing w")));
+    const mask = maskProblem(l);
+    if (mask) fail(typed("image", mask));
   } else if (l.kind === "barcode") {
     if (!SYMBOLOGIES.has(l.symbology)) fail(typed("barcode", t("has unknown symbology \"{{symbology}}\"", { symbology: l.symbology })));
     if (typeof l.value !== "string") fail(typed("barcode", t("missing value")));

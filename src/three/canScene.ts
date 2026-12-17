@@ -128,10 +128,34 @@ export function bendPlane(geometry: THREE.PlaneGeometry, radius: number): THREE.
  *  A separate roughness map cost a main-thread readback, a per-pixel loop and
  *  another upload on every rebuild, for a straight line through the same
  *  texels (#718). */
-function foilRoughness(shader: { fragmentShader: string }) {
-  shader.fragmentShader = shader.fragmentShader.replace(
+function foilFinish(shader: THREE.WebGLProgramParametersWithUniforms, flat: THREE.Uniform<boolean>) {
+  shader.uniforms.flatFoil = flat;
+  // Shape the studio reflection before Three applies the foil's colour.
+  // A cylinder sweeps through far more of the room than a flat sheet.
+  shader.fragmentShader = `uniform bool flatFoil;\n` + shader.fragmentShader.replace(
     "#include <roughnessmap_fragment>",
     `float roughnessFactor = mix(${MATTE_ROUGHNESS.toFixed(6)}, ${METALLIC_ROUGHNESS.toFixed(6)}, texture2D( metalnessMap, vMetalnessMapUv ).b);`,
+  ).replace(
+    "#include <lights_fragment_maps>",
+    `#include <lights_fragment_maps>
+    #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+      if (metalnessFactor > 0.0) {
+        vec3 ray = reflect(-geometryViewDir, geometryNormal);
+        vec3 studio = envMapRotation * transformDirectionByInverseViewMatrix(ray, viewMatrix);
+        float shine;
+        if (flatFoil) {
+          float across = dot(studio.xy, vec2(0.8, 0.6));
+          float key = 1.0 - smoothstep(0.0, 0.065, abs(across - 0.012));
+          float sides = 1.0 - smoothstep(0.0, 0.095, abs(abs(across) - 0.24));
+          shine = (5.0 * key + 3.0 * sides) * max(studio.z, 0.0);
+        } else {
+          // A tall softbox on the studio's -X wall, opposite the HDR's key.
+          float across = abs(studio.z + 0.18 * studio.y);
+          shine = 3.2 * (1.0 - smoothstep(0.0, 0.36, across)) * max(-studio.x, 0.0);
+        }
+        radiance += vec3(shine * metalnessFactor);
+      }
+    #endif`,
   );
 }
 
@@ -165,7 +189,9 @@ export class CanScene {
   private flat: { front: FlatMesh; back: FlatMesh } | null = null;
   /** The Rendered view's bend, 0 (flat) to 1 (the can's own curvature). */
   private curve = 0;
-  private ambient!: THREE.AmbientLight;
+  private ambient = new THREE.AmbientLight(0xffffff);
+  private fill = new THREE.DirectionalLight(0xf0f4ff);
+  private flatFoil = new THREE.Uniform(false);
   /** Key, fill and rim, turned together by setLight. */
   private rig = new THREE.Group();
   private packGroup: THREE.Group | null = null;
@@ -274,16 +300,28 @@ export class CanScene {
 
   // Ambient + warm key + cool fill + white rim, captiva's positions/tints.
   private setupLights() {
-    this.ambient = new THREE.AmbientLight(0xffffff, AMBIENT.can);
+    this.updateFill();
     this.scene.add(this.ambient);
     const key = new THREE.DirectionalLight(0xfff8f0, 3.5);
     key.position.set(1.9, 1.8, 1.5);
-    const fill = new THREE.DirectionalLight(0xf0f4ff, 0.8);
-    fill.position.set(-1.6, 0.8, -1.2);
     const rim = new THREE.DirectionalLight(0xffffff, 2.0);
     rim.position.set(0.4, 1.0, -1.7);
-    this.rig.add(key, fill, rim);
+    this.rig.add(key, this.fill, rim);
     this.scene.add(this.rig);
+  }
+
+  private updateFill() {
+    // The can's rear fill misses the sheet. Aim it up from just below
+    // the viewer so the foil catches a reflection even when flat.
+    if (this.mode === "flat") {
+      this.ambient.intensity = AMBIENT.flat;
+      this.fill.position.set(-0.12, -0.38, 1);
+      this.fill.intensity = 2;
+    } else {
+      this.ambient.intensity = AMBIENT.can;
+      this.fill.position.set(-1.6, 0.8, -1.2);
+      this.fill.intensity = 0.8;
+    }
   }
 
   /** Turn the light rig and the HDRI's reflections about the can's axis,
@@ -431,9 +469,10 @@ export class CanScene {
 
   /** Blurred copy of the metalness plate — the source for the metalness and
    *  bump maps, and through them the roughness (see DEFAULTS for why the blur
-   *  exists, foilRoughness for the roughness). */
+   *  exists, foilFinish for the roughness). */
   private softMask(tex: LabelTextures): HTMLCanvasElement {
-    const blur = this.edgeSoftnessRatio * tex.metalness.width;
+    // Under the frontal fill, a wide transition reads as a bright foil rim.
+    const blur = this.edgeSoftnessRatio * tex.metalness.width * (this.mode === "flat" ? 0.35 : 1);
     return filteredCopy(tex.metalness, blur > 0 ? `blur(${blur}px)` : "none");
   }
 
@@ -442,6 +481,7 @@ export class CanScene {
   private replaceMaskMap(material: THREE.MeshStandardMaterial, tex: LabelTextures) {
     material.metalnessMap?.dispose();
     material.metalnessMap = material.bumpMap = this.createTexture(this.softMask(tex));
+    material.bumpScale = this.mode === "flat" ? 0 : LAYER_DEPTH;
   }
 
   /** The die-cut silhouette as an alphaMap source: a white rounded rect on
@@ -545,11 +585,11 @@ export class CanScene {
     }
     this.labelMaterial = new THREE.MeshStandardMaterial({
       transparent: true, side: THREE.DoubleSide, metalness: 1.0,
-      bumpScale: LAYER_DEPTH, alphaTest: 0.5, map,
+      alphaTest: 0.5, map,
       alphaMap: this.createTexture(this.alphaCanvas(tex)),
     });
     this.replaceMaskMap(this.labelMaterial, tex);
-    this.labelMaterial.onBeforeCompile = foilRoughness;
+    this.labelMaterial.onBeforeCompile = (shader) => foilFinish(shader, this.flatFoil);
     this.buildLabelMeshes(this.labelMaterial);
   }
 
@@ -627,8 +667,13 @@ export class CanScene {
   /** Switch view. The one gesture that is allowed to move the camera: asking
    *  for a different view IS asking to be shown it from the front. */
   setMode(mode: CanSceneMode) {
+    const foilChanged = (mode === "flat") !== this.flatFoil.value;
     this.mode = mode;
-    this.ambient.intensity = mode === "flat" ? AMBIENT.flat : AMBIENT.can;
+    this.flatFoil.value = mode === "flat";
+    this.updateFill();
+    if (foilChanged && this.labelMaterial && this.pendingTextures) {
+      this.replaceMaskMap(this.labelMaterial, this.pendingTextures);
+    }
     // Frame first: applyMode may build the 4-pack, which lays out against the
     // azimuth frameCamera settles on. Zoom and pan survive the switch (framing
     // re-applies both); only the orbit angle goes back to front-on.

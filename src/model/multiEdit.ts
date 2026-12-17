@@ -16,6 +16,7 @@ export interface Peer { layer: Layer; raster?: boolean }
 
 /** The texture and the metallic mask: no Position, Style or lock. */
 export const isPage = (l: Layer) => l.kind === "image" && (l.role === "background" || l.role === "mask");
+const isPrintMask = (l: Layer) => l.kind === "image" && l.role === "printMask";
 const sideBound = (l: Layer) => {
   const side = bindingOf(l)?.side;
   return side === "left" || side === "right";
@@ -35,7 +36,7 @@ const COMMON: Record<string, (other: Peer) => boolean> = {
   y: hasY, guideY: hasY, vAnchor: hasY,
   // No backend rotates an image.
   rotation: ({ layer }) => !isPage(layer) && layer.kind !== "image",
-  style: ({ layer }) => !isPage(layer),
+  style: ({ layer }) => !isPage(layer) && !isPrintMask(layer),
 };
 const ONE_LAYER_ONLY = new Set(["name", "binding"]);
 
@@ -48,8 +49,12 @@ function sharedPart(primary: Layer, other: Peer, patch: LayerPatch): LayerPatch 
     if (ONE_LAYER_ONLY.has(key)) continue;
     // A non-numeric y is a legacy "below" binding, so it is one layer's too.
     if (key === "y" && value !== undefined && typeof value !== "number") continue;
+    if ((key === "style" || key === "tintRaster") && isPrintMask(primary)) continue;
+    if (key === "fit" && (isPrintMask(primary) || isPrintMask(layer))) continue;
+    if ((key === "maskEffect" || key === "invertMask") && (!isPrintMask(primary) || !isPrintMask(layer))) continue;
     const shows = COMMON[key] ?? (() =>
-      layer.kind === primary.kind && !isPage(layer) && (key !== "tintRaster" || !!other.raster));
+      layer.kind === primary.kind && !isPage(layer) &&
+      (key !== "tintRaster" || (!!other.raster && !isPrintMask(layer))));
     if (!shows(other)) continue;
     if (key !== "style") { out[key] = value; continue; }
     // Raster art has no plate toggle, and a code with no ink cannot scan.
@@ -95,8 +100,18 @@ const hasPath = (obj: unknown, path: string) =>
 export const sharesPath = (primary: Layer, other: Peer, path: string): boolean =>
   hasPath(sharedPart(primary, other, pickPaths(primary, [path])), path);
 
+/** Optional mask settings compare by their displayed defaults. */
+function controlValue(layer: Layer, path: string): unknown {
+  const value = getPath(layer, path);
+  if (isPrintMask(layer)) {
+    if (path === "maskEffect") return value ?? "metallic";
+    if (path === "invertMask") return value ?? false;
+  }
+  return value;
+}
+
 /** True when a selected layer that shares the control writing `paths` holds a
  *  different value there than `primary`, the one the inspector shows. */
 export const isMixed = (primary: Layer, others: readonly Peer[], paths: readonly string[]): boolean =>
   others.some((other) => paths.some((path) =>
-    sharesPath(primary, other, path) && !deepEqual(getPath(other.layer, path), getPath(primary, path))));
+    sharesPath(primary, other, path) && !deepEqual(controlValue(other.layer, path), controlValue(primary, path))));

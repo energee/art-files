@@ -207,6 +207,62 @@ describe("drawPlate", () => {
     expect(items.filter((x) => x.op === "drawImage").map((x) => x.args[0])).toEqual([scratchCanvas]);
   });
 
+  it("keeps shared-source print-mask variants separate, ordered, and off the art plate", () => {
+    const scratch: { canvas: HTMLCanvasElement; log: { op: string; args: unknown[] }[] }[] = [];
+    vi.stubGlobal("document", { createElement: () => {
+      const { ctx, log } = fakeCtx();
+      const canvas = { width: 0, height: 0, getContext: () => ctx } as unknown as HTMLCanvasElement;
+      scratch.push({ canvas, log });
+      return canvas;
+    } });
+    const bmp = { width: 4, height: 2 } as ImageBitmap;
+    const image = { kind: "image" as const, id: "art", asset: "shared", x: 10, y: 20, w: 30, h: 15 };
+    const masks = (["metallic", "white"] as const).flatMap((effect) =>
+      [false, true].map((invert) => ({ ...image, id: `${effect}:${invert}`, printMask: { effect, invert } })));
+    const items = [masks[0], image, ...masks.slice(1), masks[0]];
+    const proof = { width: 4, height: 2 } as ImageBitmap;
+    const assets = { images: { shared: bmp }, proofImages: { shared: proof } };
+
+    const art = fakeCtx();
+    drawPlate(art.ctx, items, assets, "art", FONT);
+    expect(art.log.filter((op) => op.op === "drawImage").map((op) => op.args)).toEqual([[proof, 10, 20, 30, 15]]);
+    expect(scratch).toHaveLength(0);
+
+    const mask = fakeCtx();
+    drawPlate(mask.ctx, items, assets, "mask", FONT);
+    const drawn = mask.log.filter((op) => op.op === "drawImage").map((op) => op.args[0]);
+    expect(new Set(drawn.slice(0, -1)).size).toBe(5);
+    expect(drawn.at(-1)).toBe(drawn[0]);
+    expect(scratch.map(({ log }) => log.find((op) => op.op === "set:fillStyle")!.args[0]))
+      .toEqual(["#FFFFFF", MASK_BLUE_HEX, "#FFFFFF", MASK_BLUE_HEX, MASK_BLUE_HEX]);
+    // The default flood remains present: an independent mask never replaces it.
+    expect(mask.log.filter((op) => op.op === "fillRect").map((op) => op.args))
+      .toEqual([[0, 0, PAGE.w, PAGE.h], [0, 0, PAGE.w, PAGE.h]]);
+    for (const { log } of scratch) {
+      const invert = log.some((op) => op.op === "set:globalCompositeOperation" && op.args[0] === "destination-out");
+      const fill = log.findIndex((op) => op.op === "fillRect");
+      const draw = log.findIndex((op) => op.op === "drawImage");
+      expect(fill < draw).toBe(invert);
+      expect(log.find((op) => op.op === "fillRect")!.args).toEqual([0, 0, 4, 2]);
+      expect(log.find((op) => op.op === "drawImage")!.args).toEqual([bmp, 0, 0]);
+    }
+    const repaint = fakeCtx();
+    drawPlate(repaint.ctx, items, assets, "mask", FONT);
+    expect(repaint.log.filter((op) => op.op === "drawImage").map((op) => op.args[0])).toEqual(drawn);
+    expect(scratch).toHaveLength(5);
+  });
+
+  it("does not draw a missing independent mask even when it is inverted", () => {
+    const { ctx, log } = fakeCtx();
+    drawPlate(ctx, [{
+      kind: "image", id: "mask", asset: "missing", x: 3, y: 4, w: 10, h: 20,
+      printMask: { effect: "metallic", invert: true },
+    }], {}, "mask", FONT);
+    expect(log.some((op) => op.op === "drawImage")).toBe(false);
+    expect(log.filter((op) => op.op === "fillRect").map((op) => op.args))
+      .toEqual([[0, 0, PAGE.w, PAGE.h], [0, 0, PAGE.w, PAGE.h]]);
+  });
+
   it("a tinted image is recolored at draw time: source-in on a scratch canvas, then drawn (#414)", () => {
     const scratch = fakeCtx();
     const scratchCanvas = { width: 0, height: 0, getContext: () => scratch.ctx };

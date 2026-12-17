@@ -24,7 +24,7 @@
 // one would change the run grammar both renderers parse.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { CaseUpper, Bold, Heading as HeaderIcon } from "lucide-react";
-import { WhiteInk } from "./icons";
+import { PlateStack } from "./icons";
 import type { Style } from "@/types";
 import type { Choice, Symbology, TextLine } from "@/model/layers";
 import { validateLayerInput } from "@/model/fields";
@@ -579,7 +579,7 @@ export function TextToolbarButtons(props: {
         label={t("Toggle white ink underlay")} tip={t("White ink underlay")}
         pressed={caret.white} onPress={() => toggle("white")}
       >
-        <WhiteInk />
+        <PlateStack className="size-[18px]" />
       </ToolbarToggle>
     </>
   );

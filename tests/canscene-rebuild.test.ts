@@ -171,7 +171,7 @@ it("derives roughness in the shader, with no pixel readback on a rebuild", async
 
 it("patches three's own standard shader with the two roughness endpoints", async () => {
   const { scene, internals } = await loadedScene();
-  const shader = { fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+  const shader = { fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} };
   internals.labelMaterial.onBeforeCompile(shader as never, null as never);
   // Guards a three upgrade: a renamed chunk would leave the shader unpatched.
   expect(shader.fragmentShader).not.toContain("<roughnessmap_fragment>");

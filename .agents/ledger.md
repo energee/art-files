@@ -1664,3 +1664,107 @@ no status, no attempts, no delta.
 - delta: highlight original out-of-gamut RGB in magenta on art previews using the picker's profile map, independently of soft proofing. Leave direct CMYK vector inks, the mask and export data alone.
 - evidence: energee/edit-label-text-in — 206 tests across 16 suites, scoped ESLint, production build and release metadata against origin/main passed. Orca production preview with default_cmyk.icc showed magenta over saturated green and blue, unchanged mid-grey with proof off, proofed mid-grey with both toggles on and unchanged mask pixels. Switching warnings off restored proof-only colours; disabling both restored original pixels.
 - release: binary-impacting; queued preview gamut warning under Unreleased, no version bump.
+
+## 2026-12-17 rendered-front-fill
+- finding: [UX/low] src/three/canScene.ts:288 — rear fill missed the flat label, leaving metallic details dark.
+- status: done
+- attempts: 1/3
+- delta: aim the Rendered fill from the front and below, retaining the can and pack lighting.
+- evidence: feat/label-gamut-preview — 35 scene and CanView tests passed, production build passed, Orca showed brighter foil at 0% and 15% curve. Release check passed against merge base de0ff62; origin/main is already at 0.1.126, ahead of this branch's 0.1.125.
+- release: binary-impacting; queued Rendered lighting under Unreleased, no version bump.
+
+## 2026-12-17 rendered-foil-rim
+- finding: [UX/low] src/three/canScene.ts:450 — frontal light revealed a bright transition around the gold artwork.
+- status: done
+- attempts: 1/3
+- delta: selected the middle sample, 35% of the configured blur and no bump in Rendered only. Restore the wrapped finish when switching back.
+- evidence: feat/label-gamut-preview — 35 scene and CanView tests, production build and release check against de0ff62 passed. Inspected the Lolev logo in Orca at 250% zoom, 0% curve.
+- release: binary-impacting; expanded the Unreleased lighting note, no version bump.
+
+## 2026-12-17 rendered-foil-shine
+- finding: [UX/low] src/three/canScene.ts:131 — flat foil lacked moving highlights under the frontal fill.
+- status: done
+- attempts: 1/3
+- delta: reflect angled studio strips on metallic areas in Rendered only.
+- evidence: feat/label-gamut-preview — 35 scene and CanView tests, production build and release check against de0ff62 passed. Orca at 0% curve showed the highlight move from the crest to the wordmark on tilt with no console errors.
+- release: binary-impacting; updated the Unreleased Rendered note, no version bump.
+
+## 2026-12-17 wrapped-foil-shine
+- finding: [UX/low] src/three/canScene.ts:152 — wrapped foil lacked the moving studio highlights in Rendered.
+- status: done
+- attempts: 1/3
+- delta: added a tall, soft reflection for the curved metallic areas of single cans and four-packs.
+- evidence: feat/label-gamut-preview — 35 scene and CanView tests, production build and release check against de0ff62 passed. Compared Orca screenshots at 0° and 35° Lighting and inspected the four-pack.
+- release: binary-impacting; expanded the Unreleased lighting note to cover both can previews, no version bump.
+
+## 2026-12-17 adaptive-recovery-dialog
+- finding: [UX/low] src/TabsShell.tsx:831 — the startup recovery banner was easy to miss and offered immediate deletion.
+- status: done
+- attempts: 1/3
+- delta: centered filename prompt for one document, dated list for several, focused Restore, Later and confirmed discard.
+- evidence: feat/label-gamut-preview — 55 recovery and i18n tests, scoped ESLint, production build and release check against de0ff62 passed. In an isolated Orca origin, created two documents through the editor and verified both dialogs, Enter to restore one and both, Escape from confirmation and recovery, Later across reload, and confirmed Discard All followed by a clean restart.
+- release: binary-impacting; queued adaptive document recovery under Unreleased, no version bump.
+
+## 2026-12-17 minimal-recovery-dialog
+- finding: [UX/low] src/components/RecoveryDialog.tsx:35 — icons, extra explanatory text and competing colours distracted from Restore.
+- status: done
+- attempts: 1/3
+- delta: one monochrome prompt with local recovery times, one line for a single file and separate rows for multiple files. Only confirmed discard uses red.
+- evidence: feat/label-gamut-preview — 24 recovery dialog and i18n tests including midnight rollover, scoped ESLint, production build and release check against de0ff62 passed. Inspected both layouts in Orca using real unsaved labels and exercised Enter and discard confirmation.
+- release: binary-impacting; updated the Unreleased document recovery note, no version bump.
+
+## 2026-12-17 metallic-stack-icon
+- finding: [UX/low] src/components/icons.tsx:26 — the metallic mask row and plate toggles used different glyphs.
+- status: done
+- attempts: 1/3
+- delta: use the supplied A: Stack drawing for the mask, metallic fill and stroke toggles and white ink underlay.
+- evidence: feat/label-gamut-preview — 244 icon, layer list, inspector and text editor tests passed, along with production build and release check against de0ff62. Inspected the sidebar, floating toolbar and colour popovers in Orca.
+- release: binary-impacting; updated Unreleased printing icons note, no version bump.
+
+## 2026-12-17 metallic-toolbar-size
+- finding: [UX/low] src/components/MetallicToggle.tsx:29 — the small boxed plate icon looked unlike the adjacent toolbar controls.
+- status: done
+- attempts: 1/3
+- delta: 18px plate glyphs with standard icon targets; metallic state uses opacity rather than a persistent gray box.
+- evidence: feat/label-gamut-preview — 164 targeted tests, production build and release check against de0ff62 passed. Orca showed the pressed metallic toggle with a transparent background, no shadow and the same 30px target as Position.
+- release: binary-impacting; updated Unreleased icon note, no version bump.
+
+## 2026-12-17 independent-print-masks
+- finding: [UX/medium] src/App.tsx:741 — the only mask file covered the whole label; local White Ink adjustments required editing it externally.
+- status: done
+- attempts: 1/3
+- delta: Add layer → Mask places independent alpha shapes on the White Ink plate. Supports inversion, knockout or white ink, duplication, reordering and embedded assets alongside the original full-page mask.
+- evidence: feat/label-gamut-preview — 776 tests across 31 targeted files, production build, scoped ESLint and release check against de0ff62 passed. Orca verified SVG, WebP and PNG imports, duplicate replacement, renaming, sizing, visibility, effect and inversion, and matching metallic shapes in Mask, Rendered and Can.
+- release: binary-impacting; queued under Unreleased, no version bump.
+
+## 2026-12-17 sidebar-duplicate
+- finding: [UX/low] src/components/LayerList.tsx:427 — the row menu lacked Duplicate.
+- status: done
+- attempts: 1/3
+- delta: Duplicate selects an independent copy of a single non-page layer and retains dynamic code references.
+- evidence: feat/label-gamut-preview — 326 targeted tests, typecheck, scoped ESLint and release check against de0ff62 passed. Orca verified right-clicking Name and a loaded mask, copy selection and undo.
+- release: binary-impacting; queued under Unreleased, no version bump.
+
+## 2026-12-17 duplicate-shortcut
+- finding: [UX/low] src/App.tsx:2426 — duplicating a layer required a menu or inspector action.
+- status: done
+- attempts: 1/3
+- delta: ⌘D / Ctrl+D duplicates a single selected non-page layer through the Layer menu and palette command.
+- evidence: feat/label-gamut-preview — 233 targeted tests, typecheck, scoped ESLint and release check against de0ff62 passed. Orca verified ⌘D selected Name copy, the row menu displayed ⌘D, and ⌘Z restored the original list.
+- release: binary-impacting; updated the Unreleased duplication note, no version bump.
+
+## 2026-12-17 layer-shortcuts
+- finding: [UX/low] src/App.tsx — rename, visibility and locking required pointer or menu interaction.
+- status: done
+- attempts: 1/3
+- delta: Added keyboard commands and live menu hints for rename, hide/show and lock/unlock.
+- evidence: feat/label-gamut-preview — 255 targeted tests, typecheck, scoped ESLint and release check against de0ff62 passed. Orca renamed Name to Brand, hid and locked it, showed Show and Unlock with their shortcuts, then reversed both toggles.
+- release: binary-impacting; queued under Unreleased, no version bump.
+
+## 2026-12-17 compact-inspector-fields
+- finding: [UX/low] src/components/LayerInspectorSections.tsx — full-width settings and stacked position actions obscured the label.
+- status: done
+- attempts: 2/3
+- delta: Paired text and image settings, moved coordinates inline and grouped Position actions, keeping touch fields stacked.
+- evidence: feat/label-gamut-preview — 501 tests across 20 files, typecheck, scoped ESLint and release check against de0ff62 passed. Orca measured the Name inspector including toolbar at 269→221 px for properties and 185→122 px for Position. Changed and reset wrap width and line spacing.
+- release: binary-impacting; queued under Unreleased, no version bump.

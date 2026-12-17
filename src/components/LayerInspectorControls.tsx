@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+  Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -141,13 +141,17 @@ export function Row(props: { badge?: ReactNode; children: ReactNode }) {
   );
 }
 
-/** Two fields side by side in one row (X/Y, Line/Letter spacing), each in
- *  an equal column and keeping its own label and badge. Pass the fields
- *  `compact` so their inputs fit the half-width cell. One column on a touch
- *  screen, where a field's label, input and up to three 44px marks need the
- *  room. */
+/** Let long labels and reset controls wrap inside their own column. */
 export function FieldPair(props: { children: [ReactNode, ReactNode] }) {
-  return <div className="grid grid-cols-2 gap-2 touch:grid-cols-1">{props.children}</div>;
+  return (
+    <div className={cn(
+      "grid grid-cols-2 items-center gap-3 touch:grid-cols-1 touch:gap-2",
+      "[&>*]:flex-wrap [&>*]:gap-1 [&_label]:[overflow-wrap:anywhere]",
+      "[&>*>span]:ml-auto [&_span:empty]:hidden",
+    )}>
+      {props.children}
+    </div>
+  );
 }
 
 /** A label on the left, a compact control on the right — the layout every
@@ -330,23 +334,33 @@ export function useInspectorOptions() {
   };
 }
 
-/** Compact inspector dropdown with one null/option guard and label mapping. */
+/** Inspector dropdown; stack long option labels above their full-width control. */
 export function SelectField<T extends string>(props: {
-  id: string; label: string; ariaLabel?: string; badge?: ReactNode;
+  id: string; label: string; ariaLabel?: string; badge?: ReactNode; stacked?: boolean;
   items: readonly { value: T; label: string }[]; value: T | undefined; onChange: (value: T) => void;
 }) {
-  return <Field id={props.id} label={props.label} badge={props.badge}>
+  const select = (
     <Select items={props.items} value={props.value} onValueChange={(value) => {
       const option = props.items.find((item) => item.value === value);
       if (option) props.onChange(option.value);
     }}>
-      <SelectTrigger id={props.id} size="sm" aria-label={props.ariaLabel ?? props.label} className="h-6 w-24 text-xs">
+      <SelectTrigger id={props.id} size="sm" aria-label={props.ariaLabel ?? props.label}
+        className={cn("h-6 text-xs", props.stacked ? "w-full" : "w-24")}>
         <SelectValue />
       </SelectTrigger>
-      <SelectContent>{props.items.map((o) =>
-        <SelectItem key={o.value} value={o.value} className="text-xs">{o.label}</SelectItem>)}</SelectContent>
+      <SelectContent><SelectGroup>{props.items.map((o) =>
+        <SelectItem key={o.value} value={o.value} className="text-xs">{o.label}</SelectItem>)}</SelectGroup></SelectContent>
     </Select>
-  </Field>;
+  );
+  if (props.stacked) return (
+    <Row badge={props.badge}>
+      <div className="flex flex-col gap-1">
+        <Label htmlFor={props.id} className="text-xs text-muted-foreground">{props.label}</Label>
+        {select}
+      </div>
+    </Row>
+  );
+  return <Field id={props.id} label={props.label} badge={props.badge}>{select}</Field>;
 }
 
 /** What every section receives: the layer, the one write, the badge

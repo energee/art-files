@@ -44,8 +44,10 @@ function samePixels(
 
 /**
  * Derive the binary metalness mask from the rendered white-ink plate: the
- * plate's ink (any color — uploaded masks pass through unrecolored) means
- * white ink IS printed there (matte), bare-page pixels mean NO white ink
+ * plate's ink (any color — legacy page masks pass through unrecolored) means
+ * white ink IS printed there (matte). Independent print masks have already
+ * composited alpha-only knockout white or ink blue in display-list order.
+ * Bare-page pixels mean NO white ink
  * (the metal foil shows through). This is the ONE binarization in the
  * pipeline — the upload is untouched — and canScene's edgeSoftness blur then
  * softens the result, same shape as captiva's soft mask. With no metallic

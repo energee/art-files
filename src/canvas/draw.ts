@@ -132,15 +132,44 @@ function tinted(bmp: ImageBitmap, color: string, mode: Mode): HTMLCanvasElement 
   const hit = tintCache.get(bmp);
   if (hit?.color === color) return hit.canvas;
   const canvas = hit?.canvas ?? document.createElement("canvas");
+  paintAlpha(canvas, bmp, color, false);
+  tintCache.set(bmp, { color, canvas });
+  return canvas;
+}
+
+/** The four print-mask variants stay separate from artwork tints and from
+ *  each other, even when every layer names the same source bitmap. */
+const printMaskCache = new WeakMap<ImageBitmap, Map<number, HTMLCanvasElement>>();
+function printMaskBitmap(bmp: ImageBitmap, effect: "metallic" | "white", invert: boolean): HTMLCanvasElement {
+  let variants = printMaskCache.get(bmp);
+  if (!variants) printMaskCache.set(bmp, (variants = new Map()));
+  const key = (effect === "white" ? 2 : 0) + (invert ? 1 : 0);
+  let canvas = variants.get(key);
+  if (!canvas) {
+    canvas = document.createElement("canvas");
+    paintAlpha(canvas, bmp, cssMask(effect), invert);
+    variants.set(key, canvas);
+  }
+  return canvas;
+}
+
+/** Inversion is bounded by the source-sized canvas, hence the fitted rect.
+ *  Both operations discard RGB and preserve only alpha coverage. */
+function paintAlpha(canvas: HTMLCanvasElement, bmp: ImageBitmap, color: string, invert: boolean): void {
   canvas.width = bmp.width;
   canvas.height = bmp.height;
   const c = canvas.getContext("2d")!;
-  c.drawImage(bmp, 0, 0);
-  c.globalCompositeOperation = "source-in";
-  c.fillStyle = color;
-  c.fillRect(0, 0, canvas.width, canvas.height);
-  tintCache.set(bmp, { color, canvas });
-  return canvas;
+  if (invert) {
+    c.fillStyle = color;
+    c.fillRect(0, 0, canvas.width, canvas.height);
+    c.globalCompositeOperation = "destination-out";
+    c.drawImage(bmp, 0, 0);
+  } else {
+    c.drawImage(bmp, 0, 0);
+    c.globalCompositeOperation = "source-in";
+    c.fillStyle = color;
+    c.fillRect(0, 0, canvas.width, canvas.height);
+  }
 }
 
 /** Paint one plate from the plan. The canvas's pixel size sets the scale
@@ -163,6 +192,7 @@ export function drawPlate(
   c.setTransform(scale, 0, 0, scale, 0, 0);
   c.lineJoin = "round";
   c.lineCap = "round";
+  c.globalCompositeOperation = "source-over";
   // This backend owns text alignment: the plan's x/baseline are start-of-run
   // and alphabetic-baseline coordinates, so a caller-mutated ctx (canvas
   // contexts persist state between frames) must not be able to shift every
@@ -237,6 +267,7 @@ export function drawPlate(
       }
       c.restore();
     } else if (r.kind === "image") {
+      if (r.printMask && mode === "art") continue;
       // The plan places this rect from a stored aspect alone before its
       // bytes ever loaded, or when it never had any — so a missing bitmap
       // stays a quiet no-op on EITHER plate, matching the plan's own
@@ -244,6 +275,13 @@ export function drawPlate(
       if (!r.asset) continue;
       const original = bitmapOf(r.asset);
       if (!original) continue;
+      if (r.printMask) {
+        c.drawImage(
+          printMaskBitmap(original as ImageBitmap, r.printMask.effect, r.printMask.invert),
+          r.x, r.y, r.w, r.h,
+        );
+        continue;
+      }
       // Raster art prints on white ink: the mask paints the original alpha
       // blue. Tinted art needs only that same alpha, not proofed RGB pixels.
       let bmp: CanvasImageSource = original;

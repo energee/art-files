@@ -7,6 +7,9 @@ that section to the new version (see .agents/release-steward.md).
 ## [Unreleased]
 
 ### Added
+- **Layer shortcuts:** rename a layer with **⌘R**, hide or show the selection with **⇧⌘H**, and lock or unlock it with **⇧⌘L**. Use Ctrl instead of Command on Windows.
+- Press **⌘D** (Ctrl+D on Windows), or choose **Duplicate** from a layer's right-click menu, to make an independently editable copy of text, artwork, a mask, a barcode or a QR code.
+- **Add layer → Mask** places a transparent PNG, WebP or SVG over part of the label. Reveal metallic stock or add white ink without changing the artwork. Move, resize, invert, duplicate and stack masks alongside the full-page Metallic mask.
 - **Choose HEX or CMYK** in the fill and stroke pickers. Enter four ink percentages for exact text and vector colours. **Settings → Output → PDF colors → CMYK** also converts images, textures and hex colours while keeping White Ink separate. Leave **Original** selected for existing output.
 - **Use your printer’s ICC profile.** Import a CMYK `.icc` or `.icm` in Output settings to convert RGB artwork for your press and embed the profile in print and artwork PDFs. The separate mask stays unchanged.
 - **Proof colors** in the preview toolbar compares your artwork with a simulation of the selected printer profile. It leaves the label, White Ink mask and exports unchanged.
@@ -14,7 +17,10 @@ that section to the new version (see .agents/release-steward.md).
 - **Gamut warning** in the preview toolbar highlights out-of-gamut artwork in magenta, with or without Proof colors. The highlights never print.
 
 ### Changed
-- **Icons drawn for label printing.** The white ink toggle, the Metallic mask and Background rows, and the one-can and four-pack buttons have their own icons, and every icon is drawn with a lighter line. On the recovery bar, Discard is a trash button (hover for its name) and Restore is green.
+- **Layer properties** pairs text settings and image dimensions side by side. **Position** groups Anchor, Rotate and Bind in one row when space allows.
+- **Rendered** lights the label from the front and slightly below. Tilt the label or turn **Lighting** in the single-can and four-pack previews to see highlights move across metallic details.
+- **Document recovery** now shows each filename and recovery time in a compact, centered dialog. Press Enter to restore, choose Later to keep the copies for next launch, or confirm before discarding them.
+- **Icons drawn for label printing.** The Metallic mask row, metallic fill and stroke controls, and white ink toggle share a stacked-plate icon. The larger metallic controls use a solid icon when on and a dimmed one when off, without a gray box. The Background row and the one-can and four-pack buttons have their own icons, and every icon is drawn with a lighter line.
 - In **Position**, hover a guide to preview the nearest edge or centre under your pointer. Click to anchor, choose another alignment icon, or fine-tune with the arrow keys after anchoring. Custom guides save with the layers anchored to them. Moving a guide moves those layers together; removing it leaves them in place.
 - **The desktop inspector floats beside the selected layer.** The stroke ring previews outline thickness; hover to read its width. Fill and stroke pickers put the colour field and hue slider first, with a live colour preview and saved swatches above the print settings. The metallic button switches the fill plate in one click. Open Position or layer settings directly. Hover over a changed setting to reset it or a layer row to lock it. The toolbar follows your selection without shrinking the preview.
 - Click the **sliders** to rename, hide, lock or remove a layer and edit its settings. Hover for the layer name, or select several layers to see their count. **Position** keeps coordinates, guides, rotation and binding together. Visibility and lock changes no longer add reset arrows.
