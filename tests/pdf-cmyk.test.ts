@@ -270,6 +270,17 @@ describe("embedded source profiles", () => {
     expect(await cmykSamples("print", { kind: "jpg", bytes })).toEqual(createPrinterTransform(printerProfile()).pixels(stored));
   });
 
+  it.each([
+    ["truncated", adobeRgb.subarray(0, 300)],
+    ["garbage-bodied", (() => { const junk = new Uint8Array(adobeRgb); junk.fill(0xff, 128); return junk; })()],
+    ["oversized-declaration", (() => { const big = new Uint8Array(adobeRgb); new DataView(big.buffer).setUint32(0, 0x7fffffff); return big; })()],
+  ])("falls back to sRGB for a %s embedded profile instead of failing the export", async (_, icc) => {
+    const bytes = insert(pngBytes, 33, pngChunk("iCCP", new Uint8Array([
+      ...Buffer.from("Bad\0\0", "latin1"), ...deflateSync(icc),
+    ])));
+    expect(await cmykSamples("print", { kind: "png", bytes })).toEqual(createPrinterTransform(printerProfile()).pixels(rgb));
+  });
+
   it("falls back to sRGB for a profile that is not RGB", async () => {
     const gray = new Uint8Array(readFileSync(join(gsDir, "sgray.icc")));
     const bytes = insert(pngBytes, 33, pngChunk("iCCP", new Uint8Array([

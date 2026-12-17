@@ -54,7 +54,7 @@ import { openFont } from "../fontkit";
 import { outlineText } from "./outline";
 import { embedWhiteInkMask, registerWhiteInk, whiteFill, whiteInkColorSpace, whiteStroke } from "./whiteInk";
 import { convertRasterToCmyk } from "./cmyk";
-import { createPrinterTransform, type PrinterProfile, type PrinterTransform } from "../icc";
+import { createPrinterTransform, profileBytes, type PrinterProfile, type PrinterTransform } from "../icc";
 
 /** An image asset's source: vector text (already planned as `paths` items by
  *  planLayers, so this backend never draws it) or raster bytes, embedded
@@ -540,7 +540,7 @@ function printerOutput(doc: PDFDocument, assets: Assets): PrinterTransform | und
   if (!assets.cmyk || !assets.printerProfile) return;
   const { name, bytes } = assets.printerProfile;
   const transform = createPrinterTransform(assets.printerProfile);
-  const profile = doc.context.register(doc.context.flateStream(bytes, { N: 4 }));
+  const profile = doc.context.register(doc.context.flateStream(profileBytes(bytes), { N: 4 }));
   const intent = doc.context.register(doc.context.obj({
     Type: "OutputIntent", S: "GTS_PDFX",
     OutputConditionIdentifier: PDFHexString.fromText(name),

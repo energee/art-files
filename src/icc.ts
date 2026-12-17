@@ -13,11 +13,20 @@ export interface PrinterTransform {
   pixels(rgb: Uint8Array, source?: Uint8Array): Uint8Array;
 }
 
+/** The profile itself: the header's declared size, without any padding a
+ *  file carries after it (LittleCMS ignores such bytes too). Throws when the
+ *  file is shorter than the profile it declares. The PDF embeds these bytes. */
+export function profileBytes(file: Uint8Array): Uint8Array {
+  const size = file.length < 4 ? 0 : new DataView(file.buffer, file.byteOffset, 4).getUint32(0);
+  if (size < 132 || size > file.length) throw new Error("Expected a CMYK printer ICC profile (v2 or v4).");
+  return file.subarray(0, size);
+}
+
 /** A standalone CMYK output profile, never a monitor, source or device link. */
-export function loadPrinterProfile({ bytes }: PrinterProfile): engine.Profile {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+export function loadPrinterProfile(profile: PrinterProfile): engine.Profile {
+  const bytes = profileBytes(profile.bytes);
   const signature = (at: number) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
-  if (bytes.length < 132 || bytes.length > MAX_PROFILE_BYTES || view.getUint32(0) !== bytes.length
+  if (bytes.length > MAX_PROFILE_BYTES
     || (bytes[8] !== 2 && bytes[8] !== 4) || signature(36) !== "acsp"
     || signature(12) !== "prtr" || signature(16) !== "CMYK"
     || (signature(20) !== "Lab " && signature(20) !== "XYZ ")) {
@@ -38,17 +47,20 @@ export function createPrinterRgbTransform(output: engine.Profile, input: engine.
   return transform;
 }
 
-/** An embedded RGB source profile's transform, or undefined to keep sRGB:
- *  a grey or CMYK profile cannot read the RGB samples, and a profile the
- *  engine rejects is treated as untagged, as before profiles were read. */
-function sourceTransform(output: engine.Profile, bytes: Uint8Array): engine.Transform | undefined {
-  const signature = (at: number) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
-  if (bytes.length < 132 || bytes.length > MAX_PROFILE_BYTES || signature(36) !== "acsp" || signature(16) !== "RGB ") return;
-  const input = new engine.Profile();
-  input.loadBinary(bytes);
-  if (!input.loaded) return;
+/** An embedded RGB source profile's transform, or undefined to keep sRGB.
+ *  The bytes come from untrusted image files: they pass the same header
+ *  checks as a printer profile (declared size, version, "acsp"), must be
+ *  RGB (a grey or CMYK profile cannot read the RGB samples), and any parse
+ *  or build failure reads as untagged instead of failing the export. */
+function sourceTransform(output: engine.Profile, file: Uint8Array): engine.Transform | undefined {
   try {
-    return createPrinterRgbTransform(output, input);
+    const bytes = profileBytes(file);
+    const signature = (at: number) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+    if (bytes.length > MAX_PROFILE_BYTES || (bytes[8] !== 2 && bytes[8] !== 4)
+      || signature(36) !== "acsp" || signature(16) !== "RGB ") return;
+    const input = new engine.Profile();
+    input.loadBinary(bytes);
+    return input.loaded ? createPrinterRgbTransform(output, input) : undefined;
   } catch {
     return;
   }

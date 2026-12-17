@@ -43,6 +43,7 @@ that section to the new version (see .agents/release-steward.md).
 - **Tagged artwork prints the way it previews.** With a printer profile, CMYK PDFs convert PNG and JPEG art from its embedded colour profile (Display P3, Adobe RGB) instead of treating it as sRGB. JPEGs marked as stored RGB are no longer read as YCbCr.
 - **Switching HEX and CMYK on several layers keeps each layer's colour.** Each selected layer converts its own fill or stroke, and strokes that were off stay off.
 - **Typing cmyk(…) in the HEX box keeps focus.** The cursor moves to the cyan field instead of leaving the field, so Backspace no longer deletes the selected layer.
+- **Printer profiles with padding after the profile now import.** Files that other colour tools accept are no longer rejected, and the PDF embeds just the profile.
 
 ## [0.1.125] - 2026-12-12
 
