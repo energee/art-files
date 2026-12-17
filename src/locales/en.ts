@@ -657,6 +657,7 @@ const en = {
   "override \"{{id}}\" has invalid {{key}}": "override \"{{id}}\" has invalid {{key}}",
   "override \"{{id}}\" has invalid y": "override \"{{id}}\" has invalid y",
   "Still loading.": "Still loading.",
+  "Cannot change guides because the label could not load. Fix the loading error and try again.": "Cannot change guides because the label could not load. Fix the loading error and try again.",
   "Open cancelled because this label changed. Open the file again to retry.": "Open cancelled because this label changed. Open the file again to retry."
 };
 

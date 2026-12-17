@@ -658,6 +658,7 @@ const es: Record<keyof typeof en, string> = {
   "override \"{{id}}\" has invalid {{key}}": "la anulación \"{{id}}\" tiene {{key}} no válido",
   "override \"{{id}}\" has invalid y": "la anulación \"{{id}}\" tiene y no válido",
   "Still loading.": "Todavía se está cargando.",
+  "Cannot change guides because the label could not load. Fix the loading error and try again.": "No se pueden cambiar las guías porque no se pudo cargar la etiqueta. Corrige el error de carga y vuelve a intentarlo.",
   "Open cancelled because this label changed. Open the file again to retry.": "Se canceló la apertura porque esta etiqueta cambió. Vuelve a abrir el archivo para intentarlo de nuevo."
 };
 

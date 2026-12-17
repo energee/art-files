@@ -658,6 +658,7 @@ const de: Record<keyof typeof en, string> = {
   "override \"{{id}}\" has invalid {{key}}": "Überschreibung „{{id}}“ hat ungültiges {{key}}",
   "override \"{{id}}\" has invalid y": "Überschreibung „{{id}}“ hat ungültiges y",
   "Still loading.": "Wird noch geladen.",
+  "Cannot change guides because the label could not load. Fix the loading error and try again.": "Hilfslinien können nicht geändert werden, weil das Etikett nicht geladen werden konnte. Beheben Sie den Ladefehler und versuchen Sie es erneut.",
   "Open cancelled because this label changed. Open the file again to retry.": "Öffnen abgebrochen, weil dieses Etikett geändert wurde. Öffnen Sie die Datei erneut."
 };
 
