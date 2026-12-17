@@ -303,7 +303,7 @@ export function ColorField(props: {
             )}
           </div>
           {props.compact && cmykInputs}
-          <PickerGamut fill={props.value} />
+          <PickerGamut fill={props.value} onApply={apply} />
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             {colors.map((c, index) => (
               <button

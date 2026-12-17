@@ -1640,3 +1640,19 @@ no status, no attempts, no delta.
 - delta: stripe the HEX saturation plane and show a live warning for estimated differences over 3 ΔE₀₀ with an active output profile. Direct CMYK entries remain unmarked.
 - evidence: energee/edit-label-text-in — 126 tests across 11 suites, scoped ESLint, npm run build and release metadata against origin/main passed. Orca production preview with Ghostscript default_cmyk.icc and Proof colors off: verified fill and stroke, green and blue warnings, grey in gamut, and removal of stripes on CMYK entry or profile removal.
 - release: binary-impacting; added gamut warnings under Unreleased, no version bump.
+
+## 2026-12-17 in-gamut-suggestion
+- finding: [UX/med] src/components/PickerGamut.tsx — the warning left the operator to find a printable colour manually.
+- status: done
+- attempts: 1/3
+- delta: offer a one-click HEX swatch ranked by perceptual difference and checked against the selected profile. The search samples and refines rather than exhaustively comparing every HEX colour.
+- evidence: energee/edit-label-text-in — 54 tests across 6 suites, scoped ESLint, production build and release metadata against origin/main passed. Orca with Ghostscript default_cmyk.icc showed and applied #74cc48 for green fill and #202020 for black stroke, each changing the warning to In gamut.
+- release: binary-impacting; updated the Unreleased gamut warning bullet, no version bump.
+
+## 2026-12-17 label-gamut-warning
+- finding: [UX/med] src/useSoftProof.ts — operators could check one HEX colour but not locate affected artwork on the label.
+- status: done
+- attempts: 1/3
+- delta: highlight original out-of-gamut RGB in magenta on art previews using the picker's profile map, independently of soft proofing. Leave direct CMYK vector inks, the mask and export data alone.
+- evidence: energee/edit-label-text-in — 206 tests across 16 suites, scoped ESLint, production build and release metadata against origin/main passed. Orca production preview with default_cmyk.icc showed magenta over saturated green and blue, unchanged mid-grey with proof off, proofed mid-grey with both toggles on and unchanged mask pixels. Switching warnings off restored proof-only colours; disabling both restored original pixels.
+- release: binary-impacting; queued preview gamut warning under Unreleased, no version bump.

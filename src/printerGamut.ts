@@ -1,13 +1,18 @@
 import engine from "jscolorengine";
 import { loadPrinterProfile, type PrinterProfile } from "./icc";
-import { parseFill } from "./layout";
+import { cssFill, parseHexFill } from "./layout";
+import type { SoftProof } from "./softProof";
+
+type Hex = `#${string}`;
 
 // The map stores CIEDE2000 distance in tenths in every output channel.
 // Allow small profile interpolation and rounding differences near the edge.
 const LIMIT = 30;
 
 export interface PrinterGamut {
-  outside(hex: `#${string}`): boolean;
+  outside(hex: Hex): boolean;
+  suggest(hex: Hex): Hex | undefined;
+  highlight(proof?: SoftProof): SoftProof;
   paintMask(hue: number, image: ImageData): void;
 }
 
@@ -24,14 +29,103 @@ export function createPrinterGamut(profile: PrinterProfile): PrinterGamut {
   const sample = new Uint8ClampedArray(3);
   const distance = new Uint8ClampedArray(4);
   let plane = new Uint8ClampedArray(0);
+
+  function outside(r: number, g: number, b: number) {
+    sample[0] = r;
+    sample[1] = g;
+    sample[2] = b;
+    map.array(sample, false, false, false, 1, distance);
+    return distance[0] > LIMIT;
+  }
+
+  const lab = (r: number, g: number, b: number) =>
+    engine.convert.RGBDevice2LabD50([r / 255, g / 255, b / 255], map.inputProfile);
+  // Cache the printable part of a coarse sRGB grid once per profile. Search
+  // globally first: reducing saturation alone can miss a much closer shade.
+  function printableGrid() {
+    const grid = [];
+    for (let r = 0; r <= 255; r += 17) {
+      for (let g = 0; g <= 255; g += 17) {
+        for (let b = 0; b <= 255; b += 17) {
+          if (!outside(r, g, b)) grid.push({ r, g, b, lab: lab(r, g, b) });
+        }
+      }
+    }
+    return grid;
+  }
+  let grid: { r: number; g: number; b: number; lab: engine.LabColor }[] | undefined;
+
   return {
     outside(hex) {
-      const { r, g, b } = parseFill(hex).rgb;
-      sample[0] = r * 255;
-      sample[1] = g * 255;
-      sample[2] = b * 255;
-      map.array(sample, false, false, false, 1, distance);
-      return distance[0] > LIMIT;
+      const { r, g, b } = parseHexFill(hex);
+      return outside(r * 255, g * 255, b * 255);
+    },
+    suggest(hex) {
+      const { r, g, b } = parseHexFill(hex);
+      const red = Math.round(r * 255), green = Math.round(g * 255), blue = Math.round(b * 255);
+      if (!outside(red, green, blue)) return;
+      const target = lab(red, green, blue);
+      let best = Infinity;
+      let br = red, bg = green, bb = blue;
+      function consider(r: number, g: number, b: number, color: engine.LabColor) {
+        const delta = engine.convert.deltaE2000(target, color);
+        if (delta >= best) return;
+        best = delta;
+        br = r;
+        bg = g;
+        bb = b;
+      }
+      grid ??= printableGrid();
+      for (const point of grid) consider(point.r, point.g, point.b, point.lab);
+
+      // Refine at actual 8-bit HEX coordinates, checking every candidate
+      // against the same map as the warning. Include the original's neighbours
+      // for colours just across a boundary between grid points.
+      function refine(x: number, y: number, z: number, step: number) {
+        for (let r = x - step; r <= x + step; r += step) {
+          for (let g = y - step; g <= y + step; g += step) {
+            for (let b = z - step; b <= z + step; b += step) {
+              if (r < 0 || g < 0 || b < 0 || r > 255 || g > 255 || b > 255) continue;
+              if (!outside(r, g, b)) consider(r, g, b, lab(r, g, b));
+            }
+          }
+        }
+      }
+      for (const step of [8, 4, 2, 1]) {
+        refine(red, green, blue, step);
+        let previous: number;
+        do {
+          previous = best;
+          refine(br, bg, bb, step);
+        } while (best < previous);
+      }
+      if (best === Infinity) return;
+      return `#${((br << 16) | (bg << 8) | bb).toString(16).padStart(6, "0")}`;
+    },
+    highlight(proof) {
+      let distances = new Uint8ClampedArray(0);
+      return {
+        color: (fill, rasterTint = false) => {
+          // Direct vector recipes already specify printer inks. Raster tints
+          // are flattened to RGB before printing, just like image pixels.
+          const hex = cssFill(fill) as Hex;
+          if (fill !== "none" && (rasterTint || fill.startsWith("#")) && this.outside(hex)) return "#ff00ff";
+          return proof?.color(fill, rasterTint) ?? hex;
+        },
+        rgba(data) {
+          // Classify the original pixels, not the already gamut-mapped proof.
+          // The distance LUT writes four identical bytes per pixel (no alpha).
+          if (distances.length < data.length) distances = new Uint8ClampedArray(data.length);
+          map.array(data, true, false, false, data.length / 4, distances);
+          proof?.rgba(data);
+          for (let i = 0; i < data.length; i += 4) {
+            if (distances[i] <= LIMIT || !data[i + 3]) continue;
+            data[i] = 255;
+            data[i + 1] = 0;
+            data[i + 2] = 255;
+          }
+        },
+      };
     },
     paintMask(hue, { data, width, height }) {
       // react-colorful's plane runs white to pure hue across the top,
