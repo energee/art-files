@@ -1600,14 +1600,6 @@ no status, no attempts, no delta.
 - evidence: energee/edit-label-text-in — 355 tests across 15 inspector/editor suites passed after correcting the reset-and-remove test to reopen properties following Escape (36 app-v3 tests rerun). Scoped ESLint, tsc --noEmit, isolated Vite build and check-release origin/main passed. Orca at 1550×980 and 390×844 verified Style, Position, switching to Name, page art, phone controls, guide picking and Escape.
 - release: binary-impacting; updated the Unreleased inspector note without a version bump.
 
-## 2026-12-17 compact-layer-properties
-- finding: [UX/low] src/components/LayerInspector.tsx — showing one layer's name made the sliders button wider than Position.
-- status: done
-- attempts: 1/3
-- delta: show the name in the tooltip, accessible label and properties panel. Keep the count on the button for multiple layers.
-- evidence: energee/edit-label-text-in — 114 tests across inspector escape, uppercase, app v3 and phone shell passed. Scoped ESLint, isolated Vite build and check-release origin/main passed. Orca verified matching 30px Position and sliders buttons, the Style title and editable name.
-- release: binary-impacting; revised the Unreleased inspector note without a version bump.
-
 ## 2026-12-17 cmyk-controls-and-export
 - finding: [UX/med] src/components/ColorField.tsx — CMYK entry required typed syntax and full PDF conversion required a separate tool.
 - status: done
@@ -1665,6 +1657,22 @@ no status, no attempts, no delta.
 - evidence: energee/edit-label-text-in — 206 tests across 16 suites, scoped ESLint, production build and release metadata against origin/main passed. Orca production preview with default_cmyk.icc showed magenta over saturated green and blue, unchanged mid-grey with proof off, proofed mid-grey with both toggles on and unchanged mask pixels. Switching warnings off restored proof-only colours; disabling both restored original pixels.
 - release: binary-impacting; queued preview gamut warning under Unreleased, no version bump.
 
+## 2026-12-17 compact-layer-properties
+- finding: [UX/low] src/components/LayerInspector.tsx — showing one layer's name made the sliders button wider than Position.
+- status: done
+- attempts: 1/3
+- delta: show the name in the tooltip, accessible label and properties panel. Keep the count on the button for multiple layers.
+- evidence: energee/edit-label-text-in — 114 tests across inspector escape, uppercase, app v3 and phone shell passed. Scoped ESLint, isolated Vite build and check-release origin/main passed. Orca verified matching 30px Position and sliders buttons, the Style title and editable name.
+- release: binary-impacting; revised the Unreleased inspector note without a version bump.
+
+## 2026-12-17 review-inplace-fixes
+- finding: [correctness/important] #855 in-place editing and floating inspector review (draft-final [2] [4] [8] [9] [11] [12] plus the #855/#858/#859 cutlist items for these files): hidden toolbar status, undefined rich start, focus dropped to body before Backspace, undo lost in a retained rich session, Tab trapped in the pill, lock named "locked", pill stuck at the opening box, no-op font marking the session edited, pre-17 WebKit range copy, number step precision, IME Enter, CSSOM-rounded pane size, stale row hover, aria-pressed on disclosures, multi pill size, stale comments and headers.
+- status: done
+- attempts: 1/3
+- delta: each behaviour fix has a red-then-green test in tests/layerinspector-dom, inplace-editor-dom, app-ux-commands-dom, layerlist-dom or floating-inspector-dom. Not reproduced, left unchanged: InPlaceRichField:101 picker restore race (happy-dom). Not attempted: FloatingInspectorGrip:82 inert pointerleave; App.tsx:239 inert tab-out was checked by hand in Chrome (Tab from Description landed in ABV's editor). Follow-up: in-place edits now key their history step per session (App inPlaceStep), so typing after an undo mid-session is its own step (tests/app-v3-dom). Left for a decision: InPlacePlainField decimal comma (an existing test pins "5,8" kept as typed) and LayerInspector:250 single-layer name on touch (#859 chose icon-only).
+- attempted-in: .agents/worktrees/fix-inplace @ fix/review-inplace
+- evidence: fix/review-inplace — npm test (one load timeout in gesture-boxes, passes alone; CI test job green), tsc --noEmit, npm run lint, knip 6.38.0 and check-release origin/main (see PR). Vite dev server at 1500×950: barcode at 0.5pt shows the warning under a 340px toolbar that keeps its place; Tab from pill Size reaches Layer properties then Finish editing; multi-select sliders and Position both 30px with 16px icons; ≠ marks above the swatches for Barcode + Name; ABV 150 shows "Must be at most 20." under the toolbar.
+- release: binary-impacting; queued Fixed bullets under Unreleased, no version bump.
 ## 2026-12-17 review-guides-857
 - finding: [correctness/high] scripts/generate-lib.ts:389, src/model/layers.ts:49, src/components/LayerInspectorSections.tsx:144, src/model/editGestures.ts:26, src/components/Rulers.tsx:428, src/components/GuidePicker.tsx:172, src/useGuideAnchors.ts:33 — #857 review findings 3, 5, 6 (guide reset half), 7, 10, 13, 14, plus the #857 cutlist items (guideAnchor.ts:35, useGuideAnchors.ts:92, inspector.mdx:11, LayerInspectorSections.tsx:87 PRE, and the #857 nits).
 - status: done

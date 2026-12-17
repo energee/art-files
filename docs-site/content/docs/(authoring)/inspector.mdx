@@ -16,7 +16,7 @@ Drag the grip to move the toolbar, or focus the grip and use the arrow keys. Cli
 
 Esc, a click on the empty pasteboard or **✕** in Layer actions clears the selection and closes the inspector. Esc inside a field or during a drag only cancels that change. Esc while editing on the label finishes the edit and keeps what you typed.
 
-Lengths show in the app's one unit: inches, millimetres, points or pixels, picked in the ruler corner or under View → **Units** (see [Preview](/docs/preview#rulers-and-guides)). It is display only; under the hood it's still PDF points. It converts X, Y, binding gap, width, height, wrap width, barcode module width, QR size and stroke width. Type size and letter spacing stay in points (the typographic unit) and character height in millimetres; hover a field's unit to see why.
+Lengths show in the app's one unit: inches, millimetres, points or pixels, picked in the ruler corner or under View → **Units** (see [Preview](/docs/preview#rulers-and-guides)). It is display only; under the hood it's still PDF points. It converts X, Y, binding gap, width, height, wrap width, barcode module width, QR size and stroke width. Type size and letter spacing stay in points (the typographic unit) and character height in millimetres; hover a field's unit to see why. The first click in any number field selects its value, so typing replaces it.
 
 ## Several layers at once
 
@@ -44,7 +44,7 @@ The **lock** is canvas-only: drag, resize and nudge are off, but values typed he
 
 ## Content
 
-Sits right under the header, captioned by what it is (Text, Code, Link, Texture…). Depends on the kind:
+Sits right under the layer actions, captioned by what it is (Text, Code, Link, Texture…). Depends on the kind:
 
 - **Text and numbers.** In Label, Mask and Compare, the **T** button opens the [on-label editor](/docs/editing) instead of showing a second field. If the layer is out of view, the field opens here instead. Rendered and Can keep the field here. Choice lists (Style) and code boxes stay here in every view. Number layers (ABV) take plain decimals (`6`, `6.5`, `-1`), not `1e1` or `6.`; blank counts as not filled yet. Code-as-text layers validate like a barcode.
 - **Image.** Drop or pick a file. SVG logos take the slot's fill. Rasters print as you authored them.

@@ -586,6 +586,26 @@ it("undoes inline font, size and typing together without changing the preceding 
   });
 });
 
+// ⌘Z mid-session takes back the session's step; the next keystroke opens a
+// new one rather than folding into whatever came before the session.
+it("an in-place edit after an undo in the same session is its own step", async () => {
+  await withCanvasEditor(async (p) => {
+    const name = layerOf(p(), "name") as TextLayer;
+    const text = () => (layerOf(p(), "name") as TextLayer).lines[0].text;
+    const typed = (value: string) => [{ ...name.lines[0], text: value }];
+    await act(async () => p().onEditType!("wordmark", { size: 27 }, true));
+    await act(async () => p().onEditText("name", typed("Aurora"), true));
+    await act(async () => p().onEditText("name", typed("Aurora B"), false));
+    await pressUndo();
+    expect(text()).toBe(name.lines[0].text);
+    await act(async () => p().onEditText("name", typed("Borealis"), false));
+    expect(text()).toBe("Borealis");
+    await pressUndo();
+    expect(text()).toBe(name.lines[0].text);
+    expect(layerOf(p(), "wordmark")).toMatchObject({ size: 27 });
+  });
+});
+
 it("each arrow nudge has its own undo step (#287)", async () => {
   const { container, unmount } = await mountEditor();
   try {

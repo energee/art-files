@@ -275,6 +275,27 @@ function computeCaret(root: HTMLDivElement, lines: HTMLDivElement[]) {
   };
 }
 
+/** How many characters of `root`'s text precede (node, offset). Line breaks
+ *  between line-divs count for nothing, as in Range.toString(). */
+function textOffset(root: HTMLDivElement, node: Node, offset: number): number {
+  const range = document.createRange();
+  range.setStart(root, 0);
+  range.setEnd(node, offset);
+  return range.toString().length;
+}
+
+/** textOffset's inverse: the text position `n` characters in, clamped to the end. */
+function textPoint(root: HTMLDivElement, n: number): [Node, number] {
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let last: Text | null = null;
+  for (let node = walk.nextNode() as Text | null; node; node = walk.nextNode() as Text | null) {
+    if (n <= node.length) return [node, n];
+    n -= node.length;
+    last = node;
+  }
+  return last ? [last, last.length] : [root, 0];
+}
+
 /** Manual Range-based plain-text insert, used only if execCommand is ever
  *  unavailable. Doesn't split embedded newlines into separate line-divs
  *  (execCommand does, matching a native Enter). */
@@ -318,7 +339,9 @@ export function useTextField(opts: {
   const { lines, onChange, base, uppercase = false, paint = paintSidebarLine, retainSelection = false } = opts;
   const rootRef = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState(false);
-  const seeded = useRef(false);
+  // The lines the DOM last held, in editor form: what was seeded or emitted.
+  // A retained session reseeds only when `lines` stops matching it (an undo).
+  const shown = useRef<string | null>(null);
   const savedSelection = useRef<Range | null>(null);
   const rememberSelection = useCallback(() => {
     if (!retainSelection) return;
@@ -344,14 +367,28 @@ export function useTextField(opts: {
 
   // Seeding reads `lines` only; `base` is consulted at emit time, so a style
   // change while unfocused reseeds nothing and a keystroke's config clone
-  // never reseeds a focused field.
+  // never reseeds a focused field. A retained canvas session keeps its DOM
+  // while focus is in its pill, unless `lines` changed from what the field
+  // last showed (an undo or redo): then it reseeds and keeps the remembered
+  // selection at the same text offsets.
   useEffect(() => {
-    if (focused || (retainSelection && seeded.current)) return;
+    if (focused) return;
     const root = rootRef.current;
     if (!root) return;
-    seedDom(root, toEditorLines(lines), paint);
-    seeded.current = true;
+    const editorLines = toEditorLines(lines);
+    const key = JSON.stringify(editorLines);
+    if (retainSelection && key === shown.current) return;
+    const kept = retainSelection && savedSelection.current;
+    const at = kept && [textOffset(root, kept.startContainer, kept.startOffset), textOffset(root, kept.endContainer, kept.endOffset)];
+    seedDom(root, editorLines, paint);
+    shown.current = key;
     savedSelection.current = null;
+    if (at) {
+      const range = document.createRange();
+      range.setStart(...textPoint(root, at[0]));
+      range.setEnd(...textPoint(root, at[1]));
+      savedSelection.current = range;
+    }
   }, [lines, paint, focused, retainSelection]);
 
   // Face changes repaint existing runs, never replace the selected text nodes.
@@ -360,8 +397,9 @@ export function useTextField(opts: {
     if (root) for (const line of lineDivs(root)) repaintLine(line, paint);
   }, [paint]);
 
-  // Selection tracking is scoped to while the field is focused, via a
-  // document-level listener so it also catches arrow-key and Home/End/
+  // Selection tracking is scoped to while the field is focused, or for a
+  // retained canvas session to the whole session (focus moves into its pill),
+  // via a document-level listener so it also catches arrow-key and Home/End/
   // Select-All selection changes.
   useEffect(() => {
     if (!focused && !retainSelection) return;
@@ -389,7 +427,9 @@ export function useTextField(opts: {
     const root = rootRef.current;
     if (!root) return;
     rememberSelection();
-    onChange(fromEditorLines(readLines(root), base));
+    const next = fromEditorLines(readLines(root), base);
+    shown.current = JSON.stringify(toEditorLines(next));
+    onChange(next);
   };
 
   /** Bold / White ink over a PART of a line: wraps the selection in a
@@ -442,8 +482,13 @@ export function useTextField(opts: {
       span.appendChild(range.extractContents());
       range.insertNode(span);
       // Update the live range: adding a new one refocuses the editable in
-      // Chromium, pulling keyboard focus off the inspector's toggle.
+      // Chromium, pulling keyboard focus off the inspector's toggle. WebKit
+      // before Safari 17 hands out a copy, which must be added back.
       range.selectNodeContents(span);
+      if (sel.getRangeAt(0) !== range) {
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
     }
     repaintLine(line, paint);
     emitChange();

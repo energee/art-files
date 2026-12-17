@@ -4,8 +4,7 @@
 // padding, a click's page point, the snap
 // marks a drag reports (SnapMark, SnapLines) and their colours, the
 // readout's inch format, and the on-screen ink of a style.
-// Values, style objects and layout reads (the sheet's rect, the window's
-// width); no React state. Split out of PreviewCompare.tsx (#433).
+// Values, style objects and layout reads (the sheet's rect); no React state. Split out of PreviewCompare.tsx (#433).
 import type { ResizeHandle } from "@/model/edit";
 import { ART, cssFill, PAGE } from "@/layout";
 import type { StrokeSpec } from "@/plan";

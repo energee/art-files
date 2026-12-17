@@ -517,7 +517,8 @@ export const BarcodeGeometry = memo(function BarcodeGeometry(props: Ctx & { laye
         id={`${id}-modulew`} label={t("Module width")} unit={props.unit} value={layer.moduleW}
         min={0.01} max={10} step={0.01} dragStep={0.05}
         onChange={(moduleW) => set({ moduleW })} />}
-      {warning && <p className="text-[11px] text-warning-text">{warning}</p>}
+      {/* Floating, the warning sits under the toolbar's Module width (LayerInspector). */}
+      {!props.floating && warning && <p className="text-[11px] text-warning-text">{warning}</p>}
       <DimensionField badge={badge(["h"], t("Height"))}
         id={`${id}-h`} label={t("Height")} unit={props.unit} value={layer.h}
         min={1} max={300} {...PT}

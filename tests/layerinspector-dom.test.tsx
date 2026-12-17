@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LayerInspector } from "../src/components/LayerInspector";
 import { FieldPair, Row } from "../src/components/LayerInspectorControls";
 import { ScrubField } from "../src/components/ScrubField";
+import type { Peer } from "../src/model/multiEdit";
 import { DESIGN_DPI, SHIPPED_BLEED_IN, setOutputDpi } from "../src/layout";
 import type {
   BarcodeLayer, ImageLayer, Layer, QrLayer, TextLayer,
@@ -1291,5 +1292,47 @@ describe("on a touch screen", () => {
     const classes = byLabel(name)!.parentElement!.className.split(" ");
     expect(classes).toContain("gap-1.5");
     expect(classes).toContain("touch:gap-3");
+  });
+});
+
+// The floating inspector moves a control onto its toolbar and hides the panel
+// that held its status by default, so the status travels with the control.
+describe("floating toolbar status", () => {
+  const anchor = {
+    pane: { current: null }, page: () => null, layerId: "x",
+    liveView: { get: () => ({ z: 1, x: 0, y: 0 }), set: () => {}, subscribe: () => () => {} },
+  };
+  /** Shown text: in the document and under no hidden ancestor. */
+  const visible = (text: string) => [...container.querySelectorAll("p")]
+    .some((p) => p.textContent?.includes(text) && !p.closest("[hidden]"));
+
+  it("warns about a narrow barcode module beside the toolbar's Module width", () => {
+    render(barcode({ moduleW: 0.5 }), { anchor });
+    expect(visible("Use at least 0.72pt")).toBe(true);
+  });
+
+  it("shows a number layer's invalid value beside its edit button", () => {
+    const abv = text({ id: "abv", name: "ABV", input: "number", min: 0, max: 20 });
+    render(abv, { anchor, onEditText: () => true, content: <p>field</p>, error: "ABV must be at most 20" });
+    expect(byLabel("Edit abv text")).not.toBeNull();
+    expect(visible("ABV must be at most 20")).toBe(true);
+  });
+
+  // A disclosure says expanded; "pressed" as well announces the state twice.
+  it("names the section toggles' state once, as expanded", () => {
+    render(text(), { anchor, section: "position" });
+    const position = byLabel("Position")!;
+    expect(position.getAttribute("aria-expanded")).toBe("true");
+    expect(position.hasAttribute("aria-pressed")).toBe(false);
+    expect(position.hasAttribute("data-pressed")).toBe(true);
+  });
+
+  it("marks the toolbar's fill swatch and plate toggle when the selection differs", () => {
+    const other = { layer: text({ id: "b", style: { fill: "#000000", layer: "white" } }) } as Peer;
+    render(text(), { anchor, others: [other] });
+    const tools = container.querySelector('[data-slot="inspector-tools"]')!;
+    const marks = [...tools.querySelectorAll("[data-mixed]")].map((m) => m.getAttribute("aria-label"));
+    expect(marks.some((m) => m?.includes("Fill"))).toBe(true);
+    expect(marks.some((m) => m?.includes("Plate"))).toBe(true);
   });
 });

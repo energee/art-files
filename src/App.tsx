@@ -217,7 +217,8 @@ const benchedNotes = (dropped: { values: string[]; variants: string[] }): string
 const TAB_TOASTS = ["label-warning", "restore-warning", "image-warning", "switched"] as const;
 
 /** Focuses a layer's value field in the inspector (`<id>-content`, see
- *  contentFor). The inspector mounts a frame or two after a selection, so this
+ *  contentFor), or clicks it when it is the inspector's T button, which opens
+ *  the on-label editor. The inspector mounts a frame or two after a selection, so this
  *  waits for the field. A focused toast control is blurred first: leaving the
  *  toast region any other way lets Sonner hand focus back to whatever held it
  *  before the toast, which would undo this. `stillActive` is read each frame:
@@ -553,6 +554,17 @@ export const DocumentEditor = memo(function DocumentEditor({
   // PreviewCompare). While set, planLayers skips it via the render source's
   // skip set so the editor's live DOM text IS the layer — no doubled glyphs.
   const [editSession, setEditSession] = useState<string | null>(null);
+  // For the once-registered Delete and nudge listeners: the session owns
+  // those keys even when a press beside its box left focus on <body>.
+  const editSessionRef = useRef(editSession);
+  editSessionRef.current = editSession;
+  // Each in-place session's history key: its edits fold into one step, and an
+  // undo mid-session (which clears the key) makes the next edit a step of its own.
+  const inPlaceSessions = useRef(0);
+  const inPlaceStep = (first: boolean): string => {
+    if (first) inPlaceSessions.current += 1;
+    return `in-place-${inPlaceSessions.current}`;
+  };
   const [layerHover] = useState(createLayerHover);
   const [transforming, setTransforming] = useState(false);
   // The header carries no messages; everything reported here is a toast
@@ -705,11 +717,11 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  the LABEL as an override, never in the master. The master is the template
    *  and changes only through the reviewed Save Master (see edit.ts's
    *  patchLayers for the rule). */
-  const patch = (id: string, p: DeepPartial<Layer>, coalesce?: boolean) =>
+  const patch = (id: string, p: DeepPartial<Layer>, coalesce?: Coalesce) =>
     patchMany([[id, p]], coalesce);
   /** patch for several layers in ONE doc edit (one clone, one undo entry) —
    *  a group drag patches every selected layer per pointermove. */
-  const patchMany = (entries: [string, DeepPartial<Layer>][], coalesce?: boolean) =>
+  const patchMany = (entries: [string, DeepPartial<Layer>][], coalesce?: Coalesce) =>
     edit((d) => patchLayers(d, entries), coalesce);
   /** An image layer holding raster art (PNG/JPEG), which has no plate toggle. */
   const isRaster = (l: Layer) =>
@@ -971,8 +983,9 @@ export const DocumentEditor = memo(function DocumentEditor({
       // A field, popup, the inspector or a roving-focus widget owns the arrow
       // keys while it holds focus: nudging the canvas behind an open Select
       // (and eating the key the list needs) is never what the arrow meant.
-      // A modal dialog blocks the canvas wherever focus is (#244).
-      if (keyOwner(e.target) || dialogOpen()) return;
+      // A modal dialog blocks the canvas wherever focus is (#244), and an
+      // in-place session keeps its layer still.
+      if (keyOwner(e.target) || dialogOpen() || editSessionRef.current) return;
       // Already handled on the way up — the 3D can's OrbitControls pan and
       // rotate on the arrows and preventDefault them.
       if (e.defaultPrevented) return;
@@ -985,7 +998,8 @@ export const DocumentEditor = memo(function DocumentEditor({
   }, []);
 
   // Delete / Backspace removes the selected layers (the Remove Layer
-  // command) when focus is on the canvas or the page. Gated like the nudge:
+  // command) when focus is on the canvas or the page and no in-place
+  // session is open. Gated like the nudge:
   // a field, popup, the inspector or a widget owns the key, and so does a
   // focused Layers row, which removes with its own focus hand-off. So does
   // any other focused button (a toolbar control) and anything inside the
@@ -996,7 +1010,7 @@ export const DocumentEditor = memo(function DocumentEditor({
     const onKey = (e: KeyboardEvent) => {
       if (!activeRef.current || (e.key !== "Delete" && e.key !== "Backspace")) return;
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
-      if (keyOwner(e.target) || dialogOpen()) return;
+      if (keyOwner(e.target) || dialogOpen() || editSessionRef.current) return;
       if ((e.target as Element | null)?.closest?.("[data-layer-id], button, [data-sonner-toaster]")) return;
       const cmd = commandsRef.current.find((c) => c.id === "layer-remove");
       if (!cmd || cmd.disabled) return;
@@ -2889,14 +2903,15 @@ export const DocumentEditor = memo(function DocumentEditor({
               selected={selected}
               onPick={pick}
               // Live per-keystroke updates so the canvas render IS the edit
-              // feedback, folded into one undo step per session. Keystrokes
+              // feedback, folded into one undo step per session (inPlaceStep;
+              // an undo or another edit mid-session starts a new one). Keystrokes
               // learn no choice (every prefix would join the list); the
               // session's final value is learned once, on commit, inside
               // that same undo step.
-              onEditUppercase={(id, uppercase, first) => patch(id, { style: { uppercase } }, !first)}
+              onEditUppercase={(id, uppercase, first) => patch(id, { style: { uppercase } }, inPlaceStep(first))}
               fontFamily={family}
-              onEditType={phone ? undefined : (id, change, first) => patch(id, change, !first)}
-              onEditText={(id, lines, first) => edit((d) => setContentIn(d, id, lines, false), !first)}
+              onEditType={phone ? undefined : (id, change, first) => patch(id, change, inPlaceStep(first))}
+              onEditText={(id, lines, first) => edit((d) => setContentIn(d, id, lines, false), inPlaceStep(first))}
               onEditCommit={(id) => edit((d) => learnValueIn(d, id), true)}
               onDrag={onDrag}
               onResize={onResize}
@@ -3098,7 +3113,7 @@ export const DocumentEditor = memo(function DocumentEditor({
               inspectorHidden && "invisible")}>
             <PickerProfile.Provider value={proofProfile}>
             {inspected && (
-              <LayerInspector key={inspected.layer.id} layer={inspected.layer}
+              <LayerInspector key={inspected.layer.id} layer={inspected.layer} error={errors[inspected.layer.id]}
                 anchor={phone ? undefined : {
                   pane: previewPane, page: inspectorPage, liveView, box: inspectorBox, layerId: inspected.layer.id,
                 }}
