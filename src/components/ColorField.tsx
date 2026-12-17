@@ -147,7 +147,8 @@ export function ColorField(props: {
   pickerControls?: ReactNode;
   /** The HEX/CMYK format menu: given, a switch calls this instead of
    *  onChange, so a multi-selection converts each layer's own colour
-   *  (model/multiEdit.ts formatPatch). Absent, onChange gets this colour converted. */
+   *  (model/multiEdit.ts formatPatch), and is told of a switch made while
+   *  there is no ink. Absent, onChange gets this colour converted. */
   onFormat?: (mode: ColorMode) => void;
 }) {
   const none = props.value === "none";
@@ -157,8 +158,11 @@ export function ColorField(props: {
   const text = draft?.fill === props.value ? draft.text : null;
   // The stored fill determines the editor, including external resets and swatches.
   // While no ink is active, remember the format to use when ink returns.
-  const [emptyMode, setEmptyMode] = useState<ColorMode>(props.value.startsWith("cmyk") ? "cmyk" : "hex");
-  const mode: ColorMode = none ? emptyMode : props.value.startsWith("cmyk") ? "cmyk" : "hex";
+  const valueMode: ColorMode = props.value.startsWith("cmyk") ? "cmyk" : "hex";
+  const [emptyMode, setEmptyMode] = useState<ColorMode>(valueMode);
+  // Follow the last ink's format, however it was entered.
+  if (!none && emptyMode !== valueMode) setEmptyMode(valueMode);
+  const mode: ColorMode = none ? emptyMode : valueMode;
   const hex = cssFill(props.value);
   const cmykRef = useRef<HTMLDivElement>(null);
   const apply = (value: Fill) => { setDraft(null); props.onChange(value); };
@@ -211,9 +215,9 @@ export function ColorField(props: {
           if (value !== "hex" && value !== "cmyk") return;
           setEmptyMode(value);
           setDraft(null);
-          if (none || value === mode) return;
+          if (value === mode) return;
           if (props.onFormat) props.onFormat(value);
-          else apply(value === "cmyk" ? toCmykFill(props.value) : hex as Fill);
+          else if (!none) apply(value === "cmyk" ? toCmykFill(props.value) : hex as Fill);
         }}
       >
         <SelectTrigger size="sm" aria-label={t("{{label}} color format", { label: props.label })}

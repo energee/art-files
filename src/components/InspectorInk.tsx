@@ -1,6 +1,6 @@
-import { memo } from "react";
+import { memo, useState } from "react";
 import { useTranslation } from "@/i18n";
-import { DEFAULT_STROKE_PX, PX } from "@/layout";
+import { DEFAULT_STROKE_PX, PX, toCmykFill } from "@/layout";
 import type { Layer } from "@/model/layers";
 import type { DeepPartial } from "@/model/merge";
 import { roundToStep } from "@/numeric";
@@ -37,9 +37,20 @@ export const InspectorInk = memo(function InspectorInk(props: Ctx & { layer: Lay
     />
   );
   const fillPlateBadge = !props.rasterArt && badge(["style.layer"], t("Plate"));
+  // The format a stroke turns on in: the one it was turned off in, or the
+  // one its picker's format menu was switched to while off.
+  const [strokeFormat, setStrokeFormat] = useState(style.stroke?.startsWith("cmyk") ? "cmyk" : "hex");
   const strokeSwitch = (
     <Switch aria-label={t("Outer stroke")} checked={strokeOn}
-      onCheckedChange={(on) => setStyle({ stroke: on === true ? (isCode ? "#FFFFFF" : "#000000") : "none" })} />
+      onCheckedChange={(on) => {
+        if (on !== true) {
+          setStrokeFormat(style.stroke?.startsWith("cmyk") ? "cmyk" : "hex");
+          setStyle({ stroke: "none" });
+          return;
+        }
+        const ink = isCode ? "#FFFFFF" : "#000000";
+        setStyle({ stroke: strokeFormat === "cmyk" ? toCmykFill(ink) : ink });
+      }} />
   );
   const strokeMetallic = strokeOn && (
     <MetallicToggle label={t("Stroke")} pressed={strokeLayerOf(style) === "metallic"}
@@ -76,7 +87,7 @@ export const InspectorInk = memo(function InspectorInk(props: Ctx & { layer: Lay
           <ColorField id={`quick-${id}-stroke-color`} label={t("Stroke")} value={style.stroke ?? "none"}
             triggerLabel={quickLabel(t("{{label}} color", { label: t("Stroke") }))}
             allowNone={false} onChange={(stroke) => setStyle({ stroke })}
-            onFormat={setFormat && ((mode) => setFormat("stroke", mode))}
+            onFormat={!strokeOn ? setStrokeFormat : setFormat && ((mode) => setFormat("stroke", mode))}
             compact={{
               weight: Math.min(strokePx / MAX_STROKE_PX, 1),
               description: strokeOn
