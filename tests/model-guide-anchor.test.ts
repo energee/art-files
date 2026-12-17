@@ -2,7 +2,7 @@
 // lines and edges (built-in and custom), anchoring and detaching patches,
 // overrides, promotion into masters and variants, and file validation.
 import { describe, expect, it } from "vitest";
-import { anchorPatch, detachPatch, layerTarget, type GuideTarget } from "../src/model/guideAnchor";
+import { anchorPatch, attachInPlacePatch, detachPatch, layerTarget, type GuideTarget } from "../src/model/guideAnchor";
 import {
   applyPromotions, bindingPatch, clearLabelOverride, clearOverride, labelOverriddenPaths,
   masterChanges, moveBy, overriddenPaths, patchLayer, patchLayerIn, patchLayers,
@@ -263,5 +263,21 @@ describe("guide gestures and binding coexistence", () => {
     const target: GuideTarget = { axis: "x", line: { id: 1, point: 90 }, edge: "center" };
     expect(sharedPatch(primary, [{ layer: free }, { layer: bound }], anchorPatch(target)))
       .toEqual([["art", anchorPatch(target)], ["free", anchorPatch(target)]]);
+  });
+});
+
+describe("attaching in place", () => {
+  it.each([
+    [{ axis: "x", line: "center", edge: "right" }],
+    [{ axis: "x", line: { id: 4, point: 123.4 }, edge: "left" }],
+    [{ axis: "y", line: "middle", edge: "bottom" }],
+    [{ axis: "y", line: "top", edge: "top" }],
+  ] as [GuideTarget][])("keeps the box where it was when attaching to %o", (target) => {
+    const layer = image({ x: 57, y: 33, guideX: "left", anchor: "left" });
+    const before = boxOf(layer);
+    const moved = { ...layer, ...attachInPlacePatch(layer, target, before, guides) } as ImageLayer;
+    expect(layerTarget(moved, target.axis)).toEqual(target);
+    expect(boxOf(moved).x).toBeCloseTo(before.x, 2);
+    expect(boxOf(moved).y).toBeCloseTo(before.y, 2);
   });
 });

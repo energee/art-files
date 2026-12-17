@@ -63,7 +63,7 @@ function render(layer: Layer, over: Partial<Parameters<typeof LayerInspector>[0]
   const props: Parameters<typeof LayerInspector>[0] = {
     layer, layerNames: NAMES, overridden: { variant: new Set<string>(), label: new Set<string>() },
     onChange: vi.fn(), onReset: vi.fn(), onUnbind: vi.fn(), onBind: vi.fn(),
-    onPickGuide: vi.fn(), onResetGuide: vi.fn(), onDetachGuide: vi.fn(),
+    onPickGuide: vi.fn(), onResetGuide: vi.fn(), onMatchGuide: vi.fn(), onDetachGuide: vi.fn(),
     ...over,
   };
   act(() => { root.render(createElement(LayerInspector, props)); });
@@ -783,7 +783,7 @@ describe("LayerInspector guide relationships", () => {
   });
 
   it("keeps label, variant and mixed guide resets even without an active guide", () => {
-    const { onReset, onChange } = render(text(), {
+    const { onReset, onMatchGuide } = render(text(), {
       overridden: { variant: new Set(["guideX"]), label: new Set(["guideX"]) },
       others: [{ layer: text({ id: "other", guideX: "right" }) }],
     });
@@ -794,8 +794,8 @@ describe("LayerInspector guide relationships", () => {
     click(variant);
     expect(onReset).toHaveBeenLastCalledWith("guideX", "variant");
     click(byLabel("Selected layers differ. Click to set Horizontal guide on all of them.")!);
-    // The guide's offset comes with it, measured from the matched guide.
-    expect(onChange).toHaveBeenLastCalledWith({ guideX: undefined, anchor: "center", x: text().x });
+    // The parent re-anchors each layer in place (useGuideAnchors.matchSelected).
+    expect(onMatchGuide).toHaveBeenLastCalledWith("x");
     expect(byLabel("Detach X from guide")).toBeNull();
   });
 

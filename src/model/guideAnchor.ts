@@ -2,8 +2,8 @@
 // while an object can attach any edge to a built-in or custom guide.
 import { bindingOf, type Layer } from "./layers";
 import type { LayerPatch } from "./editRecords";
-import type { Box } from "./place";
-import { anchorFraction, type Anchor } from "./position";
+import { placeLayers, type Box } from "./place";
+import { anchorFraction, type Anchor, type GuideLines } from "./position";
 import { PT_STEP, roundToStep } from "../numeric";
 
 /** Custom guide position in model coordinates, without the preview bleed shift. */
@@ -44,6 +44,21 @@ export function anchorPatch(target: GuideTarget): LayerPatch {
     guideY: { line: target.line, edge: target.edge }, y: 0,
     vAnchor: target.edge === "bottom" ? "bottom" : "top",
   };
+}
+
+/** Attach to `target` without moving the layer, like a constraint change:
+ *  the offset is converted so its box stays where it is. `box` gives the
+ *  measured size; both placements are computed here, so its space (page or
+ *  model) does not matter. Ignores any binding: only a layer free on
+ *  `target`'s axis takes a guide there. */
+export function attachInPlacePatch(layer: Layer, target: GuideTarget, box: Box, guides: GuideLines): LayerPatch {
+  const patch = anchorPatch(target);
+  const place = (l: Layer) => placeLayers([{ ...l, binding: undefined }], () => box, guides).get(l.id)!;
+  const now = place(layer);
+  const next = place({ ...layer, ...patch } as Layer);
+  return target.axis === "x"
+    ? { ...patch, x: roundToStep(now.x - next.x, PT_STEP) }
+    : { ...patch, y: roundToStep(now.y - next.y, PT_STEP) };
 }
 
 /** Release one axis at its measured position, preserving the other axis. */

@@ -111,6 +111,9 @@ export function LayerInspector(props: {
    *  that axis only. */
   onPickGuide?: () => void;
   onResetGuide?: (axis: "x" | "y") => void;
+  /** The guide row's ≠: anchor every selected layer to this layer's guide
+   *  on `axis` without moving it. */
+  onMatchGuide?: (axis: "x" | "y") => void;
   onDetachGuide?: (axis: "x" | "y") => void;
   /** The kind's content editor (rich text, image drop, code value), built by
    *  the parent and rendered under the header. */
@@ -156,6 +159,7 @@ export function LayerInspector(props: {
   const onBind = useStableCallback((to: string, side: BindingSide) => props.onBind?.(to, side));
   const onPickGuide = useStableCallback(() => props.onPickGuide?.());
   const onResetGuide = useStableCallback((axis: "x" | "y") => props.onResetGuide?.(axis));
+  const onMatchGuide = useStableCallback((axis: "x" | "y") => props.onMatchGuide?.(axis));
   const onDetachGuide = useStableCallback((axis: "x" | "y") => props.onDetachGuide?.(axis));
   const onMore = useStableCallback((section: Parameters<Ctx["onMore"]>[0]) => props.onMore?.(section));
   // App builds new Sets with every edit; only new contents should reach `badge`.
@@ -170,12 +174,16 @@ export function LayerInspector(props: {
   const peersKey = multi ? JSON.stringify([layer, props.others]) : "";
   // eslint-disable-next-line react-hooks/exhaustive-deps -- peersKey is layer and props.others by value
   const peers = useMemo(() => (multi ? { layer, others: props.others! } : null), [peersKey]);
-  // A guide's offset is measured from the guide, so matching the guide
-  // matches its offset too; a peer's own x/y would land elsewhere on it.
+  // A guide's ≠ goes to the parent, which re-anchors each layer in place:
+  // copying the guide alone would read each layer's x/y against a new line.
   const mixedMark = useCallback((paths: readonly string[], label: string) =>
     peers && isMixed(peers.layer, peers.others, paths) && (
-      <MixedMark label={label} onMatch={() => set(pickPaths(peers.layer, withGuideOffsets(paths)))} />
-    ), [peers, set]);
+      <MixedMark label={label} onMatch={() => {
+        if (paths.includes("guideX")) onMatchGuide("x");
+        else if (paths.includes("guideY")) onMatchGuide("y");
+        else set(pickPaths(peers.layer, paths));
+      }} />
+    ), [peers, set, onMatchGuide]);
   const badge = useCallback((paths: readonly string[], label: string) => (
     <>
       {mixedMark(paths, label)}
@@ -375,12 +383,6 @@ export function LayerInspector(props: {
 /** Beside a control the selected layers differ on (model/multiEdit.ts's
  *  isMixed): a click sets the shown value on all of them. Sits in the badge
  *  slot, so every control gets it without a prop of its own. */
-const GUIDE_OFFSET: Record<string, string> = { guideX: "x", guideY: "y" };
-/** `paths` plus the offset path of each guide among them. */
-function withGuideOffsets(paths: readonly string[]): string[] {
-  return paths.flatMap((p) => GUIDE_OFFSET[p] ? [p, GUIDE_OFFSET[p]] : [p]);
-}
-
 function MixedMark(props: { label: string; onMatch: () => void }) {
   const { t } = useTranslation();
   const title = t("Selected layers differ. Click to set {{label}} on all of them.", { label: t(props.label) });

@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { layerBoxes } from "../src/planLayers";
 import { BLEED_SHIFT } from "../src/layout";
 import { DEFAULT_RENDER } from "../src/settings";
+import { layerTarget } from "../src/model/guideAnchor";
 
 type PreviewProps = import("react").ComponentProps<typeof import("../src/components/PreviewCompare").PreviewCompare>;
 type RulersProps = import("react").ComponentProps<typeof import("../src/components/Rulers").Rulers>;
@@ -221,10 +222,10 @@ it("keeps layers on one custom guide when their stored points differ by float no
   expect(measured("volume").x).toBeCloseTo(line.point + 15);
 });
 
-// The guide row's ≠ gives every selected layer the shown layer's guide. The
-// offset is measured from that guide, so it must travel too: a peer keeping
-// its absolute x as an offset from the new line jumps across the label.
-it("matching a mixed guide lines the peers up on it instead of reading their x as an offset", async () => {
+// The guide row's ≠ gives every selected layer the shown layer's guide. Like
+// a constraint change, each layer stays where it is: its offset is converted
+// to the new guide instead of being copied or kept as a number.
+it("matching a mixed guide anchors the peers to it without moving them", async () => {
   await mountEditor();
   await act(async () => probe.preview!.onPick("name", {}));
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click());
@@ -233,9 +234,27 @@ it("matching a mixed guide lines the peers up on it instead of reading their x a
   await act(async () => { probe.preview!.onDrag("name", 12, 0, true); });
   await act(async () => probe.preview!.onPick("volume", {}));
   await act(async () => probe.preview!.onPick("name", { toggle: true }));
+  const before = measured("volume");
   const match = document.querySelector<HTMLButtonElement>('[aria-label="Selected layers differ. Click to set Horizontal guide on all of them."]')!;
   await act(async () => match.click());
-  expect(measured("volume").x).toBeCloseTo(measured("name").x);
+  const volume = probe.preview!.layers.find((l) => l.id === "volume")!;
+  expect(volume.guideX).toEqual({ line: "left", edge: "left" });
+  expect(measured("volume").x).toBeCloseTo(before.x, 2);
+});
+
+it("matching a mixed guide to none detaches the peers in place", async () => {
+  await mountEditor();
+  await act(async () => probe.preview!.onPick("name", {}));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click());
+  const picker = await startPicking();
+  await act(async () => picker.onChoose({ axis: "x", line: "left", edge: "left" }));
+  await act(async () => probe.preview!.onPick("volume", { toggle: true }));
+  const before = measured("name");
+  const match = document.querySelector<HTMLButtonElement>('[aria-label="Selected layers differ. Click to set Horizontal guide on all of them."]')!;
+  await act(async () => match.click());
+  const name = probe.preview!.layers.find((l) => l.id === "name")!;
+  expect(layerTarget(name, "x")).toBeUndefined();
+  expect(measured("name").x).toBeCloseTo(before.x, 1);
 });
 
 // The ruler keeps a free copy of a guide under its owners. Moving the owned

@@ -3115,6 +3115,7 @@ export const DocumentEditor = memo(function DocumentEditor({
                   anchors.start();
                 }}
                 onResetGuide={anchors.resetSelected}
+                onMatchGuide={anchors.matchSelected}
                 onDetachGuide={anchors.detachSelected}
                 onUnbind={() => onUnbind(inspected.layer.id)}
                 onBind={(to, side) => {

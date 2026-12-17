@@ -5,7 +5,7 @@
 // and the inspector's per-axis Reset offset and Detach for the selection.
 import { useEffect, useMemo, useState } from "react";
 import { dialogOpen, isTypingTarget } from "@/keys";
-import { anchorPatch, detachPatch, layerTarget, type GuideTarget } from "@/model/guideAnchor";
+import { anchorPatch, attachInPlacePatch, detachPatch, layerTarget, type GuideTarget } from "@/model/guideAnchor";
 import type { LayerPatch } from "@/model/editRecords";
 import { bindingOf, type Layer } from "@/model/layers";
 import type { Box } from "@/model/place";
@@ -124,6 +124,24 @@ export function useGuideAnchors({
   const resetSelected = useStableCallback((axis: GuideAxis) => {
     patchMany(selectedOwners(axis).map((owner) => [owner.id, axis === "x" ? { x: 0 } : { y: 0 }]));
   });
+  /** The guide row's ≠: give the selected layers the inspected layer's guide
+   *  on `axis` (or none), each converted so it stays where it is. */
+  const matchSelected = useStableCallback((axis: GuideAxis) => {
+    if (!layer) return;
+    const boxes = rowBoxes();
+    if (!boxes) { waitForBoxes(); return; }
+    const target = layerTarget(layer, axis);
+    // The peers that show this control, as any inspector change reaches them.
+    const keys: LayerPatch = axis === "x" ? { guideX: layer.guideX, anchor: layer.anchor } : { guideY: layer.guideY, vAnchor: layer.vAnchor };
+    const peers = shared(layer, keys).slice(1).flatMap(([id]) => rows.filter((r) => r.layer.id === id).map((r) => r.layer));
+    const entries: Entries = [];
+    for (const peer of peers) {
+      const box = boxes.get(peer.id)!;
+      if (target) entries.push([peer.id, attachInPlacePatch(peer, target, box, guides)]);
+      else if (layerTarget(peer, axis)) entries.push([peer.id, detachPatch(peer, axis, box)]);
+    }
+    patchMany(entries);
+  });
   const detachSelected = useStableCallback((axis: GuideAxis) => {
     const owners = selectedOwners(axis);
     if (!detach(owners, axis)) return;
@@ -192,5 +210,5 @@ export function useGuideAnchors({
     setPick(null);
   });
   const picker = pick ? { axes: pick.axes, guides, onPreview, onChoose, onCancel: cancel } : undefined;
-  return { manual, attached, add, move, remove, start, resetSelected, detachSelected, picker, previewLayers };
+  return { manual, attached, add, move, remove, start, resetSelected, matchSelected, detachSelected, picker, previewLayers };
 }
