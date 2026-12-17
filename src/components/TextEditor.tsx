@@ -22,7 +22,7 @@
 // pair typed into a line reseeds as a painted run, markers gone, exactly as
 // the renderers would draw it. There is no escape for a literal pair; adding
 // one would change the run grammar both renderers parse.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { CaseUpper, Bold, Heading as HeaderIcon } from "lucide-react";
 import { WhiteInk } from "./icons";
 import type { Style } from "@/types";
@@ -312,10 +312,30 @@ export function useTextField(opts: {
   base: Style;
   uppercase?: boolean;
   paint?: LinePaint;
+  /** A canvas session stays live while its font and size controls have focus. */
+  retainSelection?: boolean;
 }) {
-  const { lines, onChange, base, uppercase = false, paint = paintSidebarLine } = opts;
+  const { lines, onChange, base, uppercase = false, paint = paintSidebarLine, retainSelection = false } = opts;
   const rootRef = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState(false);
+  const seeded = useRef(false);
+  const savedSelection = useRef<Range | null>(null);
+  const rememberSelection = useCallback(() => {
+    if (!retainSelection) return;
+    const root = rootRef.current;
+    const sel = window.getSelection();
+    if (root && sel?.rangeCount && root.contains(sel.getRangeAt(0).commonAncestorContainer))
+      savedSelection.current = sel.getRangeAt(0).cloneRange();
+  }, [retainSelection]);
+  const restoreSelection = useCallback(() => {
+    const root = rootRef.current;
+    const range = savedSelection.current;
+    if (!root || !range || !root.contains(range.commonAncestorContainer)) return;
+    root.focus({ preventScroll: true });
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+  }, []);
   // Whether every line the caret/selection touches is bold/white/header —
   // drives the toolbar's pressed state. A display cache re-derived from the
   // DOM on every selectionchange and after every toggle, never the source
@@ -326,22 +346,31 @@ export function useTextField(opts: {
   // change while unfocused reseeds nothing and a keystroke's config clone
   // never reseeds a focused field.
   useEffect(() => {
-    if (focused) return;
+    if (focused || (retainSelection && seeded.current)) return;
     const root = rootRef.current;
     if (!root) return;
     seedDom(root, toEditorLines(lines), paint);
-  }, [lines, paint, focused]);
+    seeded.current = true;
+    savedSelection.current = null;
+  }, [lines, paint, focused, retainSelection]);
+
+  // Face changes repaint existing runs, never replace the selected text nodes.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (root) for (const line of lineDivs(root)) repaintLine(line, paint);
+  }, [paint]);
 
   // Selection tracking is scoped to while the field is focused, via a
   // document-level listener so it also catches arrow-key and Home/End/
   // Select-All selection changes.
   useEffect(() => {
-    if (!focused) return;
+    if (!focused && !retainSelection) return;
     const onSelectionChange = () => {
       const root = rootRef.current;
       if (!root) return;
       const sel = linesInSelection(root);
       if (!sel.length) return;
+      rememberSelection();
       // Same booleans → same object, so a caret move that changes nothing
       // doesn't re-render the consumer on every keystroke.
       const next = computeCaret(root, sel);
@@ -350,13 +379,16 @@ export function useTextField(opts: {
           ? prev : next
       ));
     };
+    // Focus can place the caret before this listener is installed.
+    onSelectionChange();
     document.addEventListener("selectionchange", onSelectionChange);
     return () => document.removeEventListener("selectionchange", onSelectionChange);
-  }, [focused]);
+  }, [focused, retainSelection, rememberSelection]);
 
   const emitChange = () => {
     const root = rootRef.current;
     if (!root) return;
+    rememberSelection();
     onChange(fromEditorLines(readLines(root), base));
   };
 
@@ -376,13 +408,13 @@ export function useTextField(opts: {
     const root = rootRef.current;
     const sel = window.getSelection();
     if (!root || !sel || sel.rangeCount === 0) return false;
-    const range0 = sel.getRangeAt(0);
-    const selected = range0.toString();
+    const range = sel.getRangeAt(0);
+    const selected = range.toString();
     // A run lives inside ONE line-div. Compare the range's line containers,
     // not the text: Range.toString() has no "\n" at a div boundary, and a
     // range ending at offset 0 of the next line (which linesInSelection
     // drops as a graze) would otherwise extract text out of both lines.
-    if (closestLineEl(range0.startContainer, root) !== closestLineEl(range0.endContainer, root))
+    if (closestLineEl(range.startContainer, root) !== closestLineEl(range.endContainer, root))
       return false;
     const sels = linesInSelection(root);
     if (sels.length !== 1) return false;
@@ -395,9 +427,8 @@ export function useTextField(opts: {
       // it — can turn it off.
       if (selected && selected !== owner.textContent) return true;
       delete owner.dataset[attr];
-      // A span with no flags left is not a run any more — unwrap it.
-      if (owner.dataset.bold !== "true" && owner.dataset.white !== "true")
-        owner.replaceWith(...Array.from(owner.childNodes));
+      // Keep the neutral span until the next seed. Unwrapping it moves
+      // selected nodes and collapses the browser's caret.
     } else if (line.dataset[attr] === "true") {
       return true; // the whole line already carries it
     } else {
@@ -408,15 +439,11 @@ export function useTextField(opts: {
       // another, which is exactly what selecting across an existing run
       // does. A partly-covered span is split and re-nested; the blur reseed
       // flattens it back to canonical form.
-      const range = sel.getRangeAt(0);
       span.appendChild(range.extractContents());
       range.insertNode(span);
-      // Keep the run selected, so the toggle reads as pressed and a second
-      // press undoes it.
-      const after = document.createRange();
-      after.selectNodeContents(span);
-      sel.removeAllRanges();
-      sel.addRange(after);
+      // Update the live range: adding a new one refocuses the editable in
+      // Chromium, pulling keyboard focus off the inspector's toggle.
+      range.selectNodeContents(span);
     }
     repaintLine(line, paint);
     emitChange();
@@ -429,6 +456,12 @@ export function useTextField(opts: {
    *  per-line flag like the other two (TextLayer.headerScale sets every
    *  header line), so it takes the same path. */
   const toggle = (attr: Flag) => {
+    // Only the canvas needs to recover a selection from font or size controls.
+    // The inspector uses the live selection without taking focus from a toggle.
+    if (retainSelection) {
+      rememberSelection();
+      restoreSelection();
+    }
     const root = rootRef.current;
     if (!root) return;
     if (attr !== "header" && wrapSelection(attr)) return;
@@ -454,7 +487,7 @@ export function useTextField(opts: {
     style: uppercase ? UPPERCASE : undefined,
     onInput: emitChange,
     onFocus: () => setFocused(true),
-    onBlur: () => setFocused(false),
+    onBlur: () => { rememberSelection(); setFocused(false); },
     onPaste: (e: React.ClipboardEvent) => {
       // Coerce to plain text so pasting off a web page can't drag in that
       // page's markup (which could be misread as our own run markers).
@@ -475,7 +508,7 @@ export function useTextField(opts: {
     },
   } as const;
 
-  return { rootRef, focused, setFocused, caret, toggle, toggleHeader, fieldProps };
+  return { rootRef, focused, setFocused, caret, toggle, toggleHeader, fieldProps, rememberSelection, restoreSelection };
 }
 
 // ---- Toolbar ---------------------------------------------------------
@@ -491,7 +524,8 @@ function ToolbarToggle(props: {
           // styles assume adjacent siblings inside a ToggleGroup.
           <Toggle
             aria-label={props.label}
-            size="sm"
+            variant="format"
+            size="icon"
             pressed={props.pressed}
             // The cancelled press (mouse or finger) keeps focus (and the
             // selection) in the contenteditable field instead of moving it
@@ -592,10 +626,15 @@ export interface TextEditorProps {
   onTabOut?: () => boolean;
 }
 
+/** Only rich text brings its own formatting toolbar to the canvas. */
+export function usesRichText(field: Pick<TextEditorProps, "input" | "choices">): boolean {
+  return !field.input && !field.choices?.length;
+}
+
 /** The sidebar's field for a text layer: label, the inline toolbar row, and
  *  the widget the layer's `input` calls for. */
 export function TextEditor(props: TextEditorProps) {
-  return props.choices?.length || props.input ? <PlainLineField {...props} /> : <RichField {...props} />;
+  return usesRichText(props) ? <RichField {...props} /> : <PlainLineField {...props} />;
 }
 
 const LABEL_CLASS = "text-xs text-muted-foreground";
@@ -708,7 +747,7 @@ export function ChoiceBox(props: {
       {open && (shown.length > 0 || novel) && (
         // Named by the field's own caption: callers give their Label `${id}-label`.
         <ul id={`${id}-list`} role="listbox" aria-labelledby={`${id}-label`}
-          className="absolute z-50 mt-1 max-h-48 w-full overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-md">
+          className="absolute z-50 mt-1 max-h-48 w-full overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-md group-data-[side=floating]/inspector:static">
           {shown.map((c, i) => (
             <li key={c.value} id={`${id}-opt-${i}`} role="option" data-choice aria-selected={i === active}
               // The press is cancelled so the field keeps focus (the list closes
@@ -782,9 +821,8 @@ function RichField(props: TextEditorProps) {
   return (
     <div className="space-y-1"
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}>
-      {/* h-7, matching the size-sm toggles inside: a shorter row lets them
-          overflow onto the field's outline below. */}
-      <div className="flex h-7 items-center justify-between gap-1">
+      {/* Reserve the toolbar height so focus never moves the text field. */}
+      <div className="flex h-[30px] items-center justify-between gap-1 touch:h-tap">
         {/* No htmlFor: a <label> can't name a contenteditable div (#617). */}
         <Label id={`${id}-label`} className={LABEL_CLASS}>{title ?? label}</Label>
         <div className="flex gap-1">

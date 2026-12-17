@@ -296,12 +296,20 @@ describe("LayerInspector position", () => {
     expect(onChange).toHaveBeenLastCalledWith({ rotation: 0 });
   });
 
-  it("edits the fill contract — placeholder always, range only for a number", () => {
+  it("shares the name until a custom placeholder is requested and preserves distinct examples", () => {
     const { onChange } = render(text({ placeholder: "Name" }));
+    expect($("#name-placeholder")).toBeNull();
+    click(Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Customize placeholder")!);
     const box = $("#name-placeholder") as HTMLInputElement;
     expect(box.value).toBe("Name");
     type(box, "Beer name");
     expect(onChange).toHaveBeenLastCalledWith({ placeholder: "Beer name" });
+    render(text({ id: "abv", name: "ABV", placeholder: "#", input: "number" }));
+    expect(($("#abv-placeholder") as HTMLInputElement).value).toBe("#");
+  });
+
+  it("shows range only for a number", () => {
+    const { onChange } = render(text());
     // Range is meaningless for rich text and hidden until the input is one.
     expect($("#name-min")).toBeNull();
     render(text({ input: "number", min: 0, max: 20 }), { onChange });
@@ -849,7 +857,7 @@ it("keeps typography together and template-only settings in a closed disclosure"
   const details = $("details") as HTMLDetailsElement;
   expect(details.open).toBe(false);
   expect(details.querySelector("summary")?.textContent).toContain("Template field settings");
-  expect(details.querySelector("#name-placeholder")).not.toBeNull();
+  expect(details.textContent).toContain("Customize placeholder");
   expect(details.querySelector("#name-choice-0-value")).not.toBeNull();
   expect($("#name-size")!.parentElement?.closest("details")).toBeNull();
   expect(Array.from(container.querySelectorAll("h2")).map((el) => el.textContent))

@@ -56,6 +56,7 @@ it("re-encodes the QR once per typing pause, not per keystroke", async () => {
   await act(async () => {
     (container.querySelector('[data-layer-id="name"] [data-slot="sidebar-menu-button"]') as HTMLButtonElement).click();
   });
+  await act(async () => { document.getElementById("name-content")!.click(); });
   const editor = document.querySelector('[contenteditable="true"]') as HTMLElement;
   const before = qrValue();
   seen.encodes = 0;

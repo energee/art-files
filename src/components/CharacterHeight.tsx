@@ -46,20 +46,28 @@ export const CharacterHeight = memo(function CharacterHeight({ layer, family, on
   if (message) return <>{glyphWarning}<p role="status" className="text-xs text-warning-text">{t("Character height unavailable: {{message}}", { message })}</p></>;
   if (!loaded) return <p role="status" className="text-xs text-muted-foreground">{t("Measuring character height…")}</p>;
   if (!range) return <>{glyphWarning}<p className="text-xs text-muted-foreground">{t("Add letters or numbers to measure their printed height.")}</p></>;
-  return <div className="space-y-1">
+  const max = (Math.ceil((range.max - 1e-9) * 100) / 100).toFixed(2);
+  const tallest = t("Tallest character: {{height}} mm", { height: max });
+  const cpi = range.cpi.toFixed(1);
+  const density = `${t("Characters per inch:")} ${cpi}`;
+  return <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
     {glyphWarning}
-    {/* Always mm, whatever the unit picker says: TTB's character-height
-        minimums are written in millimetres (#626). ScrubField holds the
-        badge column open, so it lines up though it has no badge. */}
+    {/* Always mm: TTB's character-height minimums are written in millimetres (#626). */}
     <ScrubField id={`${layer.id}-min-character-height`} label={t("Minimum height")} unit="mm"
         unitTitle={t("Character height is always millimetres")}
         value={Math.floor((range.min + 1e-9) * 100) / 100}
         min={0.01} max={Math.max(0.01, Math.floor(range.min / layer.size * 300 * 100) / 100)}
         step={0.01} dragStep={0.01}
         onChange={(mm) => onChange(loaded.sizeForMinimum(layer.size, range.min, mm))} />
-    <p className="text-[11px] text-muted-foreground">
-      {t("Tallest character: {{height}} mm", { height: (Math.ceil((range.max - 1e-9) * 100) / 100).toFixed(2) })}
-    </p>
-    <p className="text-[11px] text-muted-foreground">{t("Characters per inch:")} {range.cpi.toFixed(1)}</p>
+    <div className="flex gap-2 text-[11px] text-muted-foreground tabular-nums">
+      <span title={tallest}>
+        <span className="sr-only">{tallest}</span>
+        <span aria-hidden="true">{t("Max {{height}} mm", { height: max })}</span>
+      </span>
+      <span title={density}>
+        <span className="sr-only">{density}</span>
+        <span aria-hidden="true">{t("{{density}} cpi", { density: cpi })}</span>
+      </span>
+    </div>
   </div>;
 }, ignoringPlacement);

@@ -226,6 +226,18 @@
   }
 }
 
+/* Match the transformed artwork's bounds, but draw the hairline and grips
+   in screen pixels. The SVG stroke and handle centers share the same edge. */
+[data-layer-frame] {
+  width: calc(100% * var(--preview-zoom, 1));
+  height: calc(100% * var(--preview-zoom, 1));
+  scale: calc(1 / var(--preview-zoom, 1));
+  transform-origin: top left;
+  position: relative;
+  color: #717b89;
+  box-shadow: 0 0 2px rgb(255 255 255 / 70%);
+}
+
 /* Every editable field gets the same fill (see --field). The components set
    bg-transparent and gate their real fill behind a `dark:` variant that never
    matches here, so this is the one place the whole set can be filled without
@@ -281,10 +293,9 @@ input[type="number"]::-webkit-inner-spin-button {
 :root[data-glass] [data-slot="sidebar-inset"] {
   background-color: transparent;
 }
-/* The inspector floats over the editor rather than beside it, so the tab
-   strip's and status bar's rules run on underneath it. Blurring what is
-   below the sheet hides them; the window's glass behind still shows. */
-:root[data-glass] [data-slot="sheet-content"] {
+/* Docked sheets obscure the chrome below. Leave the space between the
+   floating toolbar and its panel clear so it doesn't blur the artwork. */
+:root[data-glass] [data-slot="sheet-content"]:not([data-side="floating"]) {
   -webkit-backdrop-filter: blur(24px);
   backdrop-filter: blur(24px);
 }

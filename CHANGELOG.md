@@ -8,10 +8,20 @@ that section to the new version (see .agents/release-steward.md).
 
 ### Changed
 - **Icons drawn for label printing.** The white ink toggle, the Metallic mask and Background rows, and the one-can and four-pack buttons have their own icons, and every icon is drawn with a lighter line. On the recovery bar, Discard is a trash button (hover for its name) and Restore is green.
+- **The desktop inspector floats beside the selected layer.** The stroke ring previews outline thickness; hover to read its width. The fill and stroke pickers fit their colour sliders inside the popup and include plate settings. The metallic button switches the fill plate in one click. Open Position or layer settings directly. Hover over a changed setting to reset it or a layer row to lock it. The toolbar follows your selection without shrinking the preview.
+- **Edit text and numbers directly on the label.** In Label, Mask and Compare, click selected text again or press Enter on the canvas or selected layer row. Change font and size while typing, then click another text layer to continue there. Numbers select just the value, leaving the suffix intact. Code and choice fields remain available in the inspector.
+- **Find a layer without selecting it.** Hover over a row to outline the layer on the label, or point at the artwork to highlight the matching row. The same neutral outline stays in place as you click, with resize handles that stay centered and the same size at every zoom.
+- **Rename a layer and its matching placeholder together.** Choose **Customize placeholder** only when you need different text. Existing custom hints stay separate.
 - Updated the libraries that handle file dialogs, drag and drop, and translations. Label files and export formats are unchanged.
 - **No visible change to labels.** Font handling was reorganized so labels can later be rendered outside the app.
 
 ### Fixed
+- The toolbar’s stroke preview stays centered as you adjust the width.
+- Style, ABV and other single-line fields keep their floating controls while you edit them on the label. You can open Style suggestions without reselecting the layer.
+- Text keeps its outline while you edit it on the label, including Style and ABV.
+- Using the keyboard to format selected words keeps focus on the toolbar button so you can press it again or Tab to the next control.
+- **Active text formatting is easier to see.** Larger icons stay highlighted even under the pointer. Using the floating toolbar no longer selects the artwork underneath or shifts the label.
+- **Wrapped text keeps its wrapping and outline while you edit it on the label.** Double-click or double-tap a paragraph to place the caret where you pointed, even in rotated text.
 - **Opening a label protects edits made while it loads.** Open stops rather than replacing new work. In the browser, picking the same file again while it loads focuses the first tab.
 - **Safer saves.** Desktop Save Master checks for changes to remembered files. Browser write failures now show an error instead of looking like a cancelled picker.
 - **Save Master accepts related changes together.** You can promote changes to a layer and a layer bound to it in one save.

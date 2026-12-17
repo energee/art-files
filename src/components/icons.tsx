@@ -64,8 +64,7 @@ export const FourPack = glyph(<>
   <circle cx="16.75" cy="16.75" r="3.25" />
 </>);
 
-/** One icon per layer kind, for the Layers rows, the inspector header and
- *  the Add layer menu. */
+/** One icon per layer kind, for the Layers rows and the Add layer menu. */
 export const KIND_ICONS: Record<LayerKind, Icon> = {
   text: Type, image: Image, barcode: Barcode, qr: QrCode,
 };

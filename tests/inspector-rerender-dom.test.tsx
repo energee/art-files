@@ -79,6 +79,7 @@ describe("in the app", () => {
 
   it("typing in the Text field re-renders no inspector section", async () => {
     await mount();
+    await act(async () => { document.getElementById("name-content")!.click(); });
     const editor = document.querySelector('[contenteditable="true"]') as HTMLElement;
     const typeText = (text: string) => act(async () => {
       editor.innerHTML = `<div>${text}</div>`;
@@ -95,6 +96,7 @@ describe("in the app", () => {
     // Gestures measure boxes off the canvas assets, which load after mount.
     await vi.waitFor(() => expect(preview.canvasRender).not.toBeNull(), { timeout: 30_000 });
     await act(async () => { preview.onDrag("name", 10, 0, true); });
+    await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click(); });
     const x = container.ownerDocument.querySelector("#name-x") as HTMLInputElement;
     const start = x.value;
     const before = counts();

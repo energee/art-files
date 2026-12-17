@@ -64,7 +64,7 @@ function renderRulers(
   container.appendChild(pane);
   const previewRef: { current: PreviewCompareHandle } = {
     current: {
-      showArt() {}, showMask() {}, getPageElement: () => page,
+      showArt() {}, showMask() {}, editText: () => false, getPageElement: () => page,
       layerGestureArmed: () => false, cancelLayerGesture() {}, endTap() {}, resizeFinger: () => null,
     },
   };
@@ -390,7 +390,7 @@ function transformedPane() {
   };
   container.appendChild(pane);
   const previewRef = { current: {
-    showArt() {}, showMask() {}, getPageElement: () => page,
+    showArt() {}, showMask() {}, editText: () => false, getPageElement: () => page,
     layerGestureArmed: () => false, cancelLayerGesture() {}, endTap() {}, resizeFinger: () => null,
   } };
   /** Where a guide must sit for the view, straight from the browser's rect. */

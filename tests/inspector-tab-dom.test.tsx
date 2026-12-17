@@ -56,7 +56,11 @@ const field = (id: string) => document.getElementById(`${id}-content`);
 /** Selects a layer from its row and puts focus in its inspector field. */
 const editLayer = async (id: string) => {
   await act(async () => { rowButton(id).click(); });
-  await act(async () => { field(id)!.focus(); });
+  await act(async () => {
+    const target = field(id)!;
+    if (target instanceof HTMLButtonElement) target.click();
+    else target.focus();
+  });
   expect(document.activeElement).toBe(field(id));
 };
 

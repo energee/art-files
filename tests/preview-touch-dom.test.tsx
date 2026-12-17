@@ -105,18 +105,14 @@ it("cancelling a press that never moved undoes nothing", () => {
 
 const handleCls = (key: string) => HANDLES.find((h) => h.key === key)!;
 
-it("resize ticks reach 44px outward on touch and look the same", () => {
-  for (const h of HANDLES) {
-    expect(h.cls).toContain("absolute size-2 rounded-[1px] border border-sky-400 bg-background");
-    expect(h.cls).toContain("touch:after:size-tap");
-    expect(h.clsLocked).not.toContain("touch:after");
-  }
-  expect(handleCls("-1,-1").cls).toContain("touch:after:right-1");
-  expect(handleCls("-1,-1").cls).toContain("touch:after:bottom-1");
-  expect(handleCls("1,1").cls).toContain("touch:after:left-1");
-  expect(handleCls("1,1").cls).toContain("touch:after:top-1");
+it("resize targets reach 44px outward from their centers on touch", () => {
+  for (const h of HANDLES) expect(h.cls).toContain("touch:after:size-tap");
+  expect(handleCls("-1,-1").cls).toContain("touch:after:right-1/2");
+  expect(handleCls("-1,-1").cls).toContain("touch:after:bottom-1/2");
+  expect(handleCls("1,1").cls).toContain("touch:after:left-1/2");
+  expect(handleCls("1,1").cls).toContain("touch:after:top-1/2");
   expect(handleCls("0,-1").cls).toContain("touch:after:left-1/2 touch:after:-translate-x-1/2");
-  expect(handleCls("0,-1").cls).toContain("touch:after:bottom-1");
+  expect(handleCls("0,-1").cls).toContain("touch:after:bottom-1/2");
   // On a small layer an edge tick's reach overlaps the corner tick beside
   // it: the corners stack on top, so each tick's own body stays its own.
   expect(handleCls("1,-1").cls).toContain("touch:z-1");

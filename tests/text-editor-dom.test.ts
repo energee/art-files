@@ -285,8 +285,23 @@ describe("TextEditor", () => {
     expect(container.querySelector('[aria-label="Toggle bold"]')).toBe(bold);
     act(() => { bold.click(); });
     expect(onChange.mock.lastCall?.[0][0]).toMatchObject({ text: "x", bold: true });
+    expect(document.activeElement).toBe(bold);
     act(() => { bold.blur(); });
     expect(container.querySelector('[aria-label="Toggle bold"]')).toBeNull();
+  });
+
+  it("keeps a word selected and the keyboard on Bold for a second press", () => {
+    const { onChange } = renderEditor({ lines: [line("Hazy beer")] });
+    const box = focusTextbox();
+    select(box, "Hazy");
+    const bold = container.querySelector<HTMLButtonElement>('[aria-label="Toggle bold"]')!;
+    act(() => { bold.focus(); });
+    act(() => { bold.click(); });
+    expect(onChange.mock.lastCall?.[0][0].text).toBe("**Hazy** beer");
+    expect(document.activeElement).toBe(bold);
+    expect(window.getSelection()!.toString()).toBe("Hazy");
+    act(() => { bold.click(); });
+    expect(onChange.mock.lastCall?.[0][0].text).toBe("Hazy beer");
   });
 
   it("the toolbar's toggles cancel their press, so the field keeps its focus and selection", () => {

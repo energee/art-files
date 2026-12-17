@@ -1713,6 +1713,15 @@ const field = (selector: string) => vi.waitFor(() => {
   expect(el).not.toBeNull();
   return el!;
 });
+const openFillHex = async () => {
+  const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Quick Fill color"]')!;
+  await act(async () => {
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"])
+      trigger.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 }));
+    trigger.click();
+  });
+  return field('input[aria-label="Fill color"]');
+};
 const recordingPicker = () => {
   const written: Uint8Array[] = [];
   picker(async (bytes) => { written.push(bytes as unknown as Uint8Array); });
@@ -1757,7 +1766,7 @@ it("⌘S from a hex box saves a 3-digit colour that only commits on blur (#684)"
   const written = recordingPicker();
   await mount();
   await selectLayer("styleLine");
-  const hex = await field('input[aria-label$=" color"]:not([disabled])');
+  const hex = await openFillHex();
   await typeInto(hex, "#abc");
   await pressSave(hex);
   expect(savedLabel(written).toLowerCase()).toContain("#aabbcc");
@@ -1770,7 +1779,7 @@ it("⌘S from a hex box keeps an edit made after the box last rendered (#684, #7
   await mount();
   await selectLayer("styleLine");
   await typeInto(await field('input[role="combobox"]'), "Hazy IPA");
-  const hex = await field('input[aria-label$=" color"]:not([disabled])');
+  const hex = await openFillHex();
   await typeInto(hex, "#abc");
   await pressSave(hex);
   expect(savedLabel(written)).toContain("Hazy IPA");

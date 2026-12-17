@@ -239,6 +239,7 @@ it("Show layer goes to the first layer that is still invalid when it is clicked"
   await act(async () => {
     (container.querySelector('[data-layer-id="abv"] [data-slot="sidebar-menu-button"]') as HTMLElement).click();
   });
+  await act(async () => { document.getElementById("abv-content")!.click(); });
   const field = () => document.querySelector("#abv-content") as HTMLInputElement;
   await act(async () => { field().focus(); });
   await act(async () => { typeInto(field(), "5"); });

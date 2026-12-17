@@ -84,6 +84,7 @@ it.each(["read", "decode"] as const)("keeps edits and their undo history made du
   const originalTitle = onMeta.mock.lastCall![0].title;
   const row = container.querySelector('[data-layer-id="name"] [data-slot="sidebar-menu-button"]') as HTMLButtonElement;
   await act(async () => { row.click(); });
+  await act(async () => { document.getElementById("name-content")!.click(); });
   const field = document.querySelector<HTMLElement>('[contenteditable="true"]')!;
   await act(async () => {
     field.focus();

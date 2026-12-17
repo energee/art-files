@@ -48,7 +48,8 @@ function SheetContent({
   inert,
   ...props
 }: SheetPrimitive.Popup.Props & {
-  side?: "top" | "right" | "bottom" | "left"
+  // A floating sheet supplies its own viewport position instead of an edge.
+  side?: "top" | "right" | "bottom" | "left" | "floating"
   showCloseButton?: boolean
   showOverlay?: boolean
 }) {
