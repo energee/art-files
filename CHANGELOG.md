@@ -7,6 +7,7 @@ that section to the new version (see .agents/release-steward.md).
 ## [Unreleased]
 
 ### Fixed
+- Detaching or deleting a guide after a label fails to load now reports the failure instead of saying it is still loading. The guide and its layers stay unchanged until loading succeeds.
 - **Numbers on the label accept a decimal comma.** `5,8` saves and prints as typed; arrow steps keep its comma and precision and respect the limits.
 
 ## [0.1.126] - 2026-12-17
@@ -28,7 +29,6 @@ that section to the new version (see .agents/release-steward.md).
 - **No visible change to labels.** Font handling was reorganized so labels can later be rendered outside the app.
 
 ### Fixed
-- Detaching or deleting a guide after a label fails to load now reports the failure instead of saying it is still loading. The guide and its layers stay unchanged until loading succeeds.
 - **The floating toolbar shows warnings for what it holds.** A too-narrow barcode Module width and an invalid number value now appear under the toolbar, and controls the selected layers differ on show the ≠ mark above the colour swatches and metallic button.
 - **Editing on the label is steadier.** A press beside a number or choice value no longer drops the cursor, so Backspace can't remove the layer; Delete and the arrow keys leave the layer alone while you edit it. Undo during text editing shows on the label and is not typed back in. The text toolbar moves off text that grows under it, and otherwise holds still, also while you use its Size or Font. Tab moves from Size to the next toolbar button. Bold or white ink on part of a line stays selected on older macOS.
 - **Number steps keep their decimals.** Arrow keys on the label step 5.0 to 6.0 and stop at a fractional limit. Confirming an IME candidate with Enter no longer ends the edit.
