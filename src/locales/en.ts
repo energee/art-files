@@ -36,7 +36,7 @@ const en = {
   "Cans shown": "Cans shown",
   "Rename {{name}}": "Rename {{name}}",
   "Invalid value": "Invalid value",
-  "{{name}}: locked": "{{name}}: locked",
+  "Lock {{name}}": "Lock {{name}}",
   "{{name}}: enabled": "{{name}}: enabled",
   "Selecting layers. Tap a layer to add or remove it.": "Selecting layers. Tap a layer to add or remove it.",
   "Selection finished.": "Selection finished.",

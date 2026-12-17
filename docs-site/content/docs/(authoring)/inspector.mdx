@@ -8,7 +8,7 @@ Pick a layer in the list or on the preview. On desktop, a small toolbar floats b
 - **Position** (four arrows) opens coordinates, guides, rotation and binding. Click it again to return to the content field.
 - The **sliders button** opens layer actions, settings for the selected layer type and any template field settings. Hover to see the layer name. With several layers selected, the button shows the count. Pick another layer to keep working in the same section.
 - The solid **Fill** circle opens colour, saved swatches and plate settings. The **Stroke** ring shows the outline colour and thickness. A slash means the stroke is off. Hover for the width in your current unit, or click to change the colour, width or plate. The **Metallic** button beside the swatches changes the fill plate directly.
-- Hover or focus a changed control to reveal its reset arrow.
+- Hover or focus a changed control to reveal its reset arrow. **Show** and **Lock** have none: click one back to the master's value to clear the change, including one a variant made.
 
 On a phone the inspector opens as a sheet with the settings together.
 
@@ -16,7 +16,7 @@ Drag the grip to move the toolbar, or focus the grip and use the arrow keys. Cli
 
 Esc, a click on the empty pasteboard or **✕** in Layer actions clears the selection and closes the inspector. Esc inside a field or during a drag only cancels that change. Esc while editing on the label finishes the edit and keeps what you typed.
 
-Lengths show in the app's one unit: inches, millimetres, points or pixels, picked in the ruler corner or under View → **Units** (see [Preview](/docs/preview#rulers-and-guides)). It is display only; under the hood it's still PDF points. It converts X, Y, binding gap, width, height, wrap width, barcode module width, QR size and stroke width. Type size and letter spacing stay in points (the typographic unit) and character height in millimetres; hover a field's unit to see why.
+Lengths show in the app's one unit: inches, millimetres, points or pixels, picked in the ruler corner or under View → **Units** (see [Preview](/docs/preview#rulers-and-guides)). It is display only; under the hood it's still PDF points. It converts X, Y, binding gap, width, height, wrap width, barcode module width, QR size and stroke width. Type size and letter spacing stay in points (the typographic unit) and character height in millimetres; hover a field's unit to see why. The first click in any number field selects its value, so typing replaces it.
 
 ## Several layers at once
 
@@ -28,7 +28,7 @@ With several layers selected, the inspector shows the last one you picked (passi
 
 A layer keeps what it has no control for: a bound layer keeps its binding, an image doesn't rotate, and page art takes only Show. Each change is one undo step.
 
-A **≠** beside a control means the selected layers differ there; the field shows the last-picked layer's value. Click the ≠ to give all of them that value. A reset (↶) clears this label's change on every selected layer that has one.
+A **≠** beside a control means the selected layers differ there; the field shows the last-picked layer's value. Click the ≠ to give all of them that value. On a guide, every layer takes that guide and edge but stays where it is: its offset is converted to the new guide. A reset (↶) clears this label's change on every selected layer that has one.
 
 Show and lock on a selected row in the Layers list act on the whole selection too, as drag, reorder and Delete do.
 
@@ -44,7 +44,7 @@ The **lock** is canvas-only: drag, resize and nudge are off, but values typed he
 
 ## Content
 
-Sits right under the header, captioned by what it is (Text, Code, Link, Texture…). Depends on the kind:
+Sits right under the layer actions, captioned by what it is (Text, Code, Link, Texture…). Depends on the kind:
 
 - **Text and numbers.** In Label, Mask and Compare, the **T** button opens the [on-label editor](/docs/editing) instead of showing a second field. If the layer is out of view, the field opens here instead. Rendered and Can keep the field here. Choice lists (Style) and code boxes stay here in every view. Number layers (ABV) take plain decimals (`6`, `6.5`, `-1`), not `1e1` or `6.`; blank counts as not filled yet. Code-as-text layers validate like a barcode.
 - **Image.** Drop or pick a file. SVG logos take the slot's fill. Rasters print as you authored them.
@@ -77,7 +77,7 @@ In **Position**, type X and Y or drag a field's name sideways to adjust it. On a
 
 **Anchor to guide** shows the guides on the label, including [custom guides from the rulers](/docs/preview#rulers-and-guides). Hover a guide to preview the suggested alignment under your pointer. For example, a guide near the bottom lines up the layer’s bottom edge. Click to apply, or move to either of the other two icons to preview and choose a different alignment. On touch screens, tap the guide, then an icon. Press Escape to cancel or repeat for the other axis. Use **All guides** for overlapping or offscreen lines.
 
-An anchored coordinate becomes an **offset**. Arrow keys nudge by 1 pt (Shift: 10 pt), and dragging or typing also changes the offset without breaking the anchor. The chosen edge stays aligned as the text changes. Reset the offset to zero to return to the line, or use **×** beside the anchor to detach without moving the layer.
+An anchored coordinate becomes an **offset**. Arrow keys nudge by 1 pt (Shift: 10 pt), and dragging or typing also changes the offset without breaking the anchor. The chosen edge stays aligned as the text changes. Reset the offset to zero to return to the line, or use **×** beside the anchor to detach without moving the layer. With several layers selected, both reach only the layers anchored on that axis. Moving a custom guide moves the layers anchored to it, one undo step per move (a held arrow key is one step), but not while one of them is locked.
 
 **Bind to layer…** ties a layer to another layer's edge with a gap and it rides along when the other grows (the collab block is built this way). You can anchor the other axis to a guide. **Unbind** keeps the layer in place. A layer that another visible layer is bound to can't be switched off on its own: switch off (or unbind) the layers bound to it first, or together with it.
 

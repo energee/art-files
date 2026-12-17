@@ -1,3 +1,5 @@
+// InspectorInk.tsx — a layer's fill, stroke and plate controls: two swatches
+// on the desktop toolbar, full Color and Stroke rows in the phone sheet.
 import { memo, useState } from "react";
 import { useTranslation } from "@/i18n";
 import { DEFAULT_STROKE_PX, PX, toCmykFill } from "@/layout";
@@ -13,6 +15,7 @@ import {
 } from "./LayerInspectorControls";
 import { MetallicToggle } from "./MetallicToggle";
 import { BadgeSlot } from "./ScrubField";
+import { QuickField } from "./InspectorQuickTools";
 
 const MAX_STROKE_PX = 60;
 const STROKE_STEP_PT = 0.0001;
@@ -77,38 +80,44 @@ export const InspectorInk = memo(function InspectorInk(props: Ctx & { layer: Lay
     const quickLabel = (control: string) => t("Quick {{control}}", { control });
     return (
       <div className="flex h-[30px] shrink-0 items-center gap-2 border-l px-2 touch:h-auto">
+        {/* Each swatch's mixed mark hangs above it, like the toolbar's other
+            controls; its resets stay inside the picker. */}
         <div className="flex items-center gap-1">
-          <ColorField id={`quick-${id}-fill`} label={t("Fill")} value={style.fill}
-            triggerLabel={quickLabel(t("{{label}} color", { label: t("Fill") }))}
-            allowNone={!isCode} compact="fill" onChange={(fill) => setStyle({ fill })}
-            onFormat={setFormat && ((mode) => setFormat("fill", mode))}
-            badge={badge(["style.fill"], t("Fill"))}
-            pickerControls={<Field label={t("Plate")} badge={fillPlateBadge}>{fillMetallic}</Field>} />
-          <ColorField id={`quick-${id}-stroke-color`} label={t("Stroke")} value={style.stroke ?? "none"}
-            triggerLabel={quickLabel(t("{{label}} color", { label: t("Stroke") }))}
-            allowNone={false} onChange={(stroke) => setStyle({ stroke })}
-            onFormat={!strokeOn ? setStrokeFormat : setFormat && ((mode) => setFormat("stroke", mode))}
-            compact={{
-              weight: Math.min(strokePx / MAX_STROKE_PX, 1),
-              description: strokeOn
-                ? `${displayValue(strokePt, props.unit, STROKE_STEP_PT)} ${props.unit}`
-                : t('No ink ("none")'),
-            }}
-            badge={badge(["style.stroke"], t("Stroke Color"))}
-            pickerControls={
-              <div className="flex flex-col gap-2">
-                <Field label={t("Stroke")}>{strokeSwitch}</Field>
-                {strokeOn && <>
-                  {strokeWidth}
-                  <Field label={t("Stroke Plate")} badge={badge(["style.strokeLayer"], t("Stroke Plate"))}>
-                    {strokeMetallic}
-                  </Field>
-                  {solidBackground}
-                </>}
-              </div>
-            } />
+          <QuickField badge={props.mixed?.(["style.fill"], t("Fill"))}>
+            <ColorField id={`quick-${id}-fill`} label={t("Fill")} value={style.fill}
+              triggerLabel={quickLabel(t("{{label}} color", { label: t("Fill") }))}
+              allowNone={!isCode} compact="fill" onChange={(fill) => setStyle({ fill })}
+              onFormat={setFormat && ((mode) => setFormat("fill", mode))}
+              badge={badge(["style.fill"], t("Fill"))}
+              pickerControls={<Field label={t("Plate")} badge={fillPlateBadge}>{fillMetallic}</Field>} />
+          </QuickField>
+          <QuickField badge={props.mixed?.(["style.stroke"], t("Stroke Color"))}>
+            <ColorField id={`quick-${id}-stroke-color`} label={t("Stroke")} value={style.stroke ?? "none"}
+              triggerLabel={quickLabel(t("{{label}} color", { label: t("Stroke") }))}
+              allowNone={false} onChange={(stroke) => setStyle({ stroke })}
+              onFormat={!strokeOn ? setStrokeFormat : setFormat && ((mode) => setFormat("stroke", mode))}
+              compact={{
+                weight: Math.min(strokePx / MAX_STROKE_PX, 1),
+                description: strokeOn
+                  ? `${displayValue(strokePt, props.unit, STROKE_STEP_PT)} ${props.unit}`
+                  : t('No ink ("none")'),
+              }}
+              badge={badge(["style.stroke"], t("Stroke Color"))}
+              pickerControls={
+                <div className="flex flex-col gap-2">
+                  <Field label={t("Stroke")}>{strokeSwitch}</Field>
+                  {strokeOn && <>
+                    {strokeWidth}
+                    <Field label={t("Stroke Plate")} badge={badge(["style.strokeLayer"], t("Stroke Plate"))}>
+                      {strokeMetallic}
+                    </Field>
+                    {solidBackground}
+                  </>}
+                </div>
+              } />
+          </QuickField>
         </div>
-        {fillMetallic}
+        <QuickField badge={!props.rasterArt && props.mixed?.(["style.layer"], t("Plate"))}>{fillMetallic}</QuickField>
       </div>
     );
   }

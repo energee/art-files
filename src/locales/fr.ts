@@ -37,7 +37,7 @@ const fr: Record<keyof typeof en, string> = {
   "Cans shown": "Canettes affichées",
   "Rename {{name}}": "Renommer {{name}}",
   "Invalid value": "Valeur non valide",
-  "{{name}}: locked": "{{name}} : verrouillé",
+  "Lock {{name}}": "Verrouiller {{name}}",
   "{{name}}: enabled": "{{name}} : activé",
   "Selecting layers. Tap a layer to add or remove it.": "Sélection de calques. Touchez un calque pour l’ajouter ou le retirer.",
   "Selection finished.": "Sélection terminée.",

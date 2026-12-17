@@ -488,6 +488,18 @@ it("detaches at the measured position on the 0.01pt grid", () => {
   expect(bindingPatch(bound, "logo", "top", box)).toMatchObject({ x: 80.12, y: 140 });
 });
 
+// A variant's diff entry for a master layer holds only what it changes: the
+// binding, not the anchor. Detaching must place by the anchor the layer
+// RESOLVES to, or a centre-anchored layer lands half a width off.
+it("deleting a variant-added binding target detaches a master layer's variant entry in place", () => {
+  const m = setLayerIn(lolevMaster(), "collab", "name", { binding: { to: "collabLeft", side: "right", gap: 4 } });
+  const boxes = new Map([["name", { x: 123, y: 45, w: 80, h: 20 }]]);
+  const removed = removeLayer(m, "collabLeft", boxes);
+  const name = resolveLayers(removed, ["collab"], {}).layers.find((l) => l.id === "name")!;
+  expect(name.binding ?? null).toBeNull();
+  expect(placeLayers([name], () => ({ w: 80, h: 20 })).get("name")!.x).toBe(123);
+});
+
 it.each(["top", "left", "right", "bottom"] as const)("dragging a %s binding edits its signed gap and preserves the free axis", (side) => {
   const l = { ...byId(lolevMaster(), "volume"), binding: { to: "logo", side, gap: 10 }, locked: false };
   const patch = moveBy(l, 3, 4);
@@ -745,5 +757,26 @@ describe("removeVariantIn detaches label bindings to the layers the version adds
     const d: Doc = { master: m, label: label({ enabledVariants: [v, "collab"] }) };
     expect(removeVariantIn(d, v).label.enabledVariants).toEqual(["collab"]);
     expect(removeVariantIn(d, "collab").label.enabledVariants).toEqual([v]);
+  });
+});
+
+// Show and Lock carry no per-control reset. Toggling one back to the
+// master's own value is the reset: it leaves no override equal to the master
+// behind, in the label or in an enabled variant.
+describe("toggling Show or Lock back to the master's value", () => {
+  const doc = (m: Master): Doc => ({ master: m, label: { formatVersion: 3, masterId: m.id, enabledVariants: ["collab"], values: {} } });
+
+  it.each([["locked", true, false], ["enabled", false, true]] as const)("drops a variant's %s override", (key, variantValue, masterValue) => {
+    const base = patchLayer(lolevMaster(), "name", { [key]: masterValue });
+    const m = setLayerIn(base, "collab", "name", { [key]: variantValue });
+    const next = patchLayers(doc(m), [["name", { [key]: masterValue }]]);
+    expect(collab(next.master).layers.name ?? {}).not.toHaveProperty(key);
+    expect(next.label.overrides?.name ?? {}).not.toHaveProperty(key);
+  });
+
+  it("keeps a variant's override when the toggle does not land on the master's value", () => {
+    const m = setLayerIn(patchLayer(lolevMaster(), "name", { locked: false }), "collab", "name", { locked: true });
+    const next = patchLayers(doc(m), [["name", { locked: true }]]);
+    expect(collab(next.master).layers.name).toHaveProperty("locked", true);
   });
 });

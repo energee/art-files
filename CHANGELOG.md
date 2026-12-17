@@ -23,6 +23,23 @@ that section to the new version (see .agents/release-steward.md).
 - **No visible change to labels.** Font handling was reorganized so labels can later be rendered outside the app.
 
 ### Fixed
+- **The floating toolbar shows warnings for what it holds.** A too-narrow barcode Module width and an invalid number value now appear under the toolbar, and controls the selected layers differ on show the ≠ mark above the colour swatches and metallic button.
+- **Editing on the label is steadier.** A press beside a number or choice value no longer drops the cursor, so Backspace can't remove the layer; Delete and the arrow keys leave the layer alone while you edit it. Undo during text editing shows on the label and is not typed back in. The text toolbar moves off text that grows under it, and otherwise holds still, also while you use its Size or Font. Tab moves from Size to the next toolbar button. Bold or white ink on part of a line stays selected on older macOS.
+- **Number steps keep their decimals.** Arrow keys on the label step 5.0 to 6.0 and stop at a fractional limit. Confirming an IME candidate with Enter no longer ends the edit.
+- **Undo and layer changes during an edit on the label.** Re-choosing the current font, or undoing mid-edit, no longer merges your next typing into the previous undo step. Switching a layer to text while its value is being edited no longer breaks the preview.
+- **Clearer screen reader names.** The Layers lock button is named Lock, with its on or off state announced separately. Position and layer settings buttons announce only whether their panel is open.
+- **The floating inspector holds still while you use it,** also when the window has a fractional size. The layer outline no longer sticks when Settings opens over a hovered row.
+- **Dragged guides land on whole output pixels.** A guide you drag or add saves a clean position (0.12 pt steps at 600 DPI) instead of pointer noise. Arrow keys still move a guide by exactly 1 pt (Shift: 10 pt).
+- **Guide badges name the line they follow.** The position guide that sets X now reads "Vertical guide" and the one that sets Y "Horizontal guide", in its reset badge and mixed mark, matching the guide picker.
+- **Show and Lock reset by clicking back.** Returning either to the master's value now also clears a variant's change to it, so no leftover change remains.
+- **Labels with guide anchors generate again.** `npm run generate` no longer refuses a label whose anchor switches between a built-in guide and a guide-and-edge choice.
+- **Guide rows act only on anchored layers.** With several layers selected, Reset offset leaves layers without a guide in place, and matching a differing guide anchors each layer to it without moving it.
+- **Removing a layer keeps its neighbours in place.** A layer bound to a layer a variant adds no longer shifts by its own width when that layer is removed.
+- **Saved variants clear a guide cleanly.** Clearing a guide on a layer a variant adds no longer leaves a value that made later removals, unbinds or detaches fail.
+- **Custom guides stay one guide.** Layers anchored to the same custom guide keep moving together after a bleed change, and a moved guide stays where you put it once its last layer is removed.
+- **Holding an arrow on a guide is one undo step.** It works like nudging a layer. ⌘ and Ctrl shortcuts reach the app while the guide picker is open, and pinching over it no longer zooms the whole page.
+- **Locked layers stay put.** A custom guide that a locked layer is anchored to no longer moves.
+- **Re-picking a layer's current guide changes nothing.** No reset badge appears. Save Master names a promoted guide the way the inspector does, and the past-the-edge warning ignores a guide you are only previewing.
 - The toolbar’s stroke preview stays centered as you adjust the width.
 - Style, ABV and other single-line fields keep their floating controls while you edit them on the label. You can open Style suggestions without reselecting the layer.
 - Text keeps its outline while you edit it on the label, including Style and ABV.

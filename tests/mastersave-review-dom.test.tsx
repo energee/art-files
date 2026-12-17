@@ -12,6 +12,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MasterSaveReview } from "../src/components/MasterSaveReview";
 import type { MasterChange } from "../src/model/edit";
+import { ART, BLEED_SHIFT } from "../src/layout";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -92,6 +93,17 @@ describe("MasterSaveReview", () => {
 
   // A structural row offers no choice, so it shows none: no disabled,
   // pre-checked box that looks like a control that doesn't work.
+  // A guide reads as the inspector's guide row does, not as JSON carrying
+  // the custom line's random id.
+  it("names a promoted guide the way the inspector does", () => {
+    render({ unit: "pt", changes: [{ kind: "promote", layerId: "name", layerName: "Beer name", path: "guideX",
+      from: "left", to: { line: { id: 3940512, point: 100 + ART.x - BLEED_SHIFT }, edge: "center" } }] });
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("X: Left edge to Left guide");
+    expect(text).toContain("X: Horizontal center to Vertical guide at 100.00 pt");
+    expect(text).not.toContain("3940512");
+  });
+
   it("lists structural rows as plain text, and leaves promotions off", () => {
     render();
     expect(box("renamed-name").getAttribute("role")).toBeNull();

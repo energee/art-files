@@ -37,8 +37,9 @@
 // so this file never builds a text editor of its own.
 //
 // The sections live in sibling files by family (#433): shared controls, unit
-// conversion and the override Badge in LayerInspectorControls.tsx; Position,
-// per-kind geometry and Style in LayerInspectorSections.tsx; the template
+// conversion and the override Badge in LayerInspectorControls.tsx; Position
+// and per-kind geometry in LayerInspectorSections.tsx; fill, stroke and plate
+// in InspectorInk.tsx; the template
 // field settings (fill contract, vocabulary) in LayerInspectorTemplate.tsx.
 // Those sections are memoized (#715), so this file hands them stable
 // callbacks; the header and `content` here still render with every edit.
@@ -47,6 +48,7 @@ import {
   EqualNot, Eye, EyeOff, Lock, LockOpen, Move, SlidersHorizontal, Trash2, Type, XIcon,
 } from "lucide-react";
 import { isMixed, pickPaths, type Peer } from "@/model/multiEdit";
+import { minModuleWarning } from "@/model/fields";
 import type { BindingSide, Layer } from "@/model/layers";
 import type { OverrideBadges as Overridden } from "@/model/edit";
 import { Button } from "@/components/ui/button";
@@ -71,8 +73,8 @@ import { useStableCallback } from "@/useStableCallback";
 /** Position's badge path groups, for page art that hides Position but may
  *  still carry an override from before (see `stalePosition`). */
 const STALE_POSITION = [
-  [["x"], "X"], [["y"], "Y"], [["guideX", "anchor"], "Horizontal guide"],
-  [["guideY", "vAnchor"], "Vertical guide"], [["binding"], "Binding"],
+  [["x"], "X"], [["y"], "Y"], [["guideX", "anchor"], "Vertical guide"],
+  [["guideY", "vAnchor"], "Horizontal guide"], [["binding"], "Binding"],
 ] as const;
 
 /** Every section's More rows hidden: the default without view prefs. */
@@ -96,7 +98,9 @@ export function LayerInspector(props: {
   layerNames: { id: string; name: string }[];
   /** Dotted paths, relative to the layer ("x", "style.fill", "binding"), that
    *  a variant/label override currently wins on → a reset badge beside the
-   *  control that writes that path. */
+   *  control that writes that path. Show and Lock in the header carry only a
+   *  mixed mark, no badge: toggling either back to the master's value drops
+   *  the label's override and an enabled variant's (patchLayers). */
   overridden: Overridden;
   /** Every edit is one minimal partial patch; the parent decides where it
    *  lands. See the file header for the two patches that need care. */
@@ -107,14 +111,23 @@ export function LayerInspector(props: {
   onFormat?: Ctx["setFormat"];
   /** Unbind: the parent freezes the resolved coordinates before clearing the binding. */
   onUnbind: () => void; onBind?: (to: string, side: BindingSide) => void;
-  /** Opens the visual guide picker; detach freezes the resolved position. */
+  /** Opens the visual guide picker; reset zeroes the offset and detach
+   *  freezes the resolved position, each on the selected layers anchored on
+   *  that axis only. */
   onPickGuide?: () => void;
+  onResetGuide?: (axis: "x" | "y") => void;
+  /** The guide row's ≠: anchor every selected layer to this layer's guide
+   *  on `axis` without moving it. */
+  onMatchGuide?: (axis: "x" | "y") => void;
   onDetachGuide?: (axis: "x" | "y") => void;
   /** The kind's content editor (rich text, image drop, code value), built by
    *  the parent and rendered under the header. */
   content?: ReactNode;
   /** The type icon opens text or a number on the sheet. False if it isn't visible. */
   onEditText?: () => boolean;
+  /** Why the label's value for this layer is invalid (App's errors), shown
+   *  beside the type icon while the field it would show is on the label. */
+  error?: string;
   pastDie?: boolean;
   /** The master's typeface, display only. */
   fontFamily?: string;
@@ -154,6 +167,8 @@ export function LayerInspector(props: {
   const onUnbind = useStableCallback(props.onUnbind);
   const onBind = useStableCallback((to: string, side: BindingSide) => props.onBind?.(to, side));
   const onPickGuide = useStableCallback(() => props.onPickGuide?.());
+  const onResetGuide = useStableCallback((axis: "x" | "y") => props.onResetGuide?.(axis));
+  const onMatchGuide = useStableCallback((axis: "x" | "y") => props.onMatchGuide?.(axis));
   const onDetachGuide = useStableCallback((axis: "x" | "y") => props.onDetachGuide?.(axis));
   const onMore = useStableCallback((section: Parameters<Ctx["onMore"]>[0]) => props.onMore?.(section));
   // App builds new Sets with every edit; only new contents should reach `badge`.
@@ -168,10 +183,16 @@ export function LayerInspector(props: {
   const peersKey = multi ? JSON.stringify([layer, props.others]) : "";
   // eslint-disable-next-line react-hooks/exhaustive-deps -- peersKey is layer and props.others by value
   const peers = useMemo(() => (multi ? { layer, others: props.others! } : null), [peersKey]);
+  // A guide's ≠ goes to the parent, which re-anchors each layer in place:
+  // copying the guide alone would read each layer's x/y against a new line.
   const mixedMark = useCallback((paths: readonly string[], label: string) =>
     peers && isMixed(peers.layer, peers.others, paths) && (
-      <MixedMark label={label} onMatch={() => set(pickPaths(peers.layer, paths))} />
-    ), [peers, set]);
+      <MixedMark label={label} onMatch={() => {
+        if (paths.includes("guideX")) onMatchGuide("x");
+        else if (paths.includes("guideY")) onMatchGuide("y");
+        else set(pickPaths(peers.layer, paths));
+      }} />
+    ), [peers, set, onMatchGuide]);
   const badge = useCallback((paths: readonly string[], label: string) => (
     <>
       {mixedMark(paths, label)}
@@ -182,7 +203,7 @@ export function LayerInspector(props: {
     paths.some((p) => sets.variant.has(p) || sets.label.has(p)), [sets]);
   const floating = !!props.anchor;
   const ctx: Ctx = {
-    set, setFormat: props.onFormat && setFormat, badge, unit: props.unit ?? "pt", overridden, floating,
+    set, setFormat: props.onFormat && setFormat, badge, mixed: mixedMark, unit: props.unit ?? "pt", overridden, floating,
     more: props.more ?? COLLAPSED, onMore,
   };
   // The name box commits like the Layers row's rename (LayerList's
@@ -229,6 +250,18 @@ export function LayerInspector(props: {
     </Button>
   );
 
+  // Status for what the toolbar holds, which the hidden panel can't show:
+  // the T button's value (the field itself is on the label) and the
+  // toolbar's Module width. A line of its own under the controls; inline-size
+  // containment keeps a long message from widening the toolbar.
+  const valueError = editOnLabel && props.error && (
+    <p className="basis-full px-1 text-xs text-destructive-text contain-inline-size">{props.error}</p>
+  );
+  const moduleWarning = floating && hasGeometry && layer.kind === "barcode" && minModuleWarning(layer.symbology, layer.moduleW);
+
+  // The section toggles are disclosures: aria-expanded carries their state,
+  // so aria-pressed is dropped and the pressed look keys off data-pressed.
+  const disclosure = "data-pressed:bg-foreground/15 data-pressed:inset-ring data-pressed:inset-ring-foreground/40 data-pressed:hover:bg-foreground/15";
   const toolbar = props.anchor && (
     <div data-slot="inspector-tools"
       className="pointer-events-auto flex shrink-0 flex-wrap items-center gap-1 rounded-xl border bg-popover p-1.5 shadow-lg">
@@ -238,14 +271,16 @@ export function LayerInspector(props: {
       {!page && <InspectorInk layer={layer} rasterArt={props.rasterArt} {...ctx} />}
       <div className="ml-auto flex min-w-0 items-center gap-1 border-l pl-1.5">
         {!page && (
-          <Toggle variant="format" size="icon" aria-label={t("Position")} title={t("Position")}
-            aria-expanded={position} aria-controls={`${layer.id}-position`} pressed={position}
+          <Toggle variant="format" size="icon" aria-label={t("Position")} title={t("Position")} className={disclosure}
+            aria-expanded={position} aria-pressed={undefined} aria-controls={`${layer.id}-position`} pressed={position}
             onPressedChange={(open) => props.onSection?.(open ? "position" : null)}>
             <Move aria-hidden="true" />
           </Toggle>
         )}
         <Toggle variant="format" size={multi ? "sm" : "icon"} aria-label={propertiesLabel} title={propertiesLabel}
-          aria-expanded={properties} pressed={properties}
+          // Multi keeps sm's padding for its count, at Position's 30px and 16px icon.
+          className={cn(disclosure, multi && "h-[30px] [&_svg:not([class*='size-'])]:size-[16px]")}
+          aria-expanded={properties} aria-pressed={undefined} pressed={properties}
           aria-controls={[
             `${layer.id}-actions`, hasGeometry && `${layer.id}-properties`, hasTemplate && `${layer.id}-template`,
           ].filter(Boolean).join(" ")}
@@ -254,6 +289,8 @@ export function LayerInspector(props: {
           {multi && <span className="max-w-32 truncate">{selectionName}</span>}
         </Toggle>
       </div>
+      {valueError}
+      {moduleWarning && <p className="basis-full px-1 text-[11px] text-warning-text contain-inline-size">{moduleWarning}</p>}
     </div>
   );
 
@@ -314,6 +351,7 @@ export function LayerInspector(props: {
           </SheetClose>
         )}
       </div>
+      {!floating && valueError}
       {props.offVariant !== undefined && (
         <p className="text-[11px] text-muted-foreground">
           {t("From {{variant}}. Turn on this variant to edit the layer.", { variant: props.offVariant })}
@@ -343,7 +381,7 @@ export function LayerInspector(props: {
       {!page && (
         <div id={`${layer.id}-position`} hidden={!position}>
           <Position layer={layer} layerNames={props.layerNames} onUnbind={onUnbind} onBind={props.onBind && onBind}
-            onPickGuide={props.onPickGuide && onPickGuide} onDetachGuide={props.onDetachGuide && onDetachGuide} multi={multi} {...ctx} />
+            onPickGuide={props.onPickGuide && onPickGuide} onResetGuide={props.onResetGuide && onResetGuide} onDetachGuide={props.onDetachGuide && onDetachGuide} multi={multi} {...ctx} />
         </div>
       )}
       {!floating && !page && <InspectorInk layer={layer} rasterArt={props.rasterArt} {...ctx} />}

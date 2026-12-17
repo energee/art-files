@@ -37,7 +37,7 @@ const pt: Record<keyof typeof en, string> = {
   "Cans shown": "Latas exibidas",
   "Rename {{name}}": "Renomear {{name}}",
   "Invalid value": "Valor inválido",
-  "{{name}}: locked": "{{name}}: bloqueada",
+  "Lock {{name}}": "Bloquear {{name}}",
   "{{name}}: enabled": "{{name}}: ativada",
   "Selecting layers. Tap a layer to add or remove it.": "Selecionando camadas. Toque em uma camada para adicioná-la ou removê-la.",
   "Selection finished.": "Seleção concluída.",

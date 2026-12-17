@@ -2,6 +2,8 @@
 // and scalars replace wholesale. Stacked variants get last-enabled-wins by
 // simply merging in enable order (spec: Resolution step 2). Also the
 // dot-path read and structural equality the edit model compares diffs with.
+// The exception: a guide attachment (guideX / guideY) is one value, so a
+// patch's object replaces it wholesale instead of merging line or edge.
 export type DeepPartial<T> = {
   [K in keyof T]?: K extends "guideX" | "guideY" ? T[K]
     : T[K] extends object ? DeepPartial<T[K]> : T[K];
