@@ -10,8 +10,7 @@ import { Anchor, ChevronDownIcon, Link2, Link2Off, RotateCcw, XIcon } from "luci
 import { isTauri } from "@tauri-apps/api/core";
 import { bindingOf, uppercaseOf } from "@/model/layers";
 import { layerTarget, type GuideTarget } from "@/model/guideAnchor";
-import { SHIPPED_BLEED_IN } from "@/layout";
-import { lengthLabel, type LengthUnit } from "@/rulers";
+import { guideRelationshipText, type LengthUnit } from "@/rulers";
 import type {
   BindingSide, BarcodeLayer, ImageLayer, Layer, QrLayer, Symbology, TextLayer,
 } from "@/model/layers";
@@ -184,15 +183,6 @@ export const Position = memo(function Position(props: Ctx & {
   );
 }, ignoringContent);
 
-const GUIDE_EDGE_NAMES = {
-  left: "Left edge", center: "Horizontal center", right: "Right edge",
-  top: "Top edge", middle: "Vertical center", bottom: "Bottom edge",
-} as const;
-const GUIDE_LINE_NAMES = {
-  left: "Left guide", center: "Center guide", right: "Right guide",
-  top: "Top guide", middle: "Middle guide", bottom: "Bottom guide",
-} as const;
-
 /** The guide relationship is separate from the offset and its source resets. */
 function GuideRelationship(props: {
   target: GuideTarget; unit: LengthUnit; badge: ReactNode; offset: number;
@@ -201,13 +191,7 @@ function GuideRelationship(props: {
   const { t } = useTranslation();
   const { target } = props;
   const axis = target.axis.toUpperCase();
-  const guide = typeof target.line === "string" ? t(GUIDE_LINE_NAMES[target.line]) : t(
-    target.axis === "x" ? "Vertical guide at {{position}}" : "Horizontal guide at {{position}}",
-    { position: lengthLabel(target.line.point - SHIPPED_BLEED_IN * 72, props.unit) },
-  );
-  const relationship = t("{{axis}}: {{edge}} to {{guide}}", {
-    axis, edge: t(GUIDE_EDGE_NAMES[target.edge]), guide,
-  });
+  const relationship = guideRelationshipText(target, props.unit, t);
   const reset = t("Reset {{axis}} offset to zero", { axis });
   const detach = t("Detach {{axis}} from guide", { axis });
   return (

@@ -794,7 +794,8 @@ describe("LayerInspector guide relationships", () => {
     click(variant);
     expect(onReset).toHaveBeenLastCalledWith("guideX", "variant");
     click(byLabel("Selected layers differ. Click to set Horizontal guide on all of them.")!);
-    expect(onChange).toHaveBeenLastCalledWith({ guideX: undefined, anchor: "center" });
+    // The guide's offset comes with it, measured from the matched guide.
+    expect(onChange).toHaveBeenLastCalledWith({ guideX: undefined, anchor: "center", x: text().x });
     expect(byLabel("Detach X from guide")).toBeNull();
   });
 

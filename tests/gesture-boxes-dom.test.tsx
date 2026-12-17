@@ -220,3 +220,63 @@ it("keeps layers on one custom guide when their stored points differ by float no
   expect(measured("name").x).toBeCloseTo(line.point + 15);
   expect(measured("volume").x).toBeCloseTo(line.point + 15);
 });
+
+// The guide row's ≠ gives every selected layer the shown layer's guide. The
+// offset is measured from that guide, so it must travel too: a peer keeping
+// its absolute x as an offset from the new line jumps across the label.
+it("matching a mixed guide lines the peers up on it instead of reading their x as an offset", async () => {
+  await mountEditor();
+  await act(async () => probe.preview!.onPick("name", {}));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click());
+  const picker = await startPicking();
+  await act(async () => picker.onChoose({ axis: "x", line: "left", edge: "left" }));
+  await act(async () => { probe.preview!.onDrag("name", 12, 0, true); });
+  await act(async () => probe.preview!.onPick("volume", {}));
+  await act(async () => probe.preview!.onPick("name", { toggle: true }));
+  const match = document.querySelector<HTMLButtonElement>('[aria-label="Selected layers differ. Click to set Horizontal guide on all of them."]')!;
+  await act(async () => match.click());
+  expect(measured("volume").x).toBeCloseTo(measured("name").x);
+});
+
+// The ruler keeps a free copy of a guide under its owners. Moving the owned
+// guide must move that copy too, or removing the last owner brings the line
+// back at its pre-move point.
+it("keeps a moved guide where it was moved once its last layer is removed", async () => {
+  await mountEditor();
+  await act(async () => probe.rulers!.onAddManual("x", 220));
+  const { id, point } = probe.rulers!.manual[0];
+  await act(async () => probe.preview!.onPick("name", {}));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click());
+  await act(async () => (await startPicking()).onChoose({ axis: "x", line: { id, point: point - BLEED_SHIFT }, edge: "left" }));
+  await act(async () => probe.rulers!.onMoveManual(id, point + 15));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Remove layer"]')!.click());
+  expect(probe.rulers!.manual).toEqual([{ id, axis: "x", point: point + 15 }]);
+});
+
+// A locked layer cannot be moved on the canvas; dragging or stepping the
+// guide it hangs from must not move it either.
+it("does not move a locked layer by moving its guide", async () => {
+  await mountEditor();
+  await act(async () => probe.rulers!.onAddManual("x", 220));
+  const { id, point } = probe.rulers!.manual[0];
+  await act(async () => probe.preview!.onPick("name", {}));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click());
+  await act(async () => (await startPicking()).onChoose({ axis: "x", line: { id, point: point - BLEED_SHIFT }, edge: "left" }));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Locked"]')!.click());
+  const before = measured("name").x;
+  await act(async () => probe.rulers!.onMoveManual(id, point + 15));
+  expect(measured("name").x).toBeCloseTo(before);
+});
+
+
+// Hovering a guide only previews: the past-the-edge warning describes the
+// document, which has not changed until a guide is chosen.
+it("does not flag a layer past the edge for a guide it is only previewing", async () => {
+  await mountEditor();
+  await act(async () => probe.preview!.onPick("name", {}));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click());
+  const picker = await startPicking();
+  await act(async () => picker.onPreview({ axis: "x", line: "right", edge: "left" }));
+  expect(measured("name").x).toBeCloseTo(picker.guides.right);
+  expect(document.body.textContent).not.toContain("Runs past the label edge");
+});

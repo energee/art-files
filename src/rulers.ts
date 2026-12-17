@@ -3,7 +3,9 @@
 // once (ruler corner or View → Units) and it drives the rulers, the inspector's
 // length fields, the canvas drag readout and the margin inset. PDF points
 // remain the authoritative coordinate unit; every other unit is display only.
-import { ART, OUTPUT_DPI } from "@/layout";
+import type { TFunction } from "i18next";
+import { ART, BLEED_SHIFT, OUTPUT_DPI } from "@/layout";
+import type { GuideTarget } from "@/model/guideAnchor";
 
 /** The display unit for lengths. Type size and letter spacing keep their own
  *  fixed unit, points (see LayerInspectorSections.tsx). */
@@ -91,6 +93,34 @@ const READOUT_DECIMALS: Record<LengthUnit, number> = { in: 3, mm: 2, pt: 2, px: 
  *  decimals, so the badge does not change width as the value moves. */
 export function lengthLabel(points: number, unit: LengthUnit): string {
   return `${pointToUnit(points, 0, unit).toFixed(READOUT_DECIMALS[unit])} ${unit}`;
+}
+
+/** Where a custom guide sits, as the picker and the inspector name it: its
+ *  distance from the trim's left (x) or top (y) edge. `pagePoint` is in page
+ *  space, where the rulers measure (model points plus BLEED_SHIFT). */
+export function guidePositionLabel(axis: GuideAxis, pagePoint: number, unit: LengthUnit): string {
+  return lengthLabel(pagePoint - (axis === "x" ? ART.x : ART.y), unit);
+}
+
+const GUIDE_EDGE_NAMES = {
+  left: "Left edge", center: "Horizontal center", right: "Right edge",
+  top: "Top edge", middle: "Vertical center", bottom: "Bottom edge",
+} as const;
+const GUIDE_LINE_NAMES = {
+  left: "Left guide", center: "Center guide", right: "Right guide",
+  top: "Top guide", middle: "Middle guide", bottom: "Bottom guide",
+} as const;
+
+/** A guide attachment in words, e.g. "X: Left edge to Center guide": the
+ *  inspector's guide row and the Save Master review name it alike. */
+export function guideRelationshipText(target: GuideTarget, unit: LengthUnit, t: TFunction): string {
+  const guide = typeof target.line === "string" ? t(GUIDE_LINE_NAMES[target.line]) : t(
+    target.axis === "x" ? "Vertical guide at {{position}}" : "Horizontal guide at {{position}}",
+    { position: guidePositionLabel(target.axis, target.line.point + BLEED_SHIFT, unit) },
+  );
+  return t("{{axis}}: {{edge}} to {{guide}}", {
+    axis: target.axis.toUpperCase(), edge: t(GUIDE_EDGE_NAMES[target.edge]), guide,
+  });
 }
 
 /** A readable major interval for the current screen scale. */

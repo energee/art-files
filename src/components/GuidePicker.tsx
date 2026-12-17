@@ -1,3 +1,8 @@
+// GuidePicker.tsx — the "Anchor to guide" overlay. While picking it replaces
+// the ruler controls over the preview pane: every built-in and custom guide on
+// the requested axes is a hit strip, hovering or focusing one previews the
+// suggested edge, and a strip of three edge buttons chooses another. It only
+// reports targets (onPreview / onChoose); useGuideAnchors writes the layers.
 import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical,
@@ -7,7 +12,7 @@ import { useTranslation } from "@/i18n";
 import { ART, BLEED_SHIFT, PAGE } from "@/layout";
 import type { GuideTarget } from "@/model/guideAnchor";
 import { anchorFraction, type GuideLines } from "@/model/position";
-import { lengthLabel, pointToScreen, type GuideAxis, type LengthUnit, type ManualGuide } from "@/rulers";
+import { guidePositionLabel, pointToScreen, type GuideAxis, type LengthUnit, type ManualGuide } from "@/rulers";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
@@ -90,7 +95,7 @@ export function GuidePicker({ picker, manual, unit, geometry }: {
   add("middle", t("Middle guide"), { axis: "y", line: "middle", edge: "middle" }, (guides.top + guides.bottom) / 2 + BLEED_SHIFT);
   add("bottom", t("Bottom guide"), { axis: "y", line: "bottom", edge: "bottom" }, guides.bottom + BLEED_SHIFT);
   for (const guide of manual) {
-    const position = lengthLabel(guide.point - (guide.axis === "x" ? ART.x : ART.y), unit);
+    const position = guidePositionLabel(guide.axis, guide.point, unit);
     add(`custom-${guide.id}`, t(guide.axis === "x" ? "Vertical guide at {{position}}" : "Horizontal guide at {{position}}", { position }),
       suggestedTarget(guide), guide.point, position);
   }

@@ -1,3 +1,8 @@
+// useGuideAnchors.ts — custom guides and the layers anchored to them, for one
+// editor tab. Free guides are tab view state; a guide layers are anchored to
+// lives in those layers' guideX/guideY, so moving or removing it is an undoable
+// document edit. Also owns the guide picker session (preview, choose, cancel)
+// and the inspector's per-axis Reset offset and Detach for the selection.
 import { useEffect, useMemo, useState } from "react";
 import { dialogOpen, isTypingTarget } from "@/keys";
 import { anchorPatch, detachPatch, layerTarget, type GuideTarget } from "@/model/guideAnchor";
@@ -86,11 +91,12 @@ export function useGuideAnchors({
   const move = useStableCallback((id: number, pagePoint: number, held = false) => {
     const point = pagePoint - shift;
     const guide = attached.get(id);
-    if (!guide) {
-      setFree((old) => old.map((g) => g.id === id ? { ...g, point } : g));
-      return;
-    }
-    if (point === guide.point) return;
+    // A locked layer stays put on the canvas, so the guide it hangs from does.
+    if (guide?.layers.some((l) => l.locked)) return;
+    // The free copy under an owned guide follows it, so the line stays where
+    // it was moved once its last layer lets go of it.
+    setFree((old) => old.map((g) => g.id === id ? { ...g, point } : g));
+    if (!guide || point === guide.point) return;
     // Move the reference, not the offset. Each owner can have a different edge.
     const line = { id, point };
     patchMany(guide.layers.map((owner) => {

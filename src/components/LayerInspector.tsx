@@ -96,7 +96,9 @@ export function LayerInspector(props: {
   layerNames: { id: string; name: string }[];
   /** Dotted paths, relative to the layer ("x", "style.fill", "binding"), that
    *  a variant/label override currently wins on → a reset badge beside the
-   *  control that writes that path. */
+   *  control that writes that path. Show and Lock in the header carry only a
+   *  mixed mark, no badge: toggling either back to the value the master and
+   *  enabled variants give drops the label's override (patchLayers). */
   overridden: Overridden;
   /** Every edit is one minimal partial patch; the parent decides where it
    *  lands. See the file header for the two patches that need care. */
@@ -168,9 +170,12 @@ export function LayerInspector(props: {
   const peersKey = multi ? JSON.stringify([layer, props.others]) : "";
   // eslint-disable-next-line react-hooks/exhaustive-deps -- peersKey is layer and props.others by value
   const peers = useMemo(() => (multi ? { layer, others: props.others! } : null), [peersKey]);
+  // A guide's offset is measured from the guide, so matching the guide
+  // matches its offset too; a peer's own x/y would land elsewhere on it.
   const mixedMark = useCallback((paths: readonly string[], label: string) =>
     peers && isMixed(peers.layer, peers.others, paths) && (
-      <MixedMark label={label} onMatch={() => set(pickPaths(peers.layer, paths))} />
+      <MixedMark label={label} onMatch={() => set(pickPaths(peers.layer, paths.flatMap((p) =>
+        p === "guideX" ? [p, "x"] : p === "guideY" ? [p, "y"] : [p])))} />
     ), [peers, set]);
   const badge = useCallback((paths: readonly string[], label: string) => (
     <>

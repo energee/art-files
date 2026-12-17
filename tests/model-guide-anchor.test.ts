@@ -1,3 +1,6 @@
+// model-guide-anchor.test.ts — guide attachments in the model: independent
+// lines and edges (built-in and custom), anchoring and detaching patches,
+// overrides, promotion into masters and variants, and file validation.
 import { describe, expect, it } from "vitest";
 import { anchorPatch, detachPatch, layerTarget, type GuideTarget } from "../src/model/guideAnchor";
 import {
@@ -146,6 +149,14 @@ describe("guide persistence and atomic edits", () => {
     const restored = patchLayers(changed, [["art", { guideX: base }]]);
     expect(restored.label.overrides).toBeUndefined();
     expect(resolvedImage(restored.master, restored.label).guideX).toEqual(base);
+  });
+
+  // The picker writes the object form; a legacy string names the same line
+  // and edge, so re-picking the guide a layer already has is no change.
+  it("drops a picked guide that names the inherited legacy guide", () => {
+    const doc = { master: master(image({ guideX: "left", x: 0 })), label: label() };
+    const picked = patchLayers(doc, [["art", anchorPatch({ axis: "x", line: "left", edge: "left" })]]);
+    expect(picked.label.overrides).toBeUndefined();
   });
 
   it("preserves a promoted guide clear in a variant rather than inheriting the master", () => {

@@ -26,11 +26,13 @@ that section to the new version (see .agents/release-steward.md).
 
 ### Fixed
 - **Labels with guide anchors generate again.** `npm run generate` no longer refuses a label whose anchor switches between a built-in guide and a guide-and-edge choice.
-- **Reset offset acts only on anchored layers.** With several layers selected, layers without a guide on that axis stay where they are.
+- **Guide rows act only on anchored layers.** With several layers selected, Reset offset leaves layers without a guide in place, and matching a differing guide also matches its offset so the layers line up.
 - **Removing a layer keeps its neighbours in place.** A layer bound to a layer a variant adds no longer shifts by its own width when that layer is removed.
 - **Saved variants clear a guide cleanly.** Clearing a guide on a layer a variant adds no longer leaves a value that made later removals, unbinds or detaches fail.
-- **Custom guides stay one guide.** Layers anchored to the same custom guide keep moving together after a bleed change.
+- **Custom guides stay one guide.** Layers anchored to the same custom guide keep moving together after a bleed change, and a moved guide stays where you put it once its last layer is removed.
 - **Holding an arrow on a guide is one undo step.** It works like nudging a layer. ⌘ and Ctrl shortcuts reach the app while the guide picker is open, and pinching over it no longer zooms the whole page.
+- **Locked layers stay put.** A custom guide that a locked layer is anchored to no longer moves.
+- **Re-picking a layer's current guide changes nothing.** No reset badge appears. Save Master names a promoted guide the way the inspector does, and the past-the-edge warning ignores a guide you are only previewing.
 - The toolbar’s stroke preview stays centered as you adjust the width.
 - Style, ABV and other single-line fields keep their floating controls while you edit them on the label. You can open Style suggestions without reselecting the layer.
 - Text keeps its outline while you edit it on the label, including Style and ABV.

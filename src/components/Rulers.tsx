@@ -3,9 +3,11 @@
 // guide kind here (margin, center, manual) and for creating new ones; a manual
 // guide is removed from the × that appears in the ruler when its handle is
 // hovered or selected (pressed or tabbed to, so a tap shows it on touch), by
-// dragging it back into a ruler, or with Delete while focused. All of that is
-// session view state; the settings popover's margin inset is the exception —
-// it writes the master's guides, so it sits locked under a "Master" heading.
+// dragging it back into a ruler, or with Delete while focused. A free manual
+// guide is session view state; one that layers are anchored to is part of the
+// document, so moving or removing it is an undoable edit of those layers
+// (useGuideAnchors). The settings popover's margin inset also writes the
+// master's guides, so it sits locked under a "Master" heading.
 import {
   memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type MouseEvent, type PointerEvent, type RefObject,

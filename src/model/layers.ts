@@ -287,8 +287,7 @@ const SYMBOLOGIES = new Set<Symbology>(["upc-a", "ean-13", "code-128"]);
 const ANCHORS = new Set<Anchor>(["left", "center", "right"]);
 const PLATES = new Set(["white", "metallic"]);
 
-const HORIZONTAL_EDGES: Record<string, true> = { left: true, center: true, right: true };
-const VERTICAL_EDGES: Record<string, true> = { top: true, middle: true, bottom: true };
+const VERTICAL_EDGES = new Set<string>(["top", "middle", "bottom"]);
 
 function validCustomLine(value: unknown): value is CustomLine {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -298,12 +297,13 @@ function validCustomLine(value: unknown): value is CustomLine {
 }
 
 function validGuide(value: unknown, axis: "x" | "y"): boolean {
-  const edges = axis === "x" ? HORIZONTAL_EDGES : VERTICAL_EDGES;
-  if (typeof value === "string") return value === "none" || Object.hasOwn(edges, value);
+  // guideX's lines and edges are the layer anchors.
+  const edges: ReadonlySet<string> = axis === "x" ? ANCHORS : VERTICAL_EDGES;
+  if (typeof value === "string") return value === "none" || edges.has(value);
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const guide = value as Record<string, unknown>;
-  return typeof guide.edge === "string" && Object.hasOwn(edges, guide.edge)
-    && (typeof guide.line === "string" ? Object.hasOwn(edges, guide.line) : validCustomLine(guide.line))
+  return typeof guide.edge === "string" && edges.has(guide.edge)
+    && (typeof guide.line === "string" ? edges.has(guide.line) : validCustomLine(guide.line))
     && Object.keys(guide).every((key) => key === "line" || key === "edge");
 }
 

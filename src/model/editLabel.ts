@@ -13,6 +13,7 @@ import { fieldRefs } from "./format";
 import { without, type Doc, type Entry, type LayerPatch } from "./editRecords";
 import { clearEntry, isLabelOnly, leafPaths, patchLayer } from "./editLayers";
 import { enableBeneathVersion } from "./editVariants";
+import { layerTarget } from "./guideAnchor";
 import { t } from "@/i18n";
 
 // --- Label ------------------------------------------------------------------
@@ -131,6 +132,14 @@ export function patchLayers(doc: Doc, entries: [string, LayerPatch][]): Doc {
 /** `label` without the paths of its override for `id` that equal what the
  *  master and the label's enabled variants already give that layer. A null
  *  path (unset) is redundant where the base has no value either. */
+/** A guide's legacy string ("left") and the picker's object form
+ *  ({ line: "left", edge: "left" }) are one attachment; compare what they
+ *  place by, not how they are spelled. */
+function comparable(path: string, value: unknown): unknown {
+  if (path !== "guideX" && path !== "guideY") return value;
+  return layerTarget({ [path]: value } as unknown as Layer, path === "guideX" ? "x" : "y");
+}
+
 function dropRedundant(master: Master, label: LabelFile, id: string): LabelFile {
   const own = label.overrides?.[id];
   if (!own) return label;
@@ -143,7 +152,8 @@ function dropRedundant(master: Master, label: LabelFile, id: string): LabelFile 
   leafPaths(own, "", paths);
   return [...paths].reduce((l, path) => {
     const value = getPath(own, path);
-    return deepEqual(value === null ? undefined : value, getPath(base, path)) ? clearLabelOverride(l, id, path) : l;
+    return deepEqual(comparable(path, value === null ? undefined : value), comparable(path, getPath(base, path)))
+      ? clearLabelOverride(l, id, path) : l;
   }, label);
 }
 
