@@ -216,6 +216,10 @@
      an error message or path can be copied. Inputs need the explicit `text`:
      WebKit will not let you type into a field under user-select: none. */
   body { -webkit-user-select: none; user-select: none; }
+  /* One stroke weight for every icon. Lucide draws at 2, which is heavy at
+     the sizes the app uses; the app's own glyphs (src/components/icons.tsx)
+     are drawn at this same 1.5. */
+  .lucide { stroke-width: 1.5; }
   input, textarea, [contenteditable="true"], [data-sonner-toast] {
     -webkit-user-select: text;
     user-select: text;

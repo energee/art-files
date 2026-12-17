@@ -7,6 +7,7 @@ that section to the new version (see .agents/release-steward.md).
 ## [Unreleased]
 
 ### Changed
+- **Icons drawn for label printing.** The white ink toggle, the Metallic mask and Background rows, and the one-can and four-pack buttons have their own icons, and every icon is drawn with a lighter line. On the recovery bar, Discard is a trash button (hover for its name) and Restore is green.
 - Updated the libraries that handle file dialogs, drag and drop, and translations. Label files and export formats are unchanged.
 - **No visible change to labels.** Font handling was reorganized so labels can later be rendered outside the app.
 

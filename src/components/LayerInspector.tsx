@@ -45,10 +45,11 @@
 // callbacks; the header and `content` here still render with every edit.
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import {
-  Barcode, EqualNot, Eye, EyeOff, Image, Lock, LockOpen, QrCode, Trash2, Type, XIcon, type LucideIcon,
+  EqualNot, Eye, EyeOff, Lock, LockOpen, Trash2, XIcon,
 } from "lucide-react";
+import { layerIcon } from "./icons";
 import { isMixed, pickPaths, type Peer } from "@/model/multiEdit";
-import type { BindingSide, Layer, LayerKind } from "@/model/layers";
+import type { BindingSide, Layer } from "@/model/layers";
 import type { OverrideBadges as Overridden } from "@/model/edit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -63,12 +64,6 @@ import {
 import { FillContract, Vocabulary } from "./LayerInspectorTemplate";
 import { useTranslation } from "@/i18n";
 import { useStableCallback } from "@/useStableCallback";
-
-/** One icon per kind — the same four the Layers list rows use, so the
- *  header and the row never disagree about what a kind looks like. */
-const KIND_ICONS: Record<LayerKind, LucideIcon> = {
-  text: Type, image: Image, barcode: Barcode, qr: QrCode,
-};
 
 /** Position's badge path groups, for page art that hides Position but may
  *  still carry an override from before (see `stalePosition`). */
@@ -177,7 +172,8 @@ export function LayerInspector(props: {
     if (next && next !== layer.name) set({ name: next });
     setNameDraft(null);
   };
-  const Icon = KIND_ICONS[layer.kind];
+  // The same icon as the layer's row in the Layers list.
+  const Icon = layerIcon(layer);
   const page = layer.kind === "image" && (layer.role === "background" || layer.role === "mask");
   const enabled = layer.enabled && props.offVariant === undefined;
   const sameKind = !props.others?.some((o) => o.layer.kind !== layer.kind);

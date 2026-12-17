@@ -26,12 +26,10 @@ import { isMacOS } from "@/keys";
 // out through a callback — the caller decides where it lands (master or the
 // variant that owns the layer; spec: "Editing target selector" removed).
 import { gestureIds, modsOf, type SelectMods } from "@/selection";
-import {
-  Barcode, Eye, EyeOff, GripVertical, Image, Wallpaper, Lock, Plus,
-  QrCode, Scan, Type, type LucideIcon,
-} from "lucide-react";
+import { Eye, EyeOff, GripVertical, Lock, Plus } from "lucide-react";
+import { KIND_ICONS, layerIcon } from "./icons";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import type { Layer, LayerKind } from "@/model/layers";
+import type { LayerKind } from "@/model/layers";
 import { rowDraws, type LayerRow } from "@/model/rows";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "@/i18n";
@@ -91,23 +89,12 @@ export interface LayerListProps {
 }
 
 /** "Add layer" menu entries — the same icons the rows use for each kind. */
-const ADD_LAYER_KINDS: { kind: LayerKind; label: string; Icon: LucideIcon }[] = [
-  { kind: "text", label: "Text", Icon: Type },
-  { kind: "image", label: "Image", Icon: Image },
-  { kind: "barcode", label: "Barcode", Icon: Barcode },
-  { kind: "qr", label: "QR", Icon: QrCode },
+const ADD_LAYER_KINDS: { kind: LayerKind; label: string }[] = [
+  { kind: "text", label: "Text" },
+  { kind: "image", label: "Image" },
+  { kind: "barcode", label: "Barcode" },
+  { kind: "qr", label: "QR" },
 ];
-
-/** Per-kind icon; the two page-art roles get their own so the bottom rows
- *  read as "the texture" and "the mask" rather than two more pictures. */
-function iconFor(layer: Layer): LucideIcon {
-  switch (layer.kind) {
-    case "text": return Type;
-    case "barcode": return Barcode;
-    case "qr": return QrCode;
-    case "image": return layer.role === "mask" ? Scan : layer.role === "background" ? Wallpaper : Image;
-  }
-}
 
 /** Every row control keeps a 24px keyboard/pointer target in its fixed column
  *  (44px on a touch screen). */
@@ -146,7 +133,7 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
   const hintId = useId();
   const { layer } = row;
   const { id, name } = layer;
-  const Icon = iconFor(layer);
+  const Icon = layerIcon(layer);
   // Dimmed end to end when the layer isn't drawing: its own power is off, or
   // the variant that adds it is off.
   const inactive = !rowDraws(row);
@@ -576,11 +563,14 @@ function LayerListView(props: LayerListProps): React.JSX.Element {
             }
           />
           <DropdownMenuContent align="end" finalFocus={props.addFocus}>
-            {ADD_LAYER_KINDS.map(({ kind, label, Icon }) => (
-              <DropdownMenuItem key={kind} onClick={() => props.onAdd(kind)}>
-                <Icon className="size-3.5" /> {t(label)}
-              </DropdownMenuItem>
-            ))}
+            {ADD_LAYER_KINDS.map(({ kind, label }) => {
+              const Icon = KIND_ICONS[kind];
+              return (
+                <DropdownMenuItem key={kind} onClick={() => props.onAdd(kind)}>
+                  <Icon className="size-3.5" /> {t(label)}
+                </DropdownMenuItem>
+              );
+            })}
           </DropdownMenuContent>
         </DropdownMenu>
       </SidebarGroupLabel>
