@@ -349,8 +349,10 @@ function deletePath(obj: Record<string, unknown>, path: string): void {
  *  path inside it (the entry goes too once it is empty). */
 export function clearEntry(entries: Record<string, Entry>, id: string, path?: string): Record<string, Entry> {
   if (path === undefined || !(id in entries)) return without(entries, id);
+  if (unsafePath(path)) return entries;
   const entry = structuredClone(entries[id]) as Record<string, unknown>;
-  deletePath(entry, path);
+  const root = path.split(".")[0];
+  deletePath(entry, root === "guideX" || root === "guideY" ? root : path);
   return Object.keys(entry).length === 0 ? without(entries, id) : { ...entries, [id]: entry as Entry };
 }
 
@@ -364,16 +366,14 @@ export function clearOverride(master: Master, variant: string, id: string, path?
   return withVariant(master, variant, (v) => withEntries(v, clearEntry(v.layers, id, path)));
 }
 
-/** Layer keys whose object value is ONE setting: parseMaster validates an
- *  edge `binding` ({to, side, gap}) and a bound `y` ({below, gap}) whole, so
- *  a promote row or reset for just one field would write a half-binding the
- *  master rejects (#92). */
-const ATOMIC_KEYS = new Set(["binding", "y"]);
+/** Attachments are one setting: a promote row or reset must never write a
+ *  partial guide, edge binding or legacy below binding (#92). */
+const ATOMIC_KEYS: Record<string, true> = { binding: true, y: true, guideX: true, guideY: true };
 
 /** Flattens to dotted leaf paths; arrays count as leaves (a `lines` override
  *  is one edit, not one per run), and so do the ATOMIC_KEYS objects. */
 export function leafPaths(obj: unknown, prefix: string, out: Set<string>): void {
-  if (!isPlain(obj) || ATOMIC_KEYS.has(prefix)) { if (prefix) out.add(prefix); return; }
+  if (!isPlain(obj) || Object.hasOwn(ATOMIC_KEYS, prefix)) { if (prefix) out.add(prefix); return; }
   for (const k of Object.keys(obj)) leafPaths(obj[k], prefix ? `${prefix}.${k}` : k, out);
 }
 

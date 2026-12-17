@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LayerInspector } from "../src/components/LayerInspector";
 import { FieldPair, Row } from "../src/components/LayerInspectorControls";
 import { ScrubField } from "../src/components/ScrubField";
-import { DESIGN_DPI, setOutputDpi } from "../src/layout";
+import { DESIGN_DPI, SHIPPED_BLEED_IN, setOutputDpi } from "../src/layout";
 import type {
   BarcodeLayer, ImageLayer, Layer, QrLayer, TextLayer,
 } from "../src/model/layers";
@@ -63,6 +63,7 @@ function render(layer: Layer, over: Partial<Parameters<typeof LayerInspector>[0]
   const props: Parameters<typeof LayerInspector>[0] = {
     layer, layerNames: NAMES, overridden: { variant: new Set<string>(), label: new Set<string>() },
     onChange: vi.fn(), onReset: vi.fn(), onUnbind: vi.fn(), onBind: vi.fn(),
+    onPickGuide: vi.fn(), onDetachGuide: vi.fn(),
     ...over,
   };
   act(() => { root.render(createElement(LayerInspector, props)); });
@@ -358,19 +359,20 @@ describe("LayerInspector position", () => {
     expect(onBind).toHaveBeenCalledWith("description", "left");
   });
 
-  // Compact Position (plan inspector-density, decisions 5/7/13): pairs, and
-  // Bind as an icon button on Rotation's row.
+  // Compact coordinates stay paired; anchoring and binding are named actions.
   const pairOf = (el: Element | null) => el?.closest(".grid-cols-2") ?? null;
 
-  it("puts X and Y in one pair, and the two guides in another", () => {
-    render(text());
+  it("pairs X and Y and opens the visual picker through a named Anchor button", () => {
+    const { onPickGuide, onChange } = render(text());
     const xy = pairOf($("#name-x"));
     expect(xy).not.toBeNull();
     expect(xy!.contains($("#name-y"))).toBe(true);
-    const guides = pairOf(byLabel("Horizontal guide"));
-    expect(guides).not.toBeNull();
-    expect(guides).not.toBe(xy);
-    expect(guides!.contains(byLabel("Vertical guide"))).toBe(true);
+    const anchor = [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Anchor to guide")!;
+    click(anchor);
+    expect(onPickGuide).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(byLabel("Anchor to left guide")).toBeNull();
+    expect(byLabel("Anchor to top guide")).toBeNull();
   });
 
   it("renders the remaining axis alone when a binding hides the other", () => {
@@ -382,12 +384,14 @@ describe("LayerInspector position", () => {
     expect(pairOf($("#name-x"))).toBeNull();
   });
 
-  it("Bind is an icon button on the rotation row, named Bind to layer…", () => {
+  it("offers distinct visible Rotate and Bind actions", () => {
     render(text());
     const bind = byLabel("Bind to layer…")!;
+    const rotate = byLabel("Rotate 90°")!;
     expect(bind.tagName).toBe("BUTTON");
-    expect(bind.textContent?.trim()).toBe("");
-    expect(bind.parentElement!.contains(byLabel("Rotate 90°"))).toBe(true);
+    expect(bind.textContent?.trim()).toBe("Bind to layer…");
+    expect(rotate.textContent?.trim()).toBe("Rotate 90°");
+    expect(bind.contains(rotate)).toBe(false);
     click(bind);
     expect(byLabel("Bind to Description")).not.toBeNull();
   });
@@ -742,23 +746,63 @@ describe("LayerInspector override badges", () => {
   });
 });
 
-it("one control per axis: picking a guide anchors that edge on it with offset 0", () => {
-  const { onChange } = render(text());
-  click(byLabel("Anchor to middle guide")!);
-  expect(onChange).toHaveBeenLastCalledWith({ guideY: "middle", y: 0, vAnchor: "top" });
-  click(byLabel("Anchor to bottom guide")!);
-  expect(onChange).toHaveBeenLastCalledWith({ guideY: "bottom", y: 0, vAnchor: "bottom" });
-  click(byLabel("Anchor to left guide")!);
-  expect(onChange).toHaveBeenLastCalledWith({ guideX: "left", x: 0, anchor: "left" });
-  click(byLabel("Anchor to center guide")!);
-  expect(onChange).toHaveBeenLastCalledWith({ guideX: "center", x: 0, anchor: "center" });
-  click(byLabel("Anchor to right guide")!);
-  expect(onChange).toHaveBeenLastCalledWith({ guideX: "right", x: 0, anchor: "right" });
-  // The old anchor / edge / detach controls are gone.
-  expect(byLabel("Anchor right")).toBeNull();
-  expect(byLabel("Y places the top edge")).toBeNull();
-  expect(byLabel("Detach from guide")).toBeNull();
-  expect(byLabel("Detach from horizontal guide")).toBeNull();
+describe("LayerInspector guide relationships", () => {
+  it("names legacy relationships and keeps offset resets separate from detaching", () => {
+    const { onChange, onDetachGuide } = render(text({
+      guideX: "right", anchor: "right", x: 6,
+      guideY: "middle", vAnchor: "top", y: -4,
+    }));
+    expect(container.textContent).toContain("X: Right edge to Right guide");
+    expect(container.textContent).toContain("Y: Vertical center to Middle guide");
+    expect($('label[for="name-x"]')?.textContent).toBe("X offset");
+    expect($('label[for="name-y"]')?.textContent).toBe("Y offset");
+    click(byLabel("Reset X offset to zero")!);
+    expect(onChange).toHaveBeenLastCalledWith({ x: 0 });
+    click(byLabel("Reset Y offset to zero")!);
+    expect(onChange).toHaveBeenLastCalledWith({ y: 0 });
+    const detachX = byLabel("Detach X from guide")!;
+    expect(detachX.getAttribute("title")).toBe("Detach X from guide");
+    click(detachX);
+    expect(onDetachGuide).toHaveBeenLastCalledWith("x");
+    click(byLabel("Detach Y from guide")!);
+    expect(onDetachGuide).toHaveBeenLastCalledWith("y");
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
+  it("names custom guide coordinates from the trim origin in the active unit", () => {
+    render(text({
+      guideX: { line: { id: 3, point: SHIPPED_BLEED_IN * 72 + 72 }, edge: "right" }, x: 0,
+      guideY: { line: "top", edge: "middle" }, y: 2,
+    }), { unit: "in" });
+    expect(container.textContent).toContain("X: Right edge to Vertical guide at 1.000 in");
+    expect(container.textContent).toContain("Y: Vertical center to Top guide");
+    expect((byLabel("Reset X offset to zero") as HTMLButtonElement).disabled).toBe(true);
+    expect((byLabel("Reset Y offset to zero") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps label, variant and mixed guide resets even without an active guide", () => {
+    const { onReset, onChange } = render(text(), {
+      overridden: { variant: new Set(["guideX"]), label: new Set(["guideX"]) },
+      others: [{ layer: text({ id: "other", guideX: "right" }) }],
+    });
+    const variant = byLabel("Reset Horizontal guide to the master")!;
+    const label = byLabel("Reset Horizontal guide to this label's master value")!;
+    click(label);
+    expect(onReset).toHaveBeenLastCalledWith("guideX", "label");
+    click(variant);
+    expect(onReset).toHaveBeenLastCalledWith("guideX", "variant");
+    click(byLabel("Selected layers differ. Click to set Horizontal guide on all of them.")!);
+    expect(onChange).toHaveBeenLastCalledWith({ guideX: undefined, anchor: "center" });
+    expect(byLabel("Detach X from guide")).toBeNull();
+  });
+
+  it("disables actions without their optional parent handlers", () => {
+    render(text({ guideX: "left" }), { onPickGuide: undefined, onDetachGuide: undefined, onBind: undefined });
+    const anchor = [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Anchor to guide")!;
+    expect(anchor.disabled).toBe(true);
+    expect((byLabel("Detach X from guide") as HTMLButtonElement).disabled).toBe(true);
+    expect((byLabel("Bind to layer…") as HTMLButtonElement).disabled).toBe(true);
+  });
 });
 
 // docs/plans/choice-input.md, Task 6. Authoring the vocabulary a filler picks
@@ -1196,15 +1240,6 @@ describe("on a touch screen", () => {
     const wrapper = $("#field")!.parentElement!;
     // The badge's own span (BadgeSlot's sits inside it).
     expect(wrapper.lastElementChild!.className).toBe("absolute right-0 top-0 touch:static");
-  });
-
-  it("stacks a field pair into one column on touch and reserves a 44px badge column", () => {
-    render(text(), { overridden });
-    const pair = $("#name-x")!.closest(".grid")!.className.split(" ");
-    expect(pair).toContain("grid-cols-2");
-    expect(pair).toContain("touch:grid-cols-1");
-    expect(pair).not.toContain("grid-cols-1");
-    expect(resetX().closest(".min-w-6")!.className).toContain("touch:min-w-tap");
   });
 
   // Base UI's scrub area blocks scrolling on any one-finger touchstart, so on

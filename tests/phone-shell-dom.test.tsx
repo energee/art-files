@@ -418,7 +418,7 @@ it("opening or closing the desktop inspector does not resize the preview or tool
   await tap(rowButton());
   expect(sheet().getAttribute("data-side")).toBe("floating");
   expect(layout()).toEqual(before);
-  await tap(sheet().querySelector<HTMLButtonElement>('[aria-label="Layer actions"]')!);
+  await tap(sheet().querySelector<HTMLButtonElement>('button[aria-label$=": Layer properties"]')!);
   await tap(sheet().querySelector<HTMLButtonElement>('[aria-label="Close inspector"]')!);
   expect(rowButton().getAttribute("data-active")).toBeNull();
   expect(layout()).toEqual(before);
@@ -429,7 +429,7 @@ it("keeps the selection, the open inspector, a half-typed field and undo across 
   await mount(1280, 800);
   await tap(power());
   await tap(rowButton());
-  await tap(sheet().querySelector<HTMLButtonElement>('[aria-label="Layer actions"]')!);
+  await tap(sheet().querySelector<HTMLButtonElement>('button[aria-label$=": Layer properties"]')!);
   const name = nameBox();
   await act(async () => {
     name.focus();

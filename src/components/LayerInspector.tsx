@@ -4,8 +4,8 @@
 // (commits on Enter or blur, Escape cancels, like the Layers
 // row's), Show (the list's eye), Lock (not on page art) and Remove buttons
 // that act on the whole selection, close and expandable template settings.
-// The parent supplies the content editor; the toolbar opens kind-specific
-// geometry/typography, Position and the two ink pickers directly.
+// The layer-name button groups those actions with the layer's properties.
+// Position and the two ink pickers open separately.
 //
 // With several layers selected (`others`) it still shows `layer`, the
 // last-picked one, but only the controls the selection shares: the header
@@ -44,7 +44,7 @@
 // callbacks; the header and `content` here still render with every edit.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  Ellipsis, EqualNot, Eye, EyeOff, Lock, LockOpen, Move, SlidersHorizontal, Trash2, Type, XIcon,
+  EqualNot, Eye, EyeOff, Lock, LockOpen, Move, SlidersHorizontal, Trash2, Type, XIcon,
 } from "lucide-react";
 import { isMixed, pickPaths, type Peer } from "@/model/multiEdit";
 import type { BindingSide, Layer } from "@/model/layers";
@@ -78,14 +78,13 @@ const STALE_POSITION = [
 /** Every section's More rows hidden: the default without view prefs. */
 const COLLAPSED: Ctx["more"] = { typography: false, position: false };
 
-export type InspectorSection = "kind" | "position";
+export type InspectorSection = "properties" | "position";
 
 export function LayerInspector(props: {
+  anchor?: InspectorAnchor;
   /** Keep the same task open across selections, not the previous layer's drafts. */
-  anchor?: InspectorAnchor & {
-    section: InspectorSection | null;
-    onSection: (section: InspectorSection | null) => void;
-  };
+  section?: InspectorSection | null;
+  onSection?: (section: InspectorSection | null) => void;
   /** The app's length unit (rulers.ts) for X, Y, gap, width, height, wrap
    *  width, module width, QR size and stroke width; set from the ruler corner or View →
    *  Units, never here. Absent = points. */
@@ -105,6 +104,9 @@ export function LayerInspector(props: {
   onReset: (path: string, source: "variant" | "label") => void;
   /** Unbind: the parent freezes the resolved coordinates before clearing the binding. */
   onUnbind: () => void; onBind?: (to: string, side: BindingSide) => void;
+  /** Opens the visual guide picker; detach freezes the resolved position. */
+  onPickGuide?: () => void;
+  onDetachGuide?: (axis: "x" | "y") => void;
   /** The kind's content editor (rich text, image drop, code value), built by
    *  the parent and rendered under the header. */
   content?: ReactNode;
@@ -147,6 +149,8 @@ export function LayerInspector(props: {
   const onReset = useStableCallback(props.onReset);
   const onUnbind = useStableCallback(props.onUnbind);
   const onBind = useStableCallback((to: string, side: BindingSide) => props.onBind?.(to, side));
+  const onPickGuide = useStableCallback(() => props.onPickGuide?.());
+  const onDetachGuide = useStableCallback((axis: "x" | "y") => props.onDetachGuide?.(axis));
   const onMore = useStableCallback((section: Parameters<Ctx["onMore"]>[0]) => props.onMore?.(section));
   // App builds new Sets with every edit; only new contents should reach `badge`.
   const overriddenKey = JSON.stringify([
@@ -200,60 +204,48 @@ export function LayerInspector(props: {
   const sameKind = !props.others?.some((o) => o.layer.kind !== layer.kind);
   // Page art hides Position, so a position override left on it needs its own reset.
   const stalePosition = page && STALE_POSITION.some(([paths]) => overridden(paths));
-  const [showActions, setShowActions] = useState(false);
-  const section = page ? null : props.anchor?.section;
-  const geometry = sameKind && !page && (!floating || section === "kind");
-  const position = !page && (!floating || section === "position");
-  const actions = !floating || (showActions && !section);
-  const kindTitle = { text: t("Typography"), image: t("Image"), barcode: t("Barcode"), qr: t("QR") }[layer.kind];
+  const properties = !floating || props.section === "properties";
+  const position = !page && (!floating || props.section === "position");
+  const hasGeometry = sameKind && !page;
+  const hasTemplate = !multi && (layer.kind === "text" || layer.kind === "barcode");
+  const selectionName = multi ? t("{{count}} layer", { count: props.others!.length + 1 }) : layer.name;
+  const propertiesLabel = `${selectionName}: ${t("Layer properties")}`;
   const content = props.content !== undefined && !multi && !editOnLabel;
-  const showBody = actions || geometry || position || stalePosition || content || !!props.offVariant || (!multi && props.pastDie);
+  const showBody = properties || position || stalePosition || content || !!props.offVariant || (!multi && props.pastDie);
   const editButton = editOnLabel && (
     <Button id={contentId} variant="ghost" size={floating ? "icon-lg" : "icon-sm"} className={cn(!floating && "touch:mr-auto")}
-      aria-label={editLabel} title={editLabel} onClick={() => { if (!editOnLabel()) setEditHere(true); }}>
+      aria-label={editLabel} title={editLabel} onClick={() => {
+        if (editOnLabel()) return;
+        if (floating && position) props.onSection?.(null);
+        setEditHere(true);
+      }}>
       <Type aria-hidden="true" />
     </Button>
   );
 
-  const toggleSection = (next: InspectorSection) => {
-    setShowActions(false);
-    props.anchor?.onSection(section === next ? null : next);
-  };
   const toolbar = props.anchor && (
     <div data-slot="inspector-tools"
       className="pointer-events-auto flex shrink-0 flex-wrap items-center gap-1 rounded-xl border bg-popover p-1.5 shadow-lg">
       <FloatingInspectorGrip anchor={props.anchor} />
       {editButton}
-      {multi && <span className="truncate px-1 text-xs font-medium">
-        {t("{{count}} layer", { count: props.others!.length + 1 })}
-      </span>}
-      {sameKind && !page && (
-        <InspectorQuickTools layer={layer} fontFamily={props.fontFamily} {...ctx} />
-      )}
+      {hasGeometry && <InspectorQuickTools layer={layer} fontFamily={props.fontFamily} {...ctx} />}
       {!page && <InspectorInk layer={layer} rasterArt={props.rasterArt} {...ctx} />}
-      {page && !multi && <span className="truncate px-1 text-xs font-medium">{layer.name}</span>}
-      <div className="ml-auto flex items-center gap-1 border-l pl-1.5">
-        {sameKind && !page && (
-          <Toggle variant="format" size="icon" aria-label={kindTitle} title={kindTitle}
-            aria-expanded={geometry} aria-controls={`${layer.id}-properties`} pressed={geometry}
-            onPressedChange={() => toggleSection("kind")}>
-            <SlidersHorizontal />
-          </Toggle>
-        )}
+      <div className="ml-auto flex min-w-0 items-center gap-1 border-l pl-1.5">
         {!page && (
           <Toggle variant="format" size="icon" aria-label={t("Position")} title={t("Position")}
             aria-expanded={position} aria-controls={`${layer.id}-position`} pressed={position}
-            onPressedChange={() => toggleSection("position")}>
-            <Move />
+            onPressedChange={(open) => props.onSection?.(open ? "position" : null)}>
+            <Move aria-hidden="true" />
           </Toggle>
         )}
-        <Toggle variant="format" size="icon" aria-label={t("Layer actions")} title={t("Layer actions")}
-          aria-expanded={actions} aria-controls={`${layer.id}-actions`} pressed={actions}
-          onPressedChange={(open) => {
-            props.anchor?.onSection(null);
-            setShowActions(open);
-          }}>
-          <Ellipsis />
+        <Toggle variant="format" size="sm" aria-label={propertiesLabel} title={propertiesLabel}
+          aria-expanded={properties} pressed={properties}
+          aria-controls={[
+            `${layer.id}-actions`, hasGeometry && `${layer.id}-properties`, hasTemplate && `${layer.id}-template`,
+          ].filter(Boolean).join(" ")}
+          onPressedChange={(open) => props.onSection?.(open ? "properties" : null)}>
+          <SlidersHorizontal data-icon="inline-start" aria-hidden="true" />
+          <span className="max-w-32 truncate">{selectionName}</span>
         </Toggle>
       </div>
     </div>
@@ -263,12 +255,13 @@ export function LayerInspector(props: {
   const body = (
     <div hidden={!showBody} className={cn("space-y-1 px-4 py-3", floating &&
       "pointer-events-auto min-h-0 max-h-[50dvh] w-[min(340px,var(--inspector-max-width,90vw))] self-end overflow-y-auto overscroll-contain rounded-xl border bg-popover shadow-lg")}>
-      <div id={`${layer.id}-actions`} hidden={!actions} className="group/reset flex items-center gap-2 touch:flex-wrap">
+      <div id={`${layer.id}-actions`} role="group" aria-label={t("Layer actions")}
+        hidden={!properties} className="group/reset flex items-center gap-2 touch:flex-wrap">
         {!floating && editButton}
         {multi ? (
           // A name is one layer's: the count stands in, and names the dialog.
           <h2 id={`${layer.id}-name`} className="flex-1 truncate text-xs font-medium">
-            {t("{{count}} layer", { count: props.others!.length + 1 })}
+            {selectionName}
           </h2>
         ) : <Input
           // Also names the inspector dialog (App.tsx, #616).
@@ -278,7 +271,7 @@ export function LayerInspector(props: {
           value={nameDraft ?? layer.name}
           data-draft={nameDraft !== null ? "" : undefined}
           aria-invalid={(nameDraft !== null && !nameDraft.trim()) || undefined}
-          onFocus={() => setShowActions(true)}
+          onFocus={() => props.onSection?.("properties")}
           onChange={(e) => setNameDraft(e.target.value)}
           onBlur={commitName}
           onKeyDown={(e) => {
@@ -321,11 +314,11 @@ export function LayerInspector(props: {
         </p>
       )}
 
-      {content && <div className={cn(actions && "pt-2")}>{props.content}</div>}
+      {content && <div hidden={floating && position} className={cn(properties && "pt-2")}>{props.content}</div>}
 
       {!multi && props.pastDie && <p className="pt-1 text-xs text-destructive-text">{t("Runs past the label edge")}</p>}
-      {sameKind && !page && (
-        <div id={`${layer.id}-properties`} hidden={!geometry} className={cn(floating && content && "pt-3")}>
+      {hasGeometry && (
+        <div id={`${layer.id}-properties`} hidden={!properties} className={cn(floating && "mt-2 border-t pt-2")}>
           {layer.kind === "text" && <TextGeometry layer={layer} fontFamily={props.fontFamily} {...ctx} />}
           {layer.kind === "image" && <ImageGeometry layer={layer} rasterArt={props.rasterArt} {...ctx} />}
           {layer.kind === "barcode" && <BarcodeGeometry layer={layer} {...ctx} />}
@@ -342,13 +335,14 @@ export function LayerInspector(props: {
         </div>
       )}
       {!page && (
-        <div id={`${layer.id}-position`} hidden={!position} className={cn(floating && content && "pt-3")}>
-          <Position layer={layer} layerNames={props.layerNames} onUnbind={onUnbind} onBind={props.onBind && onBind} multi={multi} {...ctx} />
+        <div id={`${layer.id}-position`} hidden={!position}>
+          <Position layer={layer} layerNames={props.layerNames} onUnbind={onUnbind} onBind={props.onBind && onBind}
+            onPickGuide={props.onPickGuide && onPickGuide} onDetachGuide={props.onDetachGuide && onDetachGuide} multi={multi} {...ctx} />
         </div>
       )}
       {!floating && !page && <InspectorInk layer={layer} rasterArt={props.rasterArt} {...ctx} />}
-      {!multi && (layer.kind === "text" || layer.kind === "barcode") && (
-        <details hidden={!actions} className={floating ? "mt-2" : "mt-7"}>
+      {hasTemplate && (
+        <details id={`${layer.id}-template`} hidden={!properties} className={floating ? "mt-2" : "mt-7"}>
           <summary className="cursor-pointer rounded py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/40">
             {t("Template field settings")}
           </summary>

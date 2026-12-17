@@ -72,7 +72,7 @@ it("Escape in an inspector ChoiceBox cancels its draft but keeps the inspector a
 });
 
 const showActions = () => act(async () => {
-  document.querySelector<HTMLButtonElement>('[aria-label="Layer actions"]')!.click();
+  document.querySelector<HTMLButtonElement>('button[aria-label$=": Layer properties"]')!.click();
 });
 
 it("Escape in the layer name box puts the name back but keeps the inspector and selection", async () => {
@@ -136,22 +136,37 @@ it("a bare Escape with nothing editable focused still closes the inspector", asy
   expect(rowButton().getAttribute("data-active")).toBeNull();
 });
 
-it("switches between properties and actions without replacing the barcode field", async () => {
+it("keeps Position separate from the named layer's actions and settings without replacing its field", async () => {
   const code = field();
-  const name = document.querySelector("#barcode-name")!;
+  const name = document.querySelector<HTMLInputElement>("#barcode-name")!;
+  const properties = document.querySelector<HTMLButtonElement>('button[aria-label$=": Layer properties"]')!;
+  expect(properties.textContent).toBe(name.value);
+  const height = document.querySelector("#barcode-h")!;
   const x = document.querySelector("#barcode-x")!;
   expect(x.closest("[hidden]")).not.toBeNull();
   const template = name.closest("[data-slot=sheet-content]")!.querySelector("details")!;
   await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click(); });
   expect(template.closest("[hidden]")).not.toBeNull();
   expect(x.closest("[hidden]")).toBeNull();
+  expect(code!.closest("[hidden]")).not.toBeNull();
+  expect(height.closest("[hidden]")).not.toBeNull();
   expect(name.closest("[hidden]")).not.toBeNull();
   await showActions();
   expect(name.closest("[hidden]")).toBeNull();
+  expect(height.closest("[hidden]")).toBeNull();
   expect(x.closest("[hidden]")).not.toBeNull();
   expect(template.closest("[hidden]")).toBeNull();
   expect(field()).toBe(code);
   expect(code!.closest("[hidden]")).toBeNull();
+});
+
+it("reveals the value field when Enter starts editing from Position", async () => {
+  await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click(); });
+  await act(async () => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+  expect(field()!.closest("[hidden]")).toBeNull();
 });
 
 const closeButton = () => document.querySelector('[aria-label="Close inspector"]') as HTMLButtonElement | null;

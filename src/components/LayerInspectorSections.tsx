@@ -6,9 +6,12 @@
 // reads, so typing or dragging re-renders only the sections it changes (#715).
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "@/i18n";
-import { ChevronDownIcon, Link2, Link2Off, RotateCcw } from "lucide-react";
+import { Anchor, ChevronDownIcon, Link2, Link2Off, RotateCcw, XIcon } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
-import { bindingOf, guideOf, uppercaseOf } from "@/model/layers";
+import { bindingOf, uppercaseOf } from "@/model/layers";
+import { layerTarget, type GuideTarget } from "@/model/guideAnchor";
+import { SHIPPED_BLEED_IN } from "@/layout";
+import { lengthLabel, type LengthUnit } from "@/rulers";
 import type {
   BindingSide, BarcodeLayer, ImageLayer, Layer, QrLayer, Symbology, TextLayer,
 } from "@/model/layers";
@@ -26,7 +29,6 @@ import {
   Command, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator,
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Label } from "@/components/ui/label";
 import { Toggle } from "@/components/ui/toggle";
 import { BadgeSlot, ScrubField } from "./ScrubField";
 import { CharacterHeight } from "./CharacterHeight";
@@ -47,88 +49,68 @@ import {
 
 export const Position = memo(function Position(props: Ctx & {
   layer: Layer; layerNames: readonly { id: string; name: string }[]; onUnbind: () => void; onBind?: (to: string, side: BindingSide) => void;
+  onPickGuide?: () => void;
+  onDetachGuide?: (axis: "x" | "y") => void;
   /** Several layers are selected: a binding is one layer's, so its rows and
    *  the Bind button are hidden. */
   multi?: boolean;
 }) {
   const { layer, set, badge } = props;
   const { t } = useTranslation();
-  const { hGuides, vGuides } = useInspectorOptions();
+  const xTarget = layerTarget(layer, "x");
+  const yTarget = layerTarget(layer, "y");
   const id = layer.id;
   const y = layer.y;
   const binding = bindingOf(layer);
   const horizontal = binding?.side === "left" || binding?.side === "right";
   const others = props.layerNames.filter((n) => n.id !== id);
   const nameOf = (lid: string) => props.layerNames.find((n) => n.id === lid)?.name ?? lid;
-  // X and Y share one pair, and so do their guides; a side binding hides
-  // one axis, and the other then takes the row alone (no half-empty pair).
+  // A binding owns one axis; the other takes the row alone.
   const showX = !horizontal;
   const showY = (!binding || horizontal) && typeof y === "number";
   const pair = (a: ReactNode, b: ReactNode) =>
     a && b ? <FieldPair>{a}{b}</FieldPair> : a || b;
   const xField = showX && (
     <DimensionField badge={badge(["x"], "X")}
-      id={`${id}-x`} label={guideOf(layer.guideX) ? t("X offset") : "X"} unit={props.unit} value={layer.x}
+      id={`${id}-x`} label={xTarget ? t("X offset") : "X"} unit={props.unit} value={layer.x}
       min={-2000} max={2000} {...PT} compact
       onChange={(x) => set({ x })}
     />
   );
   const yField = showY && (
     <DimensionField badge={badge(["y"], "Y")}
-      id={`${id}-y`} label={guideOf(layer.guideY) ? t("Y offset") : "Y"} unit={props.unit} value={y}
+      id={`${id}-y`} label={yTarget ? t("Y offset") : "Y"} unit={props.unit} value={y}
       min={-2000} max={2000} {...PT} compact
       onChange={(v) => set({ y: v })}
     />
   );
-  // A segmented row is label + three icons + badge, too wide for half of
-  // the panel, so in a pair it stacks: label above, control below, its
-  // badge after the control so the control lines up under the label. On a
-  // touch screen the pair is one full-width column (FieldPair) and the row
-  // stacks the same way.
-  const stacked = (node: ReactNode) =>
-    <div className="[&>div]:flex-col [&>div]:items-start [&>div]:gap-1 [&>div>span]:flex-row-reverse">{node}</div>;
-  const hGuide = showX && (
-    <Segmented
-      label={t("Horizontal guide")} value={guideOf(layer.guideX)}
-      options={hGuides}
-      badge={badge(["guideX", "anchor"], t("Horizontal guide"))}
-      onChange={(guideX) => set({ guideX, x: 0, anchor: guideX })}
-    />
-  );
-  const vGuide = showY && (
-    <Segmented
-      label={t("Vertical guide")} value={guideOf(layer.guideY)}
-      options={vGuides}
-      badge={badge(["guideY", "vAnchor"], t("Vertical guide"))}
-      onChange={(guideY) => set({ guideY, y: 0, vAnchor: guideY === "bottom" ? "bottom" : "top" })}
-    />
-  );
+  const xBadge = showX && badge(["guideX", "anchor"], t("Horizontal guide"));
+  const yBadge = showY && badge(["guideY", "vAnchor"], t("Vertical guide"));
   // Image layers are the one kind no backend rotates: raster art places as
   // a bare rect with no transform, so honoring it would mean adding one to
   // all three backends. Hide the control rather than ship a toggle that
   // silently does nothing.
   const rotation = layer.kind !== "image" && (
-    <span className="flex items-center gap-1.5">
+    <div className="group/reset flex flex-1 items-center gap-1.5 [&>span:empty]:hidden">
       <BadgeSlot badge={badge(["rotation"], t("Rotation"))} />
       <Toggle
-        size="sm" variant="format"
+        size="sm" variant="format" className="min-w-fit flex-1 border border-input"
         pressed={layer.rotation === 90}
         onPressedChange={(on) => set({ rotation: on ? 90 : 0 })}
         aria-label={t("Rotate 90°")}
         title={t("Rotate 90° counter-clockwise (reads bottom to top)")}
       >
-        <RotateCcw className="size-3.5" /> 90°
+        <RotateCcw data-icon="inline-start" aria-hidden="true" /> {t("Rotate 90°")}
       </Toggle>
-    </span>
+    </div>
   );
-  // Unbound, Bind is an icon button on Rotation's row; bound, the binding's
-  // own rows (Bound to, Side, Gap, Unbind) replace it.
+  // Binding remains a separate action, not another guide or rotation icon.
   const bind = !binding && !props.multi && (
     <DropdownMenu>
       <DropdownMenuTrigger render={
-        <Button variant="outline" size="icon-xs" aria-label={t("Bind to layer…")} title={t("Bind to layer…")}
+        <Button variant="outline" size="sm" className="min-w-fit flex-1" aria-label={t("Bind to layer…")}
           disabled={!props.onBind || others.length === 0}>
-          <Link2 className="size-3" />
+          <Link2 data-icon="inline-start" aria-hidden="true" /> {t("Bind to layer…")}
         </Button>
       } />
       <DropdownMenuContent align="start">
@@ -149,10 +131,25 @@ export const Position = memo(function Position(props: Ctx & {
     </DropdownMenu>
   );
   return (
-    <div className="space-y-1.5">
+    <div className="flex flex-col gap-2">
       {!props.floating && <Heading>{t("Position")}</Heading>}
       {pair(xField, yField)}
-      {hGuide && vGuide ? pair(stacked(hGuide), stacked(vGuide)) : hGuide || vGuide}
+      <div className="group/reset flex flex-wrap items-center gap-1.5 [&>span:empty]:hidden">
+        <Button className="min-w-fit flex-1" disabled={!props.onPickGuide} onClick={props.onPickGuide}>
+          <Anchor data-icon="inline-start" aria-hidden="true" /> {t("Anchor to guide")}
+        </Button>
+        <BadgeSlot badge={<>{!xTarget && xBadge}{!yTarget && yBadge}</>} />
+      </div>
+      {showX && xTarget && <GuideRelationship target={xTarget} unit={props.unit} badge={xBadge}
+        offset={layer.x} onResetOffset={() => set({ x: 0 })} onDetach={props.onDetachGuide} />}
+      {showY && typeof y === "number" && yTarget && <GuideRelationship target={yTarget} unit={props.unit} badge={yBadge}
+        offset={y} onResetOffset={() => set({ y: 0 })} onDetach={props.onDetachGuide} />}
+      {(rotation || bind) && (
+        <div className="flex flex-wrap items-center gap-2 border-t pt-2">
+          {rotation}
+          {bind}
+        </div>
+      )}
       {binding && !props.multi && (
         <>
           <Field label={t("Bound to")} badge={badge(["binding", "y"], t("Binding"))}>
@@ -176,20 +173,56 @@ export const Position = memo(function Position(props: Ctx & {
             onChange={(gap) => layer.binding
               ? set({ binding: { ...binding, gap } })
               : set({ y: { below: binding.to, gap } })} />
-          <Button variant="outline" size="xs" className="w-full" onClick={props.onUnbind}>
-            <Link2Off className="size-3" /> {t("Unbind")}
+          <Button variant="outline" size="xs" className="w-full" aria-label={t("Unbind")} onClick={props.onUnbind}>
+            <Link2Off data-icon="inline-start" aria-hidden="true" /> {t("Unbind")}
           </Button>
         </>
-      )}
-      {(rotation || bind) && (
-        <div className="group/reset flex items-center justify-between gap-2">
-          {rotation && <Label className="text-xs text-muted-foreground">{t("Rotation")}</Label>}
-          <span className="flex items-center gap-1.5">{bind}{rotation}</span>
-        </div>
       )}
     </div>
   );
 }, ignoringContent);
+
+const GUIDE_EDGE_NAMES = {
+  left: "Left edge", center: "Horizontal center", right: "Right edge",
+  top: "Top edge", middle: "Vertical center", bottom: "Bottom edge",
+} as const;
+const GUIDE_LINE_NAMES = {
+  left: "Left guide", center: "Center guide", right: "Right guide",
+  top: "Top guide", middle: "Middle guide", bottom: "Bottom guide",
+} as const;
+
+/** The guide relationship is separate from the offset and its source resets. */
+function GuideRelationship(props: {
+  target: GuideTarget; unit: LengthUnit; badge: ReactNode; offset: number;
+  onResetOffset: () => void; onDetach?: (axis: "x" | "y") => void;
+}) {
+  const { t } = useTranslation();
+  const { target } = props;
+  const axis = target.axis.toUpperCase();
+  const guide = typeof target.line === "string" ? t(GUIDE_LINE_NAMES[target.line]) : t(
+    target.axis === "x" ? "Vertical guide at {{position}}" : "Horizontal guide at {{position}}",
+    { position: lengthLabel(target.line.point - SHIPPED_BLEED_IN * 72, props.unit) },
+  );
+  const relationship = t("{{axis}}: {{edge}} to {{guide}}", {
+    axis, edge: t(GUIDE_EDGE_NAMES[target.edge]), guide,
+  });
+  const reset = t("Reset {{axis}} offset to zero", { axis });
+  const detach = t("Detach {{axis}} from guide", { axis });
+  return (
+    <div className="group/reset flex items-center gap-1.5">
+      <span className="min-w-0 flex-1 text-xs text-pretty text-muted-foreground">{relationship}</span>
+      <BadgeSlot badge={props.badge} />
+      <Button variant="ghost" size="xs" aria-label={reset} title={reset}
+        disabled={props.offset === 0} onClick={props.onResetOffset}>
+        {t("Reset")}
+      </Button>
+      <Button variant="ghost" size="icon-xs" aria-label={detach} title={detach}
+        disabled={!props.onDetach} onClick={() => props.onDetach?.(target.axis)}>
+        <XIcon aria-hidden="true" />
+      </Button>
+    </div>
+  );
+}
 
 type TextProps = Ctx & { layer: TextLayer; fontFamily?: string };
 

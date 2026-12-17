@@ -27,13 +27,21 @@ export function placeLayers(
     if (visiting.has(l.id)) throw new Error(`Layer "${l.id}" has a cyclic binding`);
     visiting.add(l.id);
     const { w, h } = sizeOf(l);
-    const guideX = guideOf(l.guideX);
-    let x = l.x + (guideX ? (guides[guideX] ?? SAFE[guideX]) : 0) - anchorFraction(hAnchorOf(l)) * w;
+    const horizontal = guideOf(l.guideX);
+    const lineX = typeof horizontal === "object" ? horizontal.line : horizontal;
+    let originX = 0;
+    if (typeof lineX === "object") originX = lineX.point;
+    else if (lineX) originX = guides[lineX] ?? SAFE[lineX];
+    let x = l.x + originX - anchorFraction(hAnchorOf(l)) * w;
     let y = 0;
     if (typeof l.y === "number") {
-      const guide = guideOf(l.guideY);
-      const origin = guide === "middle" ? (guides.top + guides.bottom) / 2 : guide ? guides[guide] : 0;
-      y = l.y + origin - anchorFraction(vAnchorOf(l)) * h;
+      const vertical = guideOf(l.guideY);
+      const lineY = typeof vertical === "object" ? vertical.line : vertical;
+      let originY = 0;
+      if (typeof lineY === "object") originY = lineY.point;
+      else if (lineY === "middle") originY = (guides.top + guides.bottom) / 2;
+      else if (lineY) originY = guides[lineY];
+      y = l.y + originY - anchorFraction(vAnchorOf(l)) * h;
     }
     const binding = bindingOf(l);
     if (binding) {

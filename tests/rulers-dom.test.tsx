@@ -9,8 +9,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Rulers } from "../src/components/Rulers";
 import type { PreviewCompareHandle } from "../src/components/PreviewCompare";
-import { PAGE } from "../src/layout";
-import { DEFAULT_MARGIN_PT, pointToScreen, type ManualGuide } from "../src/rulers";
+import { ART, BLEED_SHIFT, PAGE, withGeometry } from "../src/layout";
+import { DEFAULT_MARGIN_PT, lengthLabel, pointToScreen, type ManualGuide } from "../src/rulers";
 import { DEFAULT_RENDER } from "../src/settings";
 
 // A spy on what every render of Rulers calls per guide, so a test can count
@@ -470,5 +470,198 @@ describe("Rulers cursor markers", () => {
     move(pane, 100, 200);
     act(() => { pane.dispatchEvent(new PointerEvent("pointerleave")); });
     expect(markers()).toHaveLength(0);
+  });
+});
+
+describe("Rulers guide picker", () => {
+  const guides = { left: 40, center: 270, right: 510, top: 35, bottom: 315 };
+  const makePicker = (axes: readonly ("x" | "y")[] = ["x", "y"]) => ({
+    axes, guides, onPreview: vi.fn(), onChoose: vi.fn(), onCancel: vi.fn(),
+  });
+  const hit = (key: string) => container.querySelector<HTMLButtonElement>(`[data-picker-hit="${key}"]`)!;
+  const options = () => [...container.querySelectorAll<HTMLButtonElement>('[data-slot="guide-edge-picker"] button')];
+  const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")]
+    .find((element) => (element.getAttribute("aria-label") ?? element.textContent) === label)!;
+
+  it("exposes model guides and page-space custom guides with Guides and Rulers off", () => {
+    withGeometry({ bleedIn: 0.2, dpi: DEFAULT_RENDER.dpi }, () => {
+      renderRulers({ showGuides: false, showRulers: false, picker: makePicker() });
+      expect(container.querySelectorAll("[data-picker-hit]")).toHaveLength(8);
+      expect(container.querySelector('[data-slot="rulers"]')).toBeNull();
+      const coordinate = (key: string, attr: string) =>
+        Number(container.querySelector(`[data-picker-line="${key}"]`)!.getAttribute(attr));
+      expect(coordinate("left", "x1")).toBeCloseTo(pointToScreen(guides.left + BLEED_SHIFT, 0, 800, PAGE.w));
+      expect(coordinate("middle", "y1")).toBeCloseTo(pointToScreen((guides.top + guides.bottom) / 2 + BLEED_SHIFT, 0, 500, PAGE.h));
+      expect(coordinate("custom-7", "x1")).toBeCloseTo(pointToScreen(100, 0, 800, PAGE.w));
+      expect(hit("custom-7").getAttribute("aria-label")).toBe(`Vertical guide at ${lengthLabel(100 - ART.x, "in")}`);
+    });
+  });
+
+  it("limits the available guides to the requested axis without exposing normal ruler controls", () => {
+    renderRulers({ picker: makePicker(["x"]) });
+    expect(container.querySelectorAll("[data-picker-hit]")).toHaveLength(4);
+    expect(hit("top")).toBeNull();
+    expect(hit("custom-8")).toBeNull();
+    expect(removeButton("vertical")).toBeNull();
+    expect(container.querySelector('[aria-label^="Ruler settings"]')).toBeNull();
+  });
+
+  it("autofocuses, offers edge previews, and commits a custom target in model coordinates", () => {
+    withGeometry({ bleedIn: 0.2, dpi: DEFAULT_RENDER.dpi }, () => {
+      const picker = makePicker();
+      renderRulers({ picker });
+      const overlay = container.querySelector<HTMLElement>('[data-slot="guide-picker"]')!;
+      expect(document.activeElement).toBe(overlay);
+      expect(overlay.getAttribute("role")).toBe("dialog");
+      act(() => { hit("custom-7").click(); });
+      expect(options().map((option) => option.getAttribute("aria-label"))).toEqual(["Left", "Center", "Right"]);
+      expect(document.activeElement).toBe(options()[0]);
+      act(() => { options()[1].focus(); });
+      expect(picker.onPreview).toHaveBeenLastCalledWith({
+        axis: "x", line: { id: 7, point: 100 - BLEED_SHIFT }, edge: "center",
+      });
+      act(() => { options()[2].click(); });
+      expect(picker.onChoose).toHaveBeenCalledExactlyOnceWith({
+        axis: "x", line: { id: 7, point: 100 - BLEED_SHIFT }, edge: "right",
+      });
+    });
+  });
+
+  it("keeps keyboard focus inside the picker and lets a touch choose a horizontal custom guide", () => {
+    const picker = makePicker();
+    renderRulers({ picker });
+    const overlay = container.querySelector<HTMLElement>('[data-slot="guide-picker"]')!;
+    act(() => {
+      overlay.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(hit("left"));
+    act(() => {
+      hit("custom-8").dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "touch" }));
+    });
+    expect(options()[0].closest('[role="group"]')?.getAttribute("aria-label")).toBe("Left guide");
+    act(() => {
+      hit("custom-8").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+      hit("custom-8").dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch" }));
+      hit("custom-8").click();
+    });
+    expect(options().map((option) => option.getAttribute("aria-label"))).toEqual(["Top", "Middle", "Bottom"]);
+    act(() => { options()[1].click(); });
+    expect(picker.onChoose).toHaveBeenCalledWith({ axis: "y", line: { id: 8, point: 60 - BLEED_SHIFT }, edge: "middle" });
+    act(() => {
+      button("Cancel").focus();
+      button("Cancel").dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(hit("left"));
+  });
+
+  it.each([
+    ["left", "x"], ["center", "x"], ["right", "x"],
+    ["top", "y"], ["middle", "y"], ["bottom", "y"],
+  ])("previews the matching edge as soon as the pointer enters the %s guide", (line, axis) => {
+    const picker = makePicker();
+    renderRulers({ picker });
+    act(() => {
+      hit(line).dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+    });
+    expect(picker.onPreview).toHaveBeenCalledExactlyOnceWith({ axis, line, edge: line });
+    expect(picker.onChoose).not.toHaveBeenCalled();
+    act(() => {
+      hit(line).dispatchEvent(new PointerEvent("pointerout", { bubbles: true, pointerType: "mouse", relatedTarget: container }));
+    });
+    expect(picker.onPreview).toHaveBeenLastCalledWith(null);
+  });
+
+  it("suggests edges and centres from custom guides on the label, not the viewport", () => {
+    withGeometry({ bleedIn: 0.2, dpi: DEFAULT_RENDER.dpi }, () => {
+      const picker = makePicker();
+      const manual: ManualGuide[] = [
+        { id: 1, axis: "x", point: ART.x + ART.w * 0.1 },
+        { id: 2, axis: "y", point: ART.y + ART.h * 0.9 },
+        { id: 3, axis: "x", point: ART.x + ART.w * 0.5 },
+        { id: 4, axis: "y", point: ART.y + ART.h * 0.5 },
+        { id: 5, axis: "x", point: ART.x + ART.w * 0.85 },
+        { id: 6, axis: "y", point: ART.y + ART.h * 0.15 },
+      ];
+      renderRulers({ picker, manual }, { ...rect(300, 200), left: 250, top: 150 });
+      const edges = ["left", "bottom", "center", "middle", "right", "top"];
+      manual.forEach(({ axis, id, point }, index) => {
+        act(() => {
+          hit(`custom-${id}`).dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+        });
+        expect(picker.onPreview).toHaveBeenLastCalledWith({
+          axis, line: { id, point: point - BLEED_SHIFT }, edge: edges[index],
+        });
+      });
+      expect(picker.onChoose).not.toHaveBeenCalled();
+    });
+  });
+
+  it("previews the horizontal guide alignment buttons and clears on pointer exit", () => {
+    const picker = makePicker();
+    renderRulers({ picker });
+    act(() => {
+      hit("top").dispatchEvent(new PointerEvent("pointerover", {
+        bubbles: true, pointerType: "mouse", clientX: 300, clientY: 100,
+      }));
+    });
+    expect(options().map((option) => option.getAttribute("aria-label"))).toEqual(["Top", "Middle", "Bottom"]);
+    act(() => {
+      options()[1].dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+    });
+    expect(picker.onPreview).toHaveBeenLastCalledWith({ axis: "y", line: "top", edge: "middle" });
+    act(() => {
+      options()[1].dispatchEvent(new PointerEvent("pointerout", {
+        bubbles: true, pointerType: "mouse", relatedTarget: container,
+      }));
+    });
+    expect(picker.onPreview).toHaveBeenLastCalledWith(null);
+    expect(picker.onChoose).not.toHaveBeenCalled();
+  });
+
+  it("keeps offscreen and coincident guides reachable through All guides on a small pane", () => {
+    const picker = makePicker(["x"]);
+    picker.guides = { ...guides, left: -100, center: -100, right: 2000 };
+    const pane = document.createElement("div");
+    pane.getBoundingClientRect = () => rect(180, 160);
+    renderRulers({ picker, paneRef: { current: pane } });
+    act(() => { button("All guides").click(); });
+    const listedGuides = [...container.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="All guides"] button')];
+    expect(listedGuides.map((guide) => guide.textContent)).toEqual([
+      "Left guide", "Center guide", "Right guide", `Vertical guide at ${lengthLabel(100 - ART.x, "in")}`,
+    ]);
+    act(() => { listedGuides[2].click(); });
+    expect(document.activeElement).toBe(button("Right"));
+    expect(picker.onPreview).toHaveBeenLastCalledWith({ axis: "x", line: "right", edge: "right" });
+    act(() => { button("Center").click(); });
+    expect(picker.onChoose).toHaveBeenCalledWith({ axis: "x", line: "right", edge: "center" });
+  });
+
+  it("blocks canvas input and native pane zoom, while Cancel and Escape remain available", () => {
+    const picker = makePicker();
+    renderRulers({ picker });
+    const overlay = container.querySelector<HTMLElement>('[data-slot="guide-picker"]')!;
+    const escaped = vi.fn();
+    const wheel = vi.fn();
+    const escape = vi.fn();
+    document.body.addEventListener("click", escaped);
+    listeners.push(escaped);
+    container.addEventListener("wheel", wheel);
+    const keydown = (event: KeyboardEvent) => { if (event.key === "Escape") escape(); };
+    document.body.addEventListener("keydown", keydown);
+    try {
+      act(() => {
+        overlay.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        overlay.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+        overlay.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        button("Cancel").click();
+      });
+      expect(escaped).not.toHaveBeenCalled();
+      expect(wheel).not.toHaveBeenCalled();
+      expect(escape).toHaveBeenCalledOnce();
+      expect(picker.onCancel).toHaveBeenCalledOnce();
+      expect(picker.onChoose).not.toHaveBeenCalled();
+    } finally {
+      document.body.removeEventListener("keydown", keydown);
+    }
   });
 });
