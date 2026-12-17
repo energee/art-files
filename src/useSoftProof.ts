@@ -68,6 +68,8 @@ export interface ProofPreview {
   canvasSource: CanvasRenderSource | null;
   enabled: boolean;
   pending: boolean;
+  /** The toggle whose last press is still converting, for its spinner. */
+  busy: "proof" | "warning" | null;
   toggle(): void;
   warning: boolean;
   toggleWarning(): void;
@@ -78,6 +80,7 @@ export interface ProofPreview {
 export function useSoftProof(source: CanvasRenderSource | null, active: boolean, profile: RenderSettings["printerProfile"]): ProofPreview {
   const [enabled, setEnabled] = useState(false);
   const [warning, setWarning] = useState(false);
+  const [pressed, setPressed] = useState<"proof" | "warning">("proof");
   const showing = enabled || warning;
   const mode: Mode = !warning ? "proof" : enabled ? "both" : "warning";
   const id = active && profile?.id;
@@ -87,7 +90,10 @@ export function useSoftProof(source: CanvasRenderSource | null, active: boolean,
   const [ready, setReady] = useState<{
     prepare: NonNullable<typeof prepare>; mode: Mode; original: CanvasAssets; converted: CanvasAssets;
   } | null>(null);
-  const converted = ready && ready.prepare === prepare && ready.mode === mode && ready.original === assets ? ready.converted : null;
+  // The last result for these assets and profile. While a mode change
+  // converts, keep showing it rather than flashing the originals.
+  const current = ready && ready.prepare === prepare && ready.original === assets ? ready : null;
+  const converted = current?.mode === mode ? current.converted : null;
   useEffect(() => {
     if (!profile) {
       setEnabled(false);
@@ -96,7 +102,6 @@ export function useSoftProof(source: CanvasRenderSource | null, active: boolean,
   }, [profile]);
   useEffect(() => {
     if (converted) return;
-    setReady(null);
     if (!showing || !prepare || !assets || !profile) return;
     const controller = new AbortController();
     const { signal } = controller;
@@ -110,11 +115,14 @@ export function useSoftProof(source: CanvasRenderSource | null, active: boolean,
     });
     return () => controller.abort();
   }, [showing, mode, prepare, assets, converted, profile]);
-  const canvasSource = useMemo(() => showing && converted && source
-    ? { ...source, drawAssets: converted } : source, [showing, converted, source]);
+  const shown = current?.converted;
+  const canvasSource = useMemo(() => showing && shown && source
+    ? { ...source, drawAssets: shown } : source, [showing, shown, source]);
+  // Nothing converts without a render source (its assets failed) or profile.
+  const pending = showing && !converted && !!prepare && !!assets;
   return {
-    canvasSource, enabled, warning, pending: showing && !converted,
-    toggle: () => setEnabled((on) => !on),
-    toggleWarning: () => setWarning((on) => !on),
+    canvasSource, enabled, warning, pending, busy: pending ? pressed : null,
+    toggle: () => { setPressed("proof"); setEnabled((on) => !on); },
+    toggleWarning: () => { setPressed("warning"); setWarning((on) => !on); },
   };
 }

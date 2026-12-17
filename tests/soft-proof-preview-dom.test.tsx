@@ -12,6 +12,12 @@ import { measure } from "./fixtures";
 
 vi.mock("../src/printerProfiles", () => ({ readPrinterProfile: vi.fn() }));
 vi.mock("../src/notify", () => ({ notify: { error: vi.fn() } }));
+const gamut = vi.hoisted(() => ({ finish: undefined as undefined | (() => void) }));
+vi.mock("../src/profileGamut", () => ({
+  gamutFor: () => new Promise((resolve) => {
+    gamut.finish = () => resolve({ highlight: () => ({ color: () => "#ff00ff", rgba: () => {} }) });
+  }),
+}));
 vi.mock("../src/softProof", () => ({
   createSoftProof: ({ bytes }: { bytes: Uint8Array }) => ({
     color: () => bytes[0] === 1 ? "#113355" : "#224466",
@@ -25,7 +31,7 @@ const original: CanvasRenderSource = {
 };
 let root: Root;
 let result: ProofPreview;
-function mount(source = original) {
+function mount(source: CanvasRenderSource | null = original) {
   root = createRoot(document.createElement("div"));
   function Probe({ id }: { id: string }) {
     result = useSoftProof(source, true, id ? { ...profile, id } : undefined);
@@ -100,4 +106,31 @@ it("returns to original colors on a missing profile and retries on the next clic
   expect(notify.error).toHaveBeenCalledWith(expect.stringContaining("Showing original colors"));
   await toggle();
   expect(result.canvasSource?.drawAssets.proof?.color("#00ff00")).toBe("#113355");
+});
+
+// Review #858 useSoftProof.ts:117: with no render source (its assets failed
+// to load) there is nothing to convert, so no spinner.
+it("is not pending without a render source", async () => {
+  vi.mocked(readPrinterProfile).mockResolvedValue({ name: profile.name, bytes: new Uint8Array([1]) });
+  mount(null);
+  await toggle();
+  expect(result.enabled).toBe(true);
+  expect(result.pending).toBe(false);
+});
+
+// Review #860 useSoftProof.ts:91 and App.tsx:3003: adding the warning keeps
+// the proofed colours on screen until the highlight is ready, and reports
+// which toggle is converting.
+it("keeps the proof showing while the warning converts and marks the warning busy", async () => {
+  vi.mocked(readPrinterProfile).mockResolvedValue({ name: profile.name, bytes: new Uint8Array([1]) });
+  mount();
+  await toggle();
+  expect(result.busy).toBeNull();
+  await act(async () => { result.toggleWarning(); });
+  expect(result.pending).toBe(true);
+  expect(result.busy).toBe("warning");
+  expect(result.canvasSource?.drawAssets.proof?.color("#00ff00")).toBe("#113355");
+  await act(async () => { gamut.finish!(); });
+  expect(result.pending).toBe(false);
+  expect(result.canvasSource?.drawAssets.proof?.color("#00ff00")).toBe("#ff00ff");
 });
