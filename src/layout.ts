@@ -254,7 +254,7 @@ export function parseFill(fill: Fill): { rgb: { r: number; g: number; b: number 
 
 /** A grey: equal RGB channels. Neutral HEX vectors (text, shapes, strokes)
  *  print on the K plate alone, never through the printer profile, so the
- *  PDF, the proof and the gamut check all route them by this test. */
+ *  PDF and the proof both route them by this test. */
 export function isNeutral({ r, g, b }: { r: number; g: number; b: number }): boolean {
   return r === g && g === b;
 }

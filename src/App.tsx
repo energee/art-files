@@ -82,7 +82,6 @@ import { useGuideAnchors } from "@/useGuideAnchors";
 import { useZoomPan, ZOOM_FACTOR } from "@/useZoomPan";
 import { useRenderSource } from "@/useRenderSource";
 import { useSoftProof } from "@/useSoftProof";
-import { PickerProfile } from "@/components/PickerGamut";
 import { useSettledQr } from "@/useSettledQr";
 import { usePreviewToastAnchor } from "@/toastAnchor";
 import { overlayTitlebar } from "@/titlebar";
@@ -3000,21 +2999,12 @@ export const DocumentEditor = memo(function DocumentEditor({
             </div>
             {view === "compare" && <span id={compareId} className="ml-2 shrink-0 text-xs text-muted-foreground">{t("Compare")}</span>}
             {proofProfile && view !== "mask" && <>
-              <button type="button" aria-pressed={proof.enabled} aria-busy={proof.busy === "proof"}
+              <button type="button" aria-pressed={proof.enabled} aria-busy={proof.pending}
                 title={t("Preview print colors with {{profile}}", { profile: proofProfile.name })}
                 onClick={proof.toggle}
                 className={`ml-2 flex shrink-0 items-center gap-1.5 rounded border border-border ${segmentClass(proof.enabled)}`}>
-                {proof.busy === "proof" && <span aria-hidden="true" className="size-3 animate-spin rounded-full border border-current border-r-transparent" />}
+                {proof.pending && <span aria-hidden="true" className="size-3 animate-spin rounded-full border border-current border-r-transparent" />}
                 {t("Proof colors")}
-              </button>
-              <button type="button" aria-pressed={proof.warning} aria-busy={proof.busy === "warning"}
-                title={t("Highlight colors outside {{profile}} in magenta", { profile: proofProfile.name })}
-                onClick={proof.toggleWarning}
-                className={`ml-2 flex shrink-0 items-center gap-1.5 rounded border border-border ${segmentClass(proof.warning)}`}>
-                <span aria-hidden="true" className={proof.busy === "warning"
-                  ? "size-3 animate-spin rounded-full border border-current border-r-transparent"
-                  : "size-3 rounded-sm border border-foreground/25 bg-[#ff00ff]"} />
-                {t("Gamut warning")}
               </button>
             </>}
             {viewMode === "can" && (
@@ -3089,7 +3079,6 @@ export const DocumentEditor = memo(function DocumentEditor({
               ? "z-30 overflow-y-auto border-l-0! bg-sidebar data-[side=right]:w-[300px] data-[side=right]:sm:max-w-none data-[side=bottom]:h-(--bottom-sheet-height)"
               : "group/inspector pointer-events-none w-max max-w-screen max-h-dvh bg-transparent shadow-none transition-opacity duration-100 motion-reduce:transition-none",
               inspectorHidden && "invisible")}>
-            <PickerProfile.Provider value={proofProfile}>
             {inspected && (
               <LayerInspector key={inspected.layer.id} layer={inspected.layer}
                 anchor={phone ? undefined : {
@@ -3128,7 +3117,6 @@ export const DocumentEditor = memo(function DocumentEditor({
                 onRemove={() => onRemoveLayer(inspected.layer.id)}
                 showCloseButton />
             )}
-            </PickerProfile.Provider>
           </SheetContent>
         </Sheet>
         {active && <CommandMenu actions={commands} checked={checked} />}

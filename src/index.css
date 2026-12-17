@@ -348,16 +348,6 @@ h1, h2, h3 { font-family: var(--font-heading); }
   border: 0;
   border-radius: 6px;
 }
-/* Keep the saturation pointer and its hit target above the gamut hatching. */
-.ink-picker .react-colorful__saturation[style*="--gamut-mask"]::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: repeating-linear-gradient(135deg, #0005 0 1px, #fff8 1px 2px, transparent 2px 7px);
-  mask: var(--gamut-mask) center / 100% 100% no-repeat;
-}
 .ink-picker .react-colorful__hue {
   flex: none;
   height: 12px;

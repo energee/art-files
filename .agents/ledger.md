@@ -1700,3 +1700,12 @@ no status, no attempts, no delta.
 - attempted-in: .agents/worktrees/fix-color @ fix/review-color
 - evidence: tests/soft-proof-preview-dom.test.tsx "keeps Proof colors when only the gamut check fails" still asserts warning off, proof on, and no "Showing original colors" error.
 - release: binary-impacting; Fixed bullet reworded, no version bump.
+
+## 2026-12-17 remove-gamut-warning
+- finding: [product] user decision: remove the Gamut warning feature (#858 picker gamut row, #860 preview highlight) entirely, while it is still unreleased.
+- status: done
+- attempts: 1/3
+- delta: deleted src/printerGamut.ts, src/profileGamut.ts, src/components/PickerGamut.tsx and their tests (printer-gamut, profile-gamut, picker-gamut-dom). useSoftProof is Proof colors only (no Mode union, warning state, busy or GamutUnavailable). Removed the toolbar toggle, PickerProfile provider, picker row, --gamut-mask CSS, SoftProof.warningOnly, eight locale keys in all five locales, docs (export, inspector), README text and the gamut-only Unreleased CHANGELOG bullets. inkOf is back to main's. Kept isNeutral, profile parsing, transforms and every CMYK export path.
+- attempted-in: .agents/worktrees/fix-color @ fix/review-color
+- evidence: grep for gamut/warningOnly/PickerGamut/Out of gamut/toggleWarning/removed keys over src, tests, scripts, docs-site, README, .agents/conventions.md and learnings.md returns nothing; tsc, lint, knip 6.38.0, check-release and full npm test pass.
+- release: binary-impacting; removed unreleased bullets rather than adding a Removed one, no version bump.

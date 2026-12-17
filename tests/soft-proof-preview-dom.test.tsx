@@ -14,13 +14,6 @@ import { measure } from "./fixtures";
 
 vi.mock("../src/printerProfiles", () => ({ readPrinterProfile: vi.fn() }));
 vi.mock("../src/notify", () => ({ notify: { error: vi.fn() } }));
-const gamut = vi.hoisted(() => ({ finish: undefined as undefined | (() => void), fail: undefined as undefined | (() => void) }));
-vi.mock("../src/profileGamut", () => ({
-  gamutFor: () => new Promise((resolve, reject) => {
-    gamut.finish = () => resolve({ highlight: () => ({ color: () => "#ff00ff", rgba: () => {} }) });
-    gamut.fail = () => reject(new Error("no reverse table"));
-  }),
-}));
 vi.mock("../src/softProof", () => ({
   createSoftProof: ({ bytes }: { bytes: Uint8Array }) => ({
     color: () => bytes[0] === 1 ? "#113355" : "#224466",
@@ -121,23 +114,6 @@ it("is not pending without a render source", async () => {
   expect(result.pending).toBe(false);
 });
 
-// Review #860 useSoftProof.ts:91 and App.tsx:3003: adding the warning keeps
-// the proofed colours on screen until the highlight is ready, and reports
-// which toggle is converting.
-it("keeps the proof showing while the warning converts and marks the warning busy", async () => {
-  vi.mocked(readPrinterProfile).mockResolvedValue({ name: profile.name, bytes: new Uint8Array([1]) });
-  mount();
-  await toggle();
-  expect(result.busy).toBeNull();
-  await act(async () => { result.toggleWarning(); });
-  expect(result.pending).toBe(true);
-  expect(result.busy).toBe("warning");
-  expect(result.canvasSource?.drawAssets.proof?.color("#00ff00")).toBe("#113355");
-  await act(async () => { gamut.finish!(); });
-  expect(result.pending).toBe(false);
-  expect(result.canvasSource?.drawAssets.proof?.color("#00ff00")).toBe("#ff00ff");
-});
-
 // Review #858 useSoftProof.ts:84: returning to a tab reuses its profile and
 // converted artwork instead of reading and converting them again.
 it("keeps the proof cache across a tab switch", async () => {
@@ -157,21 +133,4 @@ it("keeps the proof cache across a tab switch", async () => {
   expect(readPrinterProfile).toHaveBeenCalledTimes(1);
   expect(result.pending).toBe(false);
   expect(result.canvasSource?.drawAssets).toBe(proofed?.drawAssets);
-});
-
-// Review #860 useSoftProof.ts:108 (user decision): a gamut map that fails
-// turns off only the warning; Proof colors keep working and no "Showing
-// original colors" error claims otherwise.
-it("keeps Proof colors when only the gamut check fails", async () => {
-  vi.mocked(readPrinterProfile).mockResolvedValue({ name: profile.name, bytes: new Uint8Array([1]) });
-  mount();
-  await toggle();
-  await act(async () => { result.toggleWarning(); });
-  await act(async () => { gamut.fail!(); });
-  await act(async () => { await vi.dynamicImportSettled(); });
-  expect(result.warning).toBe(false);
-  expect(result.enabled).toBe(true);
-  expect(result.pending).toBe(false);
-  expect(result.canvasSource?.drawAssets.proof?.color("#00ff00")).toBe("#113355");
-  expect(notify.error).not.toHaveBeenCalledWith(expect.stringContaining("Showing original colors"));
 });

@@ -19,7 +19,6 @@ import {
 } from "@/components/ui/select";
 import { addColor, setSwatches, useSwatches } from "@/settings";
 import { useTranslation } from "@/i18n";
-import { PickerGamut } from "./PickerGamut";
 
 /** "No ink" checkerboard chip background. */
 const CHECKER =
@@ -320,7 +319,6 @@ export function ColorField(props: {
             )}
           </div>
           {props.compact && cmykInputs}
-          <PickerGamut fill={props.value} onApply={apply} />
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             {colors.map((c, index) => (
               <button

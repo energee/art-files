@@ -11,10 +11,6 @@ export interface SoftProof {
   color(fill: Fill, rasterTint?: boolean): string;
   /** Transform unpremultiplied sRGB pixels in place without changing alpha. */
   rgba(data: Uint8ClampedArray): void;
-  /** A gamut warning with Proof colors off (printerGamut.ts highlight):
-   *  colour() changes only flagged colours, so display rules that differ from
-   *  the art, like the editor's white-ink text, still apply to the rest. */
-  warningOnly?: boolean;
 }
 
 /** Relative-colorimetric screen preview of the same separations as the PDF.

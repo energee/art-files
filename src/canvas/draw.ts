@@ -49,7 +49,7 @@ export interface CanvasAssets {
   /** Display-only, alpha-preserving transforms of the original bitmaps. */
   proofImages?: CanvasAssets["images"];
   /** Display-only art paint conversion; never used by the mask plate. */
-  proof?: Pick<SoftProof, "color" | "warningOnly">;
+  proof?: Pick<SoftProof, "color">;
 }
 
 /** Everything a view needs to render label plates from the display list:
@@ -115,8 +115,8 @@ const cssMask = (layer: Style["layer"]) =>
   layer === "metallic" ? L.WHITE_HEX : L.MASK_BLUE_HEX;
 /** An element's paint for the plate — psd/build.ts's paint() and
  *  pdf/build.ts's ink(), in CSS. Art-mode "none" is white, CMYK its RGB
- *  approximation (layout.ts's cssFill); with Proof colors or Gamut warning
- *  on, the art colour comes from `proof` instead (useSoftProof.ts). */
+ *  approximation (layout.ts's cssFill); with Proof colors on, the art
+ *  colour comes from `proof` instead (useSoftProof.ts). */
 const ink = (mode: Mode, fill: Fill, layer: Style["layer"], proof?: CanvasAssets["proof"]) =>
   mode === "art" ? (proof?.color(fill) ?? L.cssFill(fill)) : cssMask(layer);
 

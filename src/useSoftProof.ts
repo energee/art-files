@@ -1,12 +1,11 @@
-// useSoftProof.ts — the preview toolbar's Proof colors and Gamut warning: a
-// per-tab view of the render source with converted colours and rasters.
+// useSoftProof.ts — the preview toolbar's Proof colors: a per-tab view of
+// the render source with converted colours and rasters.
 import { useEffect, useMemo, useState } from "react";
 import type { CanvasAssets, CanvasRenderSource } from "@/canvas/draw";
 import { t } from "@/i18n";
 import { PAGE_ART_ID } from "@/model/layers";
 import { notify } from "@/notify";
-import { readPrinterProfile, type ProfileSelection } from "@/printerProfiles";
-import { gamutFor } from "@/profileGamut";
+import { readPrinterProfile } from "@/printerProfiles";
 import type { RenderSettings } from "@/settings";
 import type { SoftProof } from "@/softProof";
 
@@ -35,38 +34,29 @@ async function proofBitmap(bitmap: ImageBitmap, proof: SoftProof, signal: AbortS
   return canvas;
 }
 
-type Mode = "proof" | "warning" | "both";
-
-/** The gamut map failed while the proof itself may still work. */
-class GamutUnavailable extends Error {}
-
-// Retain only the last preview mode's converted pixels for each bitmap.
+// Retain the converted pixels for each bitmap.
 function proofCache(id: string, name: string) {
-  const images = new WeakMap<CanvasImageSource, { mode: Mode; canvas: HTMLCanvasElement }>();
+  const images = new WeakMap<CanvasImageSource, HTMLCanvasElement>();
   let transform: Promise<SoftProof> | undefined;
   function softProof() {
     return transform ??= Promise.all([import("@/softProof"), readPrinterProfile({ id, name })])
       .then(([{ createSoftProof }, profile]) => createSoftProof(profile))
       .catch((error) => { transform = undefined; throw error; });
   }
-  return async (assets: CanvasAssets, signal: AbortSignal, profile: ProfileSelection, mode: Mode): Promise<CanvasAssets> => {
-    const base = mode === "warning" ? undefined : await softProof();
+  return async (assets: CanvasAssets, signal: AbortSignal): Promise<CanvasAssets> => {
+    const proof = await softProof();
     signal.throwIfAborted();
-    const gamut = mode === "proof" ? undefined : await gamutFor(profile).catch((error: unknown) => {
-      throw new GamutUnavailable("Gamut map unavailable", { cause: error });
-    });
-    const proof = gamut ? gamut.highlight(base) : base!;
     const proofImages: NonNullable<CanvasAssets["images"]> = {};
     for (const [key, bitmap] of Object.entries(assets.images ?? {})) {
       if (!bitmap || key === PAGE_ART_ID.mask) continue;
       signal.throwIfAborted();
-      let cached = images.get(bitmap);
-      if (cached?.mode !== mode) {
-        cached = { mode, canvas: await proofBitmap(bitmap as ImageBitmap, proof, signal) };
+      let canvas = images.get(bitmap);
+      if (!canvas) {
+        canvas = await proofBitmap(bitmap as ImageBitmap, proof, signal);
         signal.throwIfAborted();
-        images.set(bitmap, cached);
+        images.set(bitmap, canvas);
       }
-      proofImages[key] = cached.canvas;
+      proofImages[key] = canvas;
     }
     return { ...assets, proof, proofImages };
   };
@@ -75,69 +65,45 @@ function proofCache(id: string, name: string) {
 export interface ProofPreview {
   canvasSource: CanvasRenderSource | null;
   enabled: boolean;
+  /** Proof colors is on and still converting, for its spinner. */
   pending: boolean;
-  /** The toggle whose last press is still converting, for its spinner. */
-  busy: "proof" | "warning" | null;
   toggle(): void;
-  warning: boolean;
-  toggleWarning(): void;
 }
 
 /** Per-tab view preference, never a document edit or an export input. Swap
  *  vector and raster colours together, only for the current asset generation. */
 export function useSoftProof(source: CanvasRenderSource | null, active: boolean, profile: RenderSettings["printerProfile"]): ProofPreview {
   const [enabled, setEnabled] = useState(false);
-  const [warning, setWarning] = useState(false);
-  const [pressed, setPressed] = useState<"proof" | "warning">("proof");
-  const showing = enabled || warning;
-  const mode: Mode = !warning ? "proof" : enabled ? "both" : "warning";
   // The cache outlives a tab switch; an inactive tab just converts nothing.
   const id = profile?.id;
   const name = profile?.name;
   const prepare = useMemo(() => id && name ? proofCache(id, name) : null, [id, name]);
   const assets = source?.drawAssets;
   const [ready, setReady] = useState<{
-    prepare: NonNullable<typeof prepare>; mode: Mode; original: CanvasAssets; converted: CanvasAssets;
+    prepare: NonNullable<typeof prepare>; original: CanvasAssets; converted: CanvasAssets;
   } | null>(null);
-  // The last result for these assets and profile. While a mode change
-  // converts, keep showing it rather than flashing the originals.
-  const current = ready && ready.prepare === prepare && ready.original === assets ? ready : null;
-  const converted = current?.mode === mode ? current.converted : null;
+  // The last result, if it is for these assets and profile.
+  const converted = ready && ready.prepare === prepare && ready.original === assets ? ready.converted : null;
   useEffect(() => {
-    if (!profile) {
-      setEnabled(false);
-      setWarning(false);
-    }
+    if (!profile) setEnabled(false);
   }, [profile]);
   useEffect(() => {
     if (converted) return;
-    if (!active || !showing || !prepare || !assets || !profile) return;
+    if (!active || !enabled || !prepare || !assets) return;
     const controller = new AbortController();
     const { signal } = controller;
-    prepare(assets, signal, profile, mode).then((result) => {
-      if (!signal.aborted) setReady({ prepare, mode, original: assets, converted: result });
-    }).catch((error: unknown) => {
+    prepare(assets, signal).then((result) => {
+      if (!signal.aborted) setReady({ prepare, original: assets, converted: result });
+    }).catch(() => {
       if (signal.aborted) return;
-      if (error instanceof GamutUnavailable) {
-        // Only the warning needs the map: Proof colors, if on, carry on.
-        // ponytail: no message of its own while the Gamut warning feature is on hold.
-        setWarning(false);
-        return;
-      }
       setEnabled(false);
-      setWarning(false);
       notify.error(t("Could not preview this printer profile. Showing original colors."));
     });
     return () => controller.abort();
-  }, [active, showing, mode, prepare, assets, converted, profile]);
-  const shown = current?.converted;
-  const canvasSource = useMemo(() => showing && shown && source
-    ? { ...source, drawAssets: shown } : source, [showing, shown, source]);
+  }, [active, enabled, prepare, assets, converted]);
+  const canvasSource = useMemo(() => enabled && converted && source
+    ? { ...source, drawAssets: converted } : source, [enabled, converted, source]);
   // Nothing converts without a render source (its assets failed) or profile.
-  const pending = active && showing && !converted && !!prepare && !!assets;
-  return {
-    canvasSource, enabled, warning, pending, busy: pending ? pressed : null,
-    toggle: () => { setPressed("proof"); setEnabled((on) => !on); },
-    toggleWarning: () => { setPressed("warning"); setWarning((on) => !on); },
-  };
+  const pending = active && enabled && !converted && !!prepare && !!assets;
+  return { canvasSource, enabled, pending, toggle: () => setEnabled((on) => !on) };
 }
