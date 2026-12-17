@@ -1,6 +1,6 @@
 import engine from "jscolorengine";
 import { loadPrinterProfile, type PrinterProfile } from "./icc";
-import { cssFill, parseHexFill } from "./layout";
+import { cssFill, isNeutral, parseHexFill } from "./layout";
 import type { SoftProof } from "./softProof";
 
 type Hex = `#${string}`;
@@ -55,13 +55,20 @@ export function createPrinterGamut(profile: PrinterProfile): PrinterGamut {
   }
   let grid: { r: number; g: number; b: number; lab: engine.LabColor }[] | undefined;
 
+  // outside() and suggest() judge vector HEX fills. A neutral one prints
+  // K-only (see isNeutral), so it is never out of gamut and needs no swap.
+  function rasterOutside(hex: Hex) {
+    const { r, g, b } = parseHexFill(hex);
+    return outside(r * 255, g * 255, b * 255);
+  }
+
   return {
     outside(hex) {
-      const { r, g, b } = parseHexFill(hex);
-      return outside(r * 255, g * 255, b * 255);
+      return !isNeutral(parseHexFill(hex)) && rasterOutside(hex);
     },
     suggest(hex) {
       const { r, g, b } = parseHexFill(hex);
+      if (isNeutral({ r, g, b })) return;
       const red = Math.round(r * 255), green = Math.round(g * 255), blue = Math.round(b * 255);
       if (!outside(red, green, blue)) return;
       const target = lab(red, green, blue);
@@ -106,10 +113,12 @@ export function createPrinterGamut(profile: PrinterProfile): PrinterGamut {
       let distances = new Uint8ClampedArray(0);
       return {
         color: (fill, rasterTint = false) => {
-          // Direct vector recipes already specify printer inks. Raster tints
-          // are flattened to RGB before printing, just like image pixels.
+          // Direct vector recipes and neutral HEX vectors already specify
+          // printer inks. Raster tints, greys included, are flattened to RGB
+          // before printing, just like image pixels.
           const hex = cssFill(fill) as Hex;
-          if (fill !== "none" && (rasterTint || fill.startsWith("#")) && this.outside(hex)) return "#ff00ff";
+          const flagged = rasterTint ? rasterOutside(hex) : fill.startsWith("#") && this.outside(hex);
+          if (fill !== "none" && flagged) return "#ff00ff";
           return proof?.color(fill, rasterTint) ?? hex;
         },
         rgba(data) {

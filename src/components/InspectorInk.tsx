@@ -20,7 +20,7 @@ const STROKE_STEP_PT = 0.0001;
 /** Desktop ink lives in the toolbar's two swatches. Phone sheets keep their
  * full rows; both surfaces share the same defaults, patches and reset marks. */
 export const InspectorInk = memo(function InspectorInk(props: Ctx & { layer: Layer; rasterArt?: boolean }) {
-  const { layer, set, badge } = props;
+  const { layer, set, setFormat, badge } = props;
   const { t } = useTranslation();
   const { style } = layer;
   const id = layer.id;
@@ -70,11 +70,13 @@ export const InspectorInk = memo(function InspectorInk(props: Ctx & { layer: Lay
           <ColorField id={`quick-${id}-fill`} label={t("Fill")} value={style.fill}
             triggerLabel={quickLabel(t("{{label}} color", { label: t("Fill") }))}
             allowNone={!isCode} compact="fill" onChange={(fill) => setStyle({ fill })}
+            onFormat={setFormat && ((mode) => setFormat("fill", mode))}
             badge={badge(["style.fill"], t("Fill"))}
             pickerControls={<Field label={t("Plate")} badge={fillPlateBadge}>{fillMetallic}</Field>} />
           <ColorField id={`quick-${id}-stroke-color`} label={t("Stroke")} value={style.stroke ?? "none"}
             triggerLabel={quickLabel(t("{{label}} color", { label: t("Stroke") }))}
             allowNone={false} onChange={(stroke) => setStyle({ stroke })}
+            onFormat={setFormat && ((mode) => setFormat("stroke", mode))}
             compact={{
               weight: Math.min(strokePx / MAX_STROKE_PX, 1),
               description: strokeOn
@@ -107,7 +109,7 @@ export const InspectorInk = memo(function InspectorInk(props: Ctx & { layer: Lay
         <div className="group/reset flex items-center gap-1.5">
           <div className="min-w-0 flex-1">
             <ColorField id={`${id}-fill`} label={t("Fill")} value={style.fill} allowNone={!isCode}
-              onChange={(fill) => setStyle({ fill })} />
+              onChange={(fill) => setStyle({ fill })} onFormat={setFormat && ((mode) => setFormat("fill", mode))} />
           </div>
           {badge(["style.fill"], t("Fill"))}
           {fillMetallic}{fillPlateBadge}
@@ -124,7 +126,7 @@ export const InspectorInk = memo(function InspectorInk(props: Ctx & { layer: Lay
           <div className="group/reset flex items-center gap-1.5">
             <div className="min-w-0 flex-1">
               <ColorField id={`${id}-stroke-color`} label={t("Stroke")} value={style.stroke!} allowNone={false}
-                onChange={(stroke) => setStyle({ stroke })} />
+                onChange={(stroke) => setStyle({ stroke })} onFormat={setFormat && ((mode) => setFormat("stroke", mode))} />
             </div>
             {badge(["style.stroke"], t("Stroke Color"))}
             {strokeMetallic}{badge(["style.strokeLayer"], t("Stroke Plate"))}

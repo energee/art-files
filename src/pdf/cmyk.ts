@@ -1,5 +1,6 @@
 import { decodePDFRawStream, PDFDocument, PDFImage, PDFName, PDFRawStream } from "pdf-lib";
 import { decode } from "jpeg-js";
+import { unzlibSync } from "fflate";
 import type { CollabImage } from "./build";
 import type { PrinterTransform } from "../icc";
 
@@ -16,16 +17,20 @@ export async function convertRasterToCmyk(
   if (!(original instanceof PDFRawStream)) throw new Error("Expected an embedded PDF image stream");
   if (original.dict.get(PDFName.of("ColorSpace")) === PDFName.of("DeviceCMYK")) return;
 
+  const { profile, storedRgb } = source.kind === "jpg"
+    ? jpegMetadata(source.bytes)
+    : { profile: pngProfile(source.bytes), storedRgb: false };
   let samples: Uint8Array;
   if (source.kind === "jpg") {
     // Typed arrays work in the browser and the export worker without Buffer.
     // Retain jpeg-js's resolution and memory limits for untrusted uploads.
-    samples = decode(source.bytes, { useTArray: true, formatAsRGBA: false }).data;
+    // jpeg-js reads Adobe transform 0 as YCbCr unless told; browsers don't.
+    samples = decode(source.bytes, { useTArray: true, formatAsRGBA: false, ...(storedRgb && { colorTransform: false }) }).data;
   } else {
     samples = decodePDFRawStream(original).decode();
   }
 
-  const inks = transform ? transform.pixels(samples) : unprofiledPixels(samples);
+  const inks = transform ? transform.pixels(samples, profile) : unprofiledPixels(samples);
   doc.context.assign(image.ref, doc.context.flateStream(inks, {
     Type: "XObject", Subtype: "Image", Width: image.width, Height: image.height,
     ColorSpace: "DeviceCMYK", BitsPerComponent: 8,
@@ -47,4 +52,50 @@ function unprofiledPixels(samples: Uint8Array): Uint8Array {
     inks[dst + 3] = 255 - max;
   }
   return inks;
+}
+
+const latin1 = (bytes: Uint8Array) => String.fromCharCode(...bytes);
+
+/** A PNG's iCCP profile (keyword, NUL, method 0, zlib data), read up to the
+ *  first IDAT, where the PNG specification places it. */
+function pngProfile(bytes: Uint8Array): Uint8Array | undefined {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let at = 8; at + 8 <= bytes.length;) {
+    const length = view.getUint32(at);
+    const type = latin1(bytes.subarray(at + 4, at + 8));
+    if (type === "IDAT" || at + 12 + length > bytes.length) return;
+    if (type === "iCCP") {
+      const data = bytes.subarray(at + 8, at + 8 + length);
+      const nul = data.indexOf(0);
+      try {
+        return nul > 0 && data[nul + 1] === 0 ? unzlibSync(data.subarray(nul + 2)) : undefined;
+      } catch {
+        return; // a corrupt profile reads as untagged, like a browser's
+      }
+    }
+    at += 12 + length;
+  }
+}
+
+/** A JPEG's APP2 ICC_PROFILE chunks joined in sequence order, and whether an
+ *  Adobe APP14 marker says the samples are stored as RGB (transform 0).
+ *  Markers are read up to the first scan. */
+function jpegMetadata(bytes: Uint8Array): { profile?: Uint8Array; storedRgb: boolean } {
+  const chunks: Uint8Array[] = [];
+  let storedRgb = false;
+  for (let at = 2; at + 4 <= bytes.length && bytes[at] === 0xff;) {
+    const marker = bytes[at + 1];
+    if (marker === 0xff) { at++; continue; } // fill byte
+    if (marker === 0xda || marker === 0xd9) break; // start of scan, end of image
+    const length = (bytes[at + 2] << 8) | bytes[at + 3];
+    const data = bytes.subarray(at + 4, at + 2 + length);
+    if (marker === 0xe2 && latin1(data.subarray(0, 12)) === "ICC_PROFILE\0") chunks[data[12]] = data.subarray(14);
+    if (marker === 0xee && latin1(data.subarray(0, 5)) === "Adobe") storedRgb = data[11] === 0;
+    at += 2 + length;
+  }
+  const parts = chunks.filter(Boolean);
+  if (!parts.length) return { storedRgb };
+  const profile = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  parts.reduce((offset, part) => (profile.set(part, offset), offset + part.length), 0);
+  return { profile, storedRgb };
 }

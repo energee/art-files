@@ -4,13 +4,13 @@
 // All controls are shadcn; the picker is react-colorful
 // (no shadcn color-picker primitive exists). The popover also offers a
 // screen eyedropper where the browser supports the native EyeDropper API.
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode, type Ref } from "react";
 import { flushSync } from "react-dom";
 import { HexColorPicker } from "react-colorful";
 import { Check, Pipette, Plus } from "lucide-react";
 import type { Fill } from "@/types";
 import { cn } from "@/lib/utils";
-import { cssFill, formatInk, GOLD, normalizeFill, parseFill, rgbToCmyk } from "@/layout";
+import { cssFill, formatInk, GOLD, normalizeFill, parseFill, rgbToCmyk, toCmykFill } from "@/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -31,7 +31,7 @@ const CHECKER =
 const EyeDropper = (window as { EyeDropper?: new () => { open(): Promise<{ sRGBHex: string }> } })
   .EyeDropper;
 
-type ColorMode = "hex" | "cmyk";
+export type ColorMode = "hex" | "cmyk";
 type Cmyk = [number, number, number, number];
 
 function cmykFill(channels: Cmyk): Fill {
@@ -40,16 +40,6 @@ function cmykFill(channels: Cmyk): Fill {
 
 function validPercentage(text: string): boolean {
   return /^(?:\d+\.?\d*|\.\d+)$/.test(text) && Number(text) <= 100;
-}
-
-function toCmyk(value: Fill): Fill {
-  const parsed = parseFill(value);
-  if (parsed.cmyk) return value;
-  // Two decimals preserve every 8-bit RGB channel without filling a small
-  // input with repeating digits. Never round an operator's ink recipe.
-  const inks = rgbToCmyk(parsed.rgb);
-  for (let i = 0; i < inks.length; i++) inks[i] = Math.round(inks[i] * 100) / 100;
-  return cmykFill(inks);
 }
 
 /** Editing one ink preserves every other ink's exact percentage. */
@@ -97,7 +87,7 @@ function CmykChannel(props: {
           if (!parsed) return;
           e.preventDefault();
           setDraft(null);
-          props.onChange(toCmyk(parsed));
+          props.onChange(toCmykFill(parsed));
         }}
         onBlur={finish}
         onKeyDown={(e) => { if (e.key === "Enter") finish(); }}
@@ -112,6 +102,7 @@ function CmykInputs(props: {
   label: string;
   id?: string;
   onChange: (value: Fill) => void;
+  ref?: Ref<HTMLDivElement>;
 }) {
   const { t } = useTranslation();
   const parsed = parseFill(props.value);
@@ -123,7 +114,7 @@ function CmykInputs(props: {
     t("{{label}} black (%)", { label: props.label }),
   ];
   return (
-    <div className="grid w-full min-w-0 grid-cols-4 gap-1">
+    <div ref={props.ref} className="grid w-full min-w-0 grid-cols-4 gap-1">
       {labels.map((label, index) => (
         <CmykChannel key={index} value={props.value} channels={channels} index={index}
           label={label} id={props.id && (index === 0 ? props.id : `${props.id}-${index}`)}
@@ -147,6 +138,10 @@ export function ColorField(props: {
   badge?: ReactNode;
   /** Related ink controls share this popover, never a second nested picker. */
   pickerControls?: ReactNode;
+  /** The HEX/CMYK format menu: given, a switch calls this instead of
+   *  onChange, so a multi-selection converts each layer's own colour
+   *  (model/multiEdit.ts formatPatch). Absent, onChange gets this colour converted. */
+  onFormat?: (mode: ColorMode) => void;
 }) {
   const none = props.value === "none";
   const { t } = useTranslation();
@@ -158,10 +153,11 @@ export function ColorField(props: {
   const [emptyMode, setEmptyMode] = useState<ColorMode>(props.value.startsWith("cmyk") ? "cmyk" : "hex");
   const mode: ColorMode = none ? emptyMode : props.value.startsWith("cmyk") ? "cmyk" : "hex";
   const hex = cssFill(props.value);
+  const cmykRef = useRef<HTMLDivElement>(null);
   const apply = (value: Fill) => { setDraft(null); props.onChange(value); };
   const applyPicked = (value: string) => {
     const fill = value as Fill;
-    apply(mode === "cmyk" ? toCmyk(fill) : fill);
+    apply(mode === "cmyk" ? toCmykFill(fill) : fill);
   };
   // Blur / Enter: apply a valid typed hex (the 3-digit form lands only here)
   // and drop the local text; an invalid entry stays up, flagged.
@@ -193,7 +189,7 @@ export function ColorField(props: {
       aria-pressed={none}
       onClick={() => {
         setEmptyMode(mode);
-        apply(none ? (mode === "cmyk" ? toCmyk(GOLD) : GOLD) : "none");
+        apply(none ? (mode === "cmyk" ? toCmykFill(GOLD) : GOLD) : "none");
       }}
       className={cn("size-6 rounded-sm", none && "ring-2 ring-ring")}
       style={{ background: CHECKER }}
@@ -208,7 +204,9 @@ export function ColorField(props: {
           if (value !== "hex" && value !== "cmyk") return;
           setEmptyMode(value);
           setDraft(null);
-          if (!none && value !== mode) apply(value === "cmyk" ? toCmyk(props.value) : hex as Fill);
+          if (none || value === mode) return;
+          if (props.onFormat) props.onFormat(value);
+          else apply(value === "cmyk" ? toCmykFill(props.value) : hex as Fill);
         }}
       >
         <SelectTrigger size="sm" aria-label={t("{{label}} color format", { label: props.label })}
@@ -234,7 +232,14 @@ export function ColorField(props: {
           const parsed = normalizeFill(text);
           const complete = parsed && /([0-9a-f]{6}|\))\s*$/i.test(text);
           setDraft({ fill: complete ? parsed : props.value, text });
-          if (complete) props.onChange(parsed);
+          if (!complete) return;
+          // A typed cmyk(...) swaps this box for the four ink fields. Render
+          // them now and move focus there, or it falls to <body>, where the
+          // next Backspace deletes the selected layer.
+          if (parsed.startsWith("cmyk")) {
+            flushSync(() => props.onChange(parsed));
+            cmykRef.current?.querySelector("input")?.focus();
+          } else props.onChange(parsed);
         }}
         aria-invalid={text !== null && !normalizeFill(text) || undefined}
         title={text !== null && !normalizeFill(text) ? t("Enter a hex color or cmyk(c,m,y,k).") : undefined}
@@ -245,7 +250,7 @@ export function ColorField(props: {
     </div>
   );
   const cmykInputs = mode === "cmyk" && (
-    <CmykInputs value={props.value} label={props.label} id={props.id} onChange={apply} />
+    <CmykInputs ref={cmykRef} value={props.value} label={props.label} id={props.id} onChange={apply} />
   );
   return (
     <div className={cn("flex flex-wrap items-center gap-1", props.compact && "shrink-0")}>

@@ -193,3 +193,21 @@ it("preserves saved CMYK exactly, recovers no ink, and follows external resets",
   field.reset("#112233");
   expect((byLabel("Fill color") as HTMLInputElement).value).toBe("#112233");
 });
+
+it.each([true, false])("keeps focus in the field when a typed cmyk(...) switches to CMYK in compact=%s", async (compact) => {
+  const field = mount("#336699", compact);
+  if (compact) await open();
+  const input = byLabel("Fill color") as HTMLInputElement;
+  act(() => input.focus());
+  type(input, "cmyk(0,0,0,100");
+  expect(document.activeElement).toBe(input);
+  type(input, "cmyk(0,0,0,100)");
+  expect(field.value()).toBe("cmyk(0,0,0,100)");
+  expect(document.activeElement).toBe(channel("cyan"));
+});
+
+it("does not take focus when a CMYK value arrives from outside", () => {
+  const field = mount("#336699", false);
+  field.reset("cmyk(10,20,30,40)");
+  expect(document.activeElement).toBe(document.body);
+});

@@ -92,7 +92,7 @@ Both modes preserve [CMYK fills and strokes](/docs/inspector#colour) on text and
 
 In **Settings → Output**, select **CMYK**, then **Import profile…**. Choose the printer’s CMYK output profile (`.icc` or `.icm`, ICC v2 or v4, up to 32 MiB). Use the profile for the intended press and stock, not a monitor profile. The app keeps a local copy for future exports. **Original** bypasses the profile without removing it.
 
-The print and artwork PDFs treat RGB artwork as sRGB, convert it using relative colorimetric rendering with black point compensation, and embed the chosen profile as the output intent. The separate mask PDF describes ink coverage and does not use the printer profile.
+The print and artwork PDFs convert RGB artwork from its embedded colour profile (a PNG or JPEG tagged Display P3 or Adobe RGB, for example), or as sRGB when it has none, using relative colorimetric rendering with black point compensation, and embed the chosen profile as the output intent. The preview and **Proof colors** read tagged artwork the same way. The separate mask PDF describes ink coverage and does not use the printer profile.
 
 Without a profile, CMYK uses a generic conversion and embeds no output intent. If a selected profile becomes unavailable, reimport it or choose **Remove profile** before exporting. An embedded profile does not certify a PDF as PDF/X. Ask the printer to check the separations and proof.
 
@@ -102,6 +102,6 @@ Conversion is not scan certification: verify exact QR and barcode payloads on th
 
 With CMYK and a printer profile selected, toggle **Proof colors** beside the view buttons. Turn it off to compare with the original. This affects the artwork in Label, Rendered and Can views, including the artwork side of Compare. The White Ink mask, saved label and exports do not change.
 
-Toggle **Gamut warning** to mark out-of-gamut areas in magenta. It checks the original RGB colours of text, shapes, images and textures against the same profile and threshold as the [HEX picker](/docs/inspector#colour), even when **Proof colors** is on. Direct CMYK vector recipes are already printer inks and aren't flagged. Turn the warning off to see the artwork again. Highlights never print.
+Toggle **Gamut warning** to mark out-of-gamut areas in magenta. It checks the original RGB colours of text, shapes, images and textures against the same profile and threshold as the [HEX picker](/docs/inspector#colour), even when **Proof colors** is on. Direct CMYK vector recipes are already printer inks and aren't flagged, and neither are black and grey HEX text and vectors, which print on the black plate alone. Tinted raster images are still checked. Turn the warning off to see the artwork again. Highlights never print.
 
 For a colour check, use **Label** on a calibrated display. The preview maps the printer’s process inks back to sRGB. Raster artwork uses the browser’s decoded preview, so native CMYK JPEGs may differ from the original ink values preserved in a PDF. Screen colours cannot reproduce every printable colour, metallic sheen or stock. Use a physical proof for approval.

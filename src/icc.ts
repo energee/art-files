@@ -6,8 +6,11 @@ export const MAX_PROFILE_BYTES = 32 * 1024 * 1024;
 export interface PrinterTransform {
   /** Normalized sRGB to normalized process inks for PDF operators. */
   convert(rgb: { r: number; g: number; b: number }): [number, number, number, number];
-  /** Packed RGB to packed CMYK. Alpha travels separately in the PDF soft mask. */
-  pixels(rgb: Uint8Array): Uint8Array;
+  /** Packed RGB to packed CMYK. Alpha travels separately in the PDF soft mask.
+   *  `source` is the raster's embedded ICC profile (read by pdf/cmyk.ts);
+   *  an RGB one replaces sRGB as the input, as the browser's
+   *  colour-managed preview and proof read it. Anything else stays sRGB. */
+  pixels(rgb: Uint8Array, source?: Uint8Array): Uint8Array;
 }
 
 /** A standalone CMYK output profile, never a monitor, source or device link. */
@@ -28,16 +31,33 @@ export function loadPrinterProfile({ bytes }: PrinterProfile): engine.Profile {
 }
 
 /** Shared by PDF export and soft proofing so their raster separations agree. */
-export function createPrinterRgbTransform(output: engine.Profile): engine.Transform {
+export function createPrinterRgbTransform(output: engine.Profile, input: engine.Profile | "*sRGB" = "*sRGB"): engine.Transform {
   // Pin the JS kernel: packaged webviews forbid WebAssembly compilation.
   const transform = new engine.Transform({ dataFormat: "int8", buildLut: true, lutMode: "int", BPC: true });
-  transform.create("*sRGB", output, engine.eIntent.relative);
+  transform.create(input, output, engine.eIntent.relative);
   return transform;
+}
+
+/** An embedded RGB source profile's transform, or undefined to keep sRGB:
+ *  a grey or CMYK profile cannot read the RGB samples, and a profile the
+ *  engine rejects is treated as untagged, as before profiles were read. */
+function sourceTransform(output: engine.Profile, bytes: Uint8Array): engine.Transform | undefined {
+  const signature = (at: number) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+  if (bytes.length < 132 || bytes.length > MAX_PROFILE_BYTES || signature(36) !== "acsp" || signature(16) !== "RGB ") return;
+  const input = new engine.Profile();
+  input.loadBinary(bytes);
+  if (!input.loaded) return;
+  try {
+    return createPrinterRgbTransform(output, input);
+  } catch {
+    return;
+  }
 }
 
 /** Validate the actual transform at import and again at the PDF boundary. */
 export function createPrinterTransform(profile: PrinterProfile): PrinterTransform {
-  const transform = createPrinterRgbTransform(loadPrinterProfile(profile));
+  const output = loadPrinterProfile(profile);
+  const transform = createPrinterRgbTransform(output);
   const sample = new Uint8ClampedArray(3);
   const inks = new Uint8ClampedArray(4);
   return {
@@ -48,8 +68,8 @@ export function createPrinterTransform(profile: PrinterProfile): PrinterTransfor
       transform.array(sample, false, false, false, 1, inks);
       return [inks[0] / 255, inks[1] / 255, inks[2] / 255, inks[3] / 255];
     },
-    pixels(rgb) {
-      const data = transform.array<Uint8ClampedArray>(rgb, false, false);
+    pixels(rgb, source) {
+      const data = ((source && sourceTransform(output, source)) || transform).array<Uint8ClampedArray>(rgb, false, false);
       return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     },
   };

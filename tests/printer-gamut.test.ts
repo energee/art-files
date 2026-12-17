@@ -22,7 +22,7 @@ it("suggests printable HEX colors with no perceptually closer printable one-step
     const { r, g, b } = parseHexFill(hex);
     return engine.convert.RGBDevice2LabD50([r, g, b], srgb);
   };
-  for (const source of ["#00ff00", "#0000ff", "#ff00ff", "#000000"] as const) {
+  for (const source of ["#00ff00", "#0000ff", "#ff00ff"] as const) {
     const match = gamut.suggest(source)!;
     expect(match).toMatch(/^#[a-f0-9]{6}$/);
     expect(gamut.outside(match)).toBe(false);
@@ -89,4 +89,13 @@ it("matches the selected HEX warning across the picker plane as hue changes", ()
   });
   expect(masks[0]).not.toEqual(masks[1]);
   expect(masks[0]).toEqual(masks[3]);
+});
+
+it("never flags or replaces neutral HEX vectors, which print K-only, but still checks neutral raster tints", () => {
+  // default_cmyk.icc puts #000000 past the limit through the sRGB map.
+  expect(gamut.outside("#000000")).toBe(false);
+  expect(gamut.suggest("#000000")).toBeUndefined();
+  const warning = gamut.highlight();
+  expect(warning.color("#000000")).toBe("#000000");
+  expect(warning.color("#000000", true)).toBe("#ff00ff");
 });

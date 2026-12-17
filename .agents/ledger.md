@@ -1664,3 +1664,12 @@ no status, no attempts, no delta.
 - delta: highlight original out-of-gamut RGB in magenta on art previews using the picker's profile map, independently of soft proofing. Leave direct CMYK vector inks, the mask and export data alone.
 - evidence: energee/edit-label-text-in — 206 tests across 16 suites, scoped ESLint, production build and release metadata against origin/main passed. Orca production preview with default_cmyk.icc showed magenta over saturated green and blue, unchanged mid-grey with proof off, proofed mid-grey with both toggles on and unchanged mask pixels. Switching warnings off restored proof-only colours; disabling both restored original pixels.
 - release: binary-impacting; queued preview gamut warning under Unreleased, no version bump.
+
+## 2026-12-17 review-color-findings
+- finding: [correctness/high] src/printerGamut.ts:112, src/pdf/cmyk.ts:28, src/components/ColorField.tsx:211, :225 — review of #858/#860: neutral HEX vectors flagged out of gamut; CMYK PDF ignored embedded iCCP/APP2 profiles and APP14 transform 0; a HEX/CMYK switch on a multi-selection wrote the shown layer's colour to every peer and turned strokes on; a typed cmyk(...) dropped focus to <body>.
+- status: done
+- attempts: 1/3
+- delta: one isNeutral predicate (layout.ts) shared by PDF, proof and gamut; embedded RGB profiles become the export transform's input; formatPatch (model/multiEdit.ts) converts each layer's own colour; the typed switch focuses the cyan field.
+- attempted-in: .agents/worktrees/fix-color @ fix/review-color
+- evidence: red-then-green tests in tests/printer-gamut.test.ts, tests/pdf-cmyk.test.ts (embedded source profiles), tests/app-v3-dom.test.tsx, tests/multi-edit.test.ts, tests/colorfield-modes-dom.test.tsx; tsc, full npm test, lint, knip 6.38.0 and check-release origin/main passed.
+- release: binary-impacting; four Fixed bullets under Unreleased, no version bump.

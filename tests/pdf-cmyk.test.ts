@@ -1,9 +1,13 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { crc32, deflateSync } from "node:zlib";
+import engine from "jscolorengine";
 import { describe, expect, it } from "vitest";
 import { decode, encode } from "jpeg-js";
 import { PNG } from "pngjs";
 import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream } from "pdf-lib";
-import { buildArtPdf, buildMaskPdf, buildPrintPdf, type Assets } from "../src/pdf/build";
+import { buildArtPdf, buildMaskPdf, buildPrintPdf, type Assets, type CollabImage } from "../src/pdf/build";
 import type { PlacedLayer } from "../src/planLayers";
 import { assets, contentStreamText, lolevPlan } from "./fixtures";
 import { createPrinterTransform } from "../src/icc";
@@ -196,6 +200,82 @@ describe("printer ICC output", () => {
     expect(await builders[mode](items, { ...input, printerProfile: printerProfile() })).toEqual(bytes);
     const doc = await PDFDocument.load(bytes);
     expect(doc.catalog.has(PDFName.of("OutputIntents"))).toBe(false);
+  });
+});
+
+// Review #858: browsers colour-manage tagged art for the preview and the
+// proof, so the export must separate it from its own profile, not as sRGB.
+describe("embedded source profiles", () => {
+  const gsDir = execFileSync("gs", ["-q", "-dNODISPLAY", "-c", "currentuserparams /ICCProfilesDir get print quit"], { encoding: "utf8" }).trim();
+  const adobeRgb = new Uint8Array(readFileSync(join(gsDir, "a98.icc")));
+  const rgb = new Uint8Array(pixels.filter((_, i) => i % 4 !== 3));
+  function fromProfile(source: Uint8Array, samples: Uint8Array) {
+    const input = new engine.Profile();
+    input.loadBinary(source);
+    const output = new engine.Profile();
+    output.loadBinary(printerProfile().bytes);
+    const transform = new engine.Transform({ dataFormat: "int8", buildLut: true, lutMode: "int", BPC: true });
+    transform.create(input, output, engine.eIntent.relative);
+    return new Uint8Array(transform.array<Uint8ClampedArray>(samples, false, false));
+  }
+  function pngChunk(type: string, data: Uint8Array) {
+    const body = new Uint8Array([...Buffer.from(type, "latin1"), ...data]);
+    const out = new Uint8Array(12 + data.length);
+    const view = new DataView(out.buffer);
+    view.setUint32(0, data.length);
+    out.set(body, 4);
+    view.setUint32(8 + data.length, crc32(body));
+    return out;
+  }
+  function jpegSegment(marker: number, data: Uint8Array) {
+    return new Uint8Array([0xff, marker, (data.length + 2) >> 8, (data.length + 2) & 255, ...data]);
+  }
+  // After SOI (and pngjs's IHDR), before the image data.
+  const insert = (bytes: Uint8Array, at: number, extra: Uint8Array) =>
+    new Uint8Array([...bytes.subarray(0, at), ...extra, ...bytes.subarray(at)]);
+  const taggedPng = insert(pngBytes, 33, pngChunk("iCCP", new Uint8Array([
+    ...Buffer.from("Adobe RGB\0\0", "latin1"), ...deflateSync(adobeRgb),
+  ])));
+  const jpgBytes = new Uint8Array(encode({ width: 6, height: 1, data: new Uint8Array(pixels) }, 100).data);
+  const half = 300;
+  const iccSegment = (seq: number, chunk: Uint8Array) =>
+    jpegSegment(0xe2, new Uint8Array([...Buffer.from("ICC_PROFILE\0", "latin1"), seq, 2, ...chunk]));
+  // Split in two APP2 segments, stored out of order, to exercise reassembly.
+  const taggedJpg = insert(jpgBytes, 2, new Uint8Array([
+    ...iccSegment(2, adobeRgb.subarray(half)), ...iccSegment(1, adobeRgb.subarray(0, half)),
+  ]));
+
+  async function cmykSamples(mode: "art" | "print", image: CollabImage) {
+    const { images } = await imagesIn(await builders[mode]([raster("image")], {
+      ...assets, cmyk: true, printerProfile: printerProfile(), images: { raster: image },
+    }));
+    return decodePDFRawStream(images.find((i) => i.dict.get(PDFName.of("ColorSpace")) === PDFName.of("DeviceCMYK"))!).decode();
+  }
+
+  it.each(["art", "print"] as const)("separates a PNG from its iCCP profile in %s", async (mode) => {
+    const expected = fromProfile(adobeRgb, rgb);
+    expect([...expected]).not.toEqual([...createPrinterTransform(printerProfile()).pixels(rgb)]);
+    expect(await cmykSamples(mode, { kind: "png", bytes: taggedPng })).toEqual(expected);
+  });
+
+  it.each(["art", "print"] as const)("separates a JPEG from its APP2 ICC profile in %s", async (mode) => {
+    const samples = decode(jpgBytes, { useTArray: true, formatAsRGBA: false }).data;
+    expect(await cmykSamples(mode, { kind: "jpg", bytes: taggedJpg })).toEqual(fromProfile(adobeRgb, samples));
+  });
+
+  it("reads an Adobe APP14 transform 0 JPEG as stored RGB, not YCbCr", async () => {
+    const adobe = jpegSegment(0xee, new Uint8Array([...Buffer.from("Adobe", "latin1"), 0, 100, 0, 0, 0, 0, 0]));
+    const bytes = insert(jpgBytes, 2, adobe);
+    const stored = decode(jpgBytes, { useTArray: true, formatAsRGBA: false, colorTransform: false }).data;
+    expect(await cmykSamples("print", { kind: "jpg", bytes })).toEqual(createPrinterTransform(printerProfile()).pixels(stored));
+  });
+
+  it("falls back to sRGB for a profile that is not RGB", async () => {
+    const gray = new Uint8Array(readFileSync(join(gsDir, "sgray.icc")));
+    const bytes = insert(pngBytes, 33, pngChunk("iCCP", new Uint8Array([
+      ...Buffer.from("Gray\0\0", "latin1"), ...deflateSync(gray),
+    ])));
+    expect(await cmykSamples("print", { kind: "png", bytes })).toEqual(createPrinterTransform(printerProfile()).pixels(rgb));
   });
 });
 

@@ -39,6 +39,10 @@ that section to the new version (see .agents/release-steward.md).
 - **Exported colours and spacing match the preview.** Tinting one copy of an image leaves other copies alone. Enlarged PSD headers keep their intended letter spacing.
 - **Editing controls keep the right selection.** Dragging a layer selects it, Settings keeps focus while you type, Escape cancels a zoom edit, and Up Arrow starts at the last suggestion.
 - **The red dot on a layer with a problem is round.** In the Layers list the dot could draw one pixel taller than it was wide. It is now the same width and height on standard and Retina displays.
+- **Black and grey text no longer show as out of gamut.** Gamut warning and the HEX picker skip neutral HEX text and vectors, which print on the black plate alone, and no longer suggest swapping black for a grey. Tinted images are still checked.
+- **Tagged artwork prints the way it previews.** With a printer profile, CMYK PDFs convert PNG and JPEG art from its embedded colour profile (Display P3, Adobe RGB) instead of treating it as sRGB. JPEGs marked as stored RGB are no longer read as YCbCr.
+- **Switching HEX and CMYK on several layers keeps each layer's colour.** Each selected layer converts its own fill or stroke, and strokes that were off stay off.
+- **Typing cmyk(…) in the HEX box keeps focus.** The cursor moves to the cyan field instead of leaving the field, so Backspace no longer deletes the selected layer.
 
 ## [0.1.125] - 2026-12-12
 

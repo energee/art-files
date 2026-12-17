@@ -108,7 +108,7 @@ const toRgb = (c: { r: number; g: number; b: number }) => rgb(c.r, c.g, c.b);
 function processColor(c: { r: number; g: number; b: number }, cmykOutput: boolean, transform?: PrinterTransform): Color {
   if (!cmykOutput) return toRgb(c);
   // Neutral vectors stay K-only; raster neutrals still use the profile.
-  if (transform && (c.r !== c.g || c.g !== c.b)) return cmyk(...transform.convert(c));
+  if (transform && !L.isNeutral(c)) return cmyk(...transform.convert(c));
   const [cyan, magenta, yellow, black] = L.rgbToCmyk(c);
   return cmyk(cyan / 100, magenta / 100, yellow / 100, black / 100);
 }
@@ -119,7 +119,7 @@ function fillColor(fill: Fill, cmykOutput: boolean, transform?: PrinterTransform
   if (inks) return cmyk(inks[0] / 100, inks[1] / 100, inks[2] / 100, inks[3] / 100);
   // Preserve neutral type and vectors on the K plate, even with a profile.
   if (cmykOutput) return processColor(c, true, transform);
-  return c.r === c.g && c.g === c.b ? grayscale(c.r) : toRgb(c);
+  return L.isNeutral(c) ? grayscale(c.r) : toRgb(c);
 }
 
 /** One mask decision shared by the RGB plate and the spot-color pass. */
