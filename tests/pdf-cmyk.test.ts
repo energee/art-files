@@ -414,6 +414,19 @@ describe("CMYK raster output", () => {
     expectClose(at(24), new Uint8Array([0, 255, 255, 0]), 2);
   });
 
+  // Review #858 cmyk.ts:43 (user decision): near-black RGB noise printed a
+  // colour cast, rgb(1,0,0) becoming M100 Y100 K99.6.
+  it("drops C, M and Y under near-solid black and keeps total ink within 300% without a profile", async () => {
+    const rgb = new Uint8Array([1, 0, 0, 2, 1, 0, 3, 0, 0, 255, 0, 0, 0, 0, 255, 40, 0, 200]);
+    const inks = await unprofiledInks(rgb);
+    expect([...inks.subarray(0, 4)]).toEqual([0, 0, 0, 254]);
+    expect([...inks.subarray(4, 8)]).toEqual([0, 0, 0, 253]);
+    expect([...inks.subarray(8, 12)]).toEqual([0, 255, 255, 252]); // K 98.8%: colour kept
+    for (let i = 0; i < inks.length; i += 4) {
+      expect(inks[i] + inks[i + 1] + inks[i + 2] + inks[i + 3]).toBeLessThanOrEqual(255 * 3);
+    }
+  });
+
   // Approved deferral from review #858: Flate CMYK samples grew a JPEG-heavy
   // label PDF several-fold over Original. Ghostscript writes a textured photo
   // with camera-style 4:2:0 chroma, so the repo carries no fixture.

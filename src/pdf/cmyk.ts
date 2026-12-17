@@ -55,13 +55,17 @@ export async function convertRasterToCmyk(
   }
 }
 
-/** Maximum-black generation without per-pixel objects or tuples. */
+/** Maximum-black generation without per-pixel objects or tuples. Above 99%
+ *  black (max <= 2) C, M and Y drop to 0, so near-black noise prints no
+ *  colour cast. Total ink never exceeds 300%: the brightest channel's ink is
+ *  always 0, so C+M+Y <= 200% and K <= 100%. */
+// ponytail: the 300% limit holds by construction, add an explicit cap if a press needs less.
 function unprofiledPixels(samples: Uint8Array): Uint8Array {
   const inks = new Uint8Array(samples.length / 3 * 4);
   for (let src = 0, dst = 0; src < samples.length; src += 3, dst += 4) {
     const r = samples[src], g = samples[src + 1], b = samples[src + 2];
     const max = Math.max(r, g, b);
-    if (max) {
+    if (max > 2) {
       inks[dst] = Math.round((max - r) * 255 / max);
       inks[dst + 1] = Math.round((max - g) * 255 / max);
       inks[dst + 2] = Math.round((max - b) * 255 / max);

@@ -94,7 +94,7 @@ In **Settings → Output**, select **CMYK**, then **Import profile…**. Choose 
 
 The print and artwork PDFs convert RGB artwork from its embedded colour profile (a PNG or JPEG tagged Display P3 or Adobe RGB, for example), or as sRGB when it has none, using relative colorimetric rendering with black point compensation, and embed the chosen profile as the output intent. The preview and **Proof colors** read tagged artwork the same way. The separate mask PDF describes ink coverage and does not use the printer profile.
 
-Without a profile, CMYK uses a generic conversion and embeds no output intent. If a selected profile becomes unavailable, reimport it or choose **Remove profile** before exporting. An embedded profile does not certify a PDF as PDF/X. Ask the printer to check the separations and proof.
+Without a profile, CMYK uses a generic conversion and embeds no output intent. For images and textures it keeps total ink at or below 300% (printers usually allow 280–320%), and above 99% black it prints black alone, so near-black areas carry no colour cast. If a selected profile becomes unavailable, reimport it or choose **Remove profile** before exporting. An embedded profile does not certify a PDF as PDF/X. Ask the printer to check the separations and proof.
 
 Conversion is not scan certification: verify exact QR and barcode payloads on the converted artwork and on the printer's proof/stock. The Lolev master's dots QR uses error correction Q; changing approved QR artwork still requires printed-label scan approval.
 
