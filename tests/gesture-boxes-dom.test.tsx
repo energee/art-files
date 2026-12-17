@@ -6,8 +6,9 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { layerBoxes } from "../src/planLayers";
-import { BLEED_SHIFT } from "../src/layout";
+import { BLEED_SHIFT, OUTPUT_DPI } from "../src/layout";
 import { DEFAULT_RENDER } from "../src/settings";
+import { PT_STEP, roundToStep } from "../src/numeric";
 import { layerTarget } from "../src/model/guideAnchor";
 
 type PreviewProps = import("react").ComponentProps<typeof import("../src/components/PreviewCompare").PreviewCompare>;
@@ -133,7 +134,10 @@ it("moves and deletes a shared ruler guide without losing offsets or changing th
   await act(async () => {
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true }));
   });
-  expect(probe.rulers!.manual).toEqual([{ id, axis: "x", point: 235 }]);
+  // A guide lands on the nearest whole output pixel (72 / OUTPUT_DPI pt).
+  const px = 72 / OUTPUT_DPI;
+  const snapped = Math.round((235 - BLEED_SHIFT) / px) * px + BLEED_SHIFT;
+  expect(probe.rulers!.manual).toEqual([{ id, axis: "x", point: expect.closeTo(snapped, 9) }]);
   await act(async () => probe.rulers!.onMoveManual(id, 220));
   expect(measured("name").x).toBeCloseTo(name.x);
   expect(measured("volume").x).toBeCloseTo(line.point);
@@ -194,7 +198,7 @@ it("folds a held guide key's repeats into one undo step", async () => {
   await act(async () => picker.onChoose({ axis: "x", line: { id, point: point - BLEED_SHIFT }, edge: "left" }));
   const start = measured("name").x;
   for (let i = 1; i <= 5; i++) await act(async () => probe.rulers!.onMoveManual(id, point + i, i > 1));
-  expect(measured("name").x).toBeCloseTo(start + 5);
+  expect(measured("name").x).toBeCloseTo(start + 5, 1); // within the 0.12pt pixel grid
   await act(async () => {
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true }));
   });
@@ -298,4 +302,25 @@ it("does not flag a layer past the edge for a guide it is only previewing", asyn
   await act(async () => picker.onPreview({ axis: "x", line: "right", edge: "left" }));
   expect(measured("name").x).toBeCloseTo(picker.guides.right);
   expect(document.body.textContent).not.toContain("Runs past the label edge");
+});
+
+// A dragged guide lands on whole output pixels (72 / OUTPUT_DPI pt, 0.12pt
+// at 600 DPI), in model points, not wherever the pointer's float landed:
+// the #130 rule for drags, on a grid that is also the 0.01pt model grid.
+it("snaps added and moved guides to whole output pixels", async () => {
+  const px = 72 / OUTPUT_DPI;
+  const onGrid = (v: number) => {
+    expect(v / px).toBeCloseTo(Math.round(v / px), 9);
+    expect(v).toBe(roundToStep(v, PT_STEP));
+  };
+  await mountEditor();
+  await act(async () => probe.rulers!.onAddManual("x", 220.0567));
+  const { id, point } = probe.rulers!.manual[0];
+  expect((point - BLEED_SHIFT) / px).toBeCloseTo(Math.round((point - BLEED_SHIFT) / px), 6);
+  await act(async () => probe.preview!.onPick("name", {}));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click());
+  await act(async () => (await startPicking()).onChoose({ axis: "x", line: { id, point: point - BLEED_SHIFT }, edge: "left" }));
+  await act(async () => probe.rulers!.onMoveManual(id, point + 15.123456789));
+  const saved = probe.preview!.layers.find((l) => l.id === "name")!.guideX as { line: { point: number } };
+  onGrid(saved.line.point);
 });

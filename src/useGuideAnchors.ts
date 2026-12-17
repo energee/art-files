@@ -11,9 +11,9 @@ import { bindingOf, type Layer } from "@/model/layers";
 import type { Box } from "@/model/place";
 import type { GuideLines } from "@/model/position";
 import type { LayerRow } from "@/model/rows";
-import type { GuideAxis, ManualGuide } from "@/rulers";
+import { unitPt, type GuideAxis, type ManualGuide } from "@/rulers";
 import { useStableCallback } from "@/useStableCallback";
-import { PT_STEP } from "@/numeric";
+import { PT_STEP, roundToStep } from "@/numeric";
 
 type Entries = [string, LayerPatch][];
 type AttachedGuide = ManualGuide & { layers: Layer[] };
@@ -83,13 +83,20 @@ export function useGuideAnchors({
     return result;
   }, [attached, free, shift]);
 
-  const add = useStableCallback((axis: GuideAxis, point: number) => {
+  /** A ruler point (page space) as the document point a guide stores: on
+   *  whole output pixels (72 / OUTPUT_DPI pt), which are also on the 0.01pt
+   *  model grid, so a drag saves no pointer noise (#130). */
+  const guidePoint = (pagePoint: number) => {
+    const px = unitPt("px");
+    return roundToStep(Math.round((pagePoint - shift) / px) * px, PT_STEP);
+  };
+  const add = useStableCallback((axis: GuideAxis, pagePoint: number) => {
     // IDs survive moving a layer between templates, not just the current tab.
     const id = crypto.getRandomValues(new Uint32Array(1))[0] + 1;
-    setFree((old) => [...old, { id, axis, point: point - shift }]);
+    setFree((old) => [...old, { id, axis, point: guidePoint(pagePoint) }]);
   });
   const move = useStableCallback((id: number, pagePoint: number, held = false) => {
-    const point = pagePoint - shift;
+    const point = guidePoint(pagePoint);
     const guide = attached.get(id);
     // A locked layer stays put on the canvas, so the guide it hangs from does.
     if (guide?.layers.some((l) => l.locked)) return;

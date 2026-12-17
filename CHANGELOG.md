@@ -25,6 +25,7 @@ that section to the new version (see .agents/release-steward.md).
 - **No visible change to labels.** Font handling was reorganized so labels can later be rendered outside the app.
 
 ### Fixed
+- **Dragged guides land on whole output pixels.** A guide you drag or add saves a clean position (0.12 pt steps at 600 DPI) instead of pointer noise.
 - **Show and Lock reset by clicking back.** Returning either to the master's value now also clears a variant's change to it, so no leftover change remains.
 - **Labels with guide anchors generate again.** `npm run generate` no longer refuses a label whose anchor switches between a built-in guide and a guide-and-edge choice.
 - **Guide rows act only on anchored layers.** With several layers selected, Reset offset leaves layers without a guide in place, and matching a differing guide anchors each layer to it without moving it.
