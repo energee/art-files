@@ -1673,3 +1673,12 @@ no status, no attempts, no delta.
 - attempted-in: .agents/worktrees/fix-color @ fix/review-color
 - evidence: red-then-green tests in tests/printer-gamut.test.ts, tests/pdf-cmyk.test.ts (embedded source profiles), tests/app-v3-dom.test.tsx, tests/multi-edit.test.ts, tests/colorfield-modes-dom.test.tsx; tsc, full npm test, lint, knip 6.38.0 and check-release origin/main passed.
 - release: binary-impacting; four Fixed bullets under Unreleased, no version bump.
+
+## 2026-12-17 review-color-cutlist
+- finding: [correctness/med] src/icc.ts:17, src/useSoftProof.ts:51, :84, :91, :117, src/pdf/build.ts:569, src/pdf/cmyk.ts:23, src/profileGamut.ts:9, src/printerProfiles.ts:51, src/components/ColorField.tsx:67, :76, :158, src/components/PickerGamut.tsx:69, src/components/PrinterProfileField.tsx:104, src/App.tsx:3003 — #858/#860 cut-list items plus a security review of embedded profile parsing.
+- status: done
+- attempts: 1/3
+- delta: each fixed behind a red-then-green test (tests/icc.test.ts, pdf-cmyk.test.ts, pdf-cmyk-large.test.ts, printer-gamut.test.ts, profile-gamut.test.ts, soft-proof-preview-dom.test.tsx, colorfield-dom.test.tsx, colorfield-modes-dom.test.tsx, picker-gamut-dom.test.tsx, printer-profile-ui-dom.test.tsx). Docs, README, module headers and German wording updated. Deferred with reasons in PR #864: CMYK JPEG re-encoding (needs a CMYK DCT encoder), gamut LUT off the main thread, BPC in the gamut map (measured: BPC true still flags darks), useSoftProof:108, printerGamut:113/:122, eyedropper sampling the overlay, raster-tint awareness in the picker, unprofiled ink limit (cmyk.ts:43), and the plausible useExport:323, PrinterProfileField:50 and printerProfiles:29 items.
+- attempted-in: .agents/worktrees/fix-color @ fix/review-color
+- evidence: tsc, full npm test, lint, knip 6.38.0 and check-release origin/main passed on the final commit. The Collab ON mask golden was re-baselined with a 0 px 600 DPI raster diff (tests/goldens/collab-on-mask-unused-art.diff.png).
+- release: binary-impacting; bullets under Unreleased Fixed, no version bump.
