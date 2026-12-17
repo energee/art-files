@@ -58,9 +58,10 @@ export function createPrinterGamut(profile: PrinterProfile): PrinterGamut {
   }
   let grid: { r: number; g: number; b: number; lab: engine.LabColor }[] | undefined;
 
-  // outside() and suggest() judge vector HEX fills. A neutral one prints
-  // K-only (see isNeutral), so it is never out of gamut and needs no swap.
-  function rasterOutside(hex: Hex) {
+  // The map's verdict for any colour, greys included, as raster tints need.
+  // outside() and suggest() judge vector HEX fills instead: a neutral one
+  // prints K-only (see isNeutral), so it is never out of gamut.
+  function rasterOutside(hex: Hex): boolean {
     const { r, g, b } = parseHexFill(hex);
     return outside(r * 255, g * 255, b * 255);
   }

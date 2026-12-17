@@ -60,7 +60,9 @@ function unprofiledPixels(samples: Uint8Array): Uint8Array {
   return inks;
 }
 
-const latin1 = (bytes: Uint8Array) => String.fromCharCode(...bytes);
+function latin1(bytes: Uint8Array): string {
+  return String.fromCharCode(...bytes);
+}
 
 /** A PNG's iCCP profile (keyword, NUL, method 0, zlib data), read up to the
  *  first IDAT, where the PNG specification places it. */

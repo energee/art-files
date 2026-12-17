@@ -200,7 +200,8 @@ export function ColorField(props: {
       aria-pressed={none}
       onClick={() => {
         setEmptyMode(mode);
-        apply(none ? (mode === "cmyk" ? toCmykFill(GOLD) : GOLD) : "none");
+        if (!none) apply("none");
+        else apply(mode === "cmyk" ? toCmykFill(GOLD) : GOLD);
       }}
       className={cn("size-6 rounded-sm", none && "ring-2 ring-ring")}
       style={{ background: CHECKER }}
