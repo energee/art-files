@@ -11,7 +11,7 @@ import { validateFor } from "../barcode";
 import { upcDigits } from "../upc";
 import { fieldRefs } from "./format";
 import { without, type Doc, type Entry, type LayerPatch } from "./editRecords";
-import { clearEntry, isLabelOnly, leafPaths, patchLayer } from "./editLayers";
+import { clearEntry, clearOverride, isLabelOnly, leafPaths, patchLayer } from "./editLayers";
 import { enableBeneathVersion } from "./editVariants";
 import { guideValueTarget } from "./guideAnchor";
 import { t } from "@/i18n";
@@ -86,6 +86,8 @@ const MASTER_PATHS: ReadonlySet<string> =
  *  An override path that lands back on the value the master (and the
  *  enabled variants) already give the layer is dropped, not stored: a layer
  *  dragged back where it started is no longer "set by this label" (#624).
+ *  Show and Lock go one step further: landing on the master's own value also
+ *  clears an enabled variant's override of it, since they have no reset.
  *
  *  Bindings are NOT checked here — see checkLabelBindings (#93). */
 export function patchLayers(doc: Doc, entries: [string, LayerPatch][]): Doc {
@@ -110,7 +112,16 @@ export function patchLayers(doc: Doc, entries: [string, LayerPatch][]): Doc {
     const pick = (ks: string[]) =>
       Object.fromEntries(ks.map((k) => [k, (patch as Record<string, unknown>)[k]])) as LayerPatch;
 
-    const master = contract.length ? patchLayer(d.master, id, pick(contract)) : d.master;
+    let master = contract.length ? patchLayer(d.master, id, pick(contract)) : d.master;
+    // Show and Lock have no reset badge: toggling one back to the master's
+    // own value is the reset, so it also clears an enabled variant's
+    // override of it instead of overriding that override.
+    const own = master.layers.find((l) => l.id === id);
+    for (const key of rest) {
+      if ((key !== "enabled" && key !== "locked") || !own || !!own[key] !== (patch as Record<string, unknown>)[key]) continue;
+      for (const v of master.variants)
+        if (d.label.enabledVariants.includes(v.id) && v.layers[id] && key in v.layers[id]) master = clearOverride(master, v.id, id, key);
+    }
     let label = d.label;
     if (patch.enabled === true && !masterIds.has(id)) {
       const owner = d.master.variants.find((v) => id in v.layers);
@@ -121,7 +132,7 @@ export function patchLayers(doc: Doc, entries: [string, LayerPatch][]): Doc {
     }
     if (rest.length && resolves.has(id)) {
       const overridden = setLabelOverride(label, id, pick(rest));
-      const next = labelOnly ? overridden : dropRedundant(d.master, overridden, id);
+      const next = labelOnly ? overridden : dropRedundant(master, overridden, id);
       // Re-selecting the current value must not consume the next Undo.
       if (!deepEqual(label.overrides?.[id], next.overrides?.[id])) label = next;
     }

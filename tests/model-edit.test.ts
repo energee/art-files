@@ -759,3 +759,24 @@ describe("removeVariantIn detaches label bindings to the layers the version adds
     expect(removeVariantIn(d, "collab").label.enabledVariants).toEqual([v]);
   });
 });
+
+// Show and Lock carry no per-control reset. Toggling one back to the
+// master's own value is the reset: it leaves no override equal to the master
+// behind, in the label or in an enabled variant.
+describe("toggling Show or Lock back to the master's value", () => {
+  const doc = (m: Master): Doc => ({ master: m, label: { formatVersion: 3, masterId: m.id, enabledVariants: ["collab"], values: {} } });
+
+  it.each([["locked", true, false], ["enabled", false, true]] as const)("drops a variant's %s override", (key, variantValue, masterValue) => {
+    const base = patchLayer(lolevMaster(), "name", { [key]: masterValue });
+    const m = setLayerIn(base, "collab", "name", { [key]: variantValue });
+    const next = patchLayers(doc(m), [["name", { [key]: masterValue }]]);
+    expect(collab(next.master).layers.name ?? {}).not.toHaveProperty(key);
+    expect(next.label.overrides?.name ?? {}).not.toHaveProperty(key);
+  });
+
+  it("keeps a variant's override when the toggle does not land on the master's value", () => {
+    const m = setLayerIn(patchLayer(lolevMaster(), "name", { locked: false }), "collab", "name", { locked: true });
+    const next = patchLayers(doc(m), [["name", { locked: true }]]);
+    expect(collab(next.master).layers.name).toHaveProperty("locked", true);
+  });
+});

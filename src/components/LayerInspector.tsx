@@ -97,8 +97,8 @@ export function LayerInspector(props: {
   /** Dotted paths, relative to the layer ("x", "style.fill", "binding"), that
    *  a variant/label override currently wins on → a reset badge beside the
    *  control that writes that path. Show and Lock in the header carry only a
-   *  mixed mark, no badge: toggling either back to the value the master and
-   *  enabled variants give drops the label's override (patchLayers). */
+   *  mixed mark, no badge: toggling either back to the master's value drops
+   *  the label's override and an enabled variant's (patchLayers). */
   overridden: Overridden;
   /** Every edit is one minimal partial patch; the parent decides where it
    *  lands. See the file header for the two patches that need care. */
