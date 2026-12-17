@@ -174,8 +174,7 @@ export function LayerInspector(props: {
   // matches its offset too; a peer's own x/y would land elsewhere on it.
   const mixedMark = useCallback((paths: readonly string[], label: string) =>
     peers && isMixed(peers.layer, peers.others, paths) && (
-      <MixedMark label={label} onMatch={() => set(pickPaths(peers.layer, paths.flatMap((p) =>
-        p === "guideX" ? [p, "x"] : p === "guideY" ? [p, "y"] : [p])))} />
+      <MixedMark label={label} onMatch={() => set(pickPaths(peers.layer, withGuideOffsets(paths)))} />
     ), [peers, set]);
   const badge = useCallback((paths: readonly string[], label: string) => (
     <>
@@ -376,6 +375,12 @@ export function LayerInspector(props: {
 /** Beside a control the selected layers differ on (model/multiEdit.ts's
  *  isMixed): a click sets the shown value on all of them. Sits in the badge
  *  slot, so every control gets it without a prop of its own. */
+const GUIDE_OFFSET: Record<string, string> = { guideX: "x", guideY: "y" };
+/** `paths` plus the offset path of each guide among them. */
+function withGuideOffsets(paths: readonly string[]): string[] {
+  return paths.flatMap((p) => GUIDE_OFFSET[p] ? [p, GUIDE_OFFSET[p]] : [p]);
+}
+
 function MixedMark(props: { label: string; onMatch: () => void }) {
   const { t } = useTranslation();
   const title = t("Selected layers differ. Click to set {{label}} on all of them.", { label: t(props.label) });

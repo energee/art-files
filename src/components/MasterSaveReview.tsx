@@ -21,8 +21,7 @@ import type { TFunction } from "i18next";
 import { useMemo, useState } from "react";
 import { useTranslation } from "@/i18n";
 import type { MasterChange } from "@/model/edit";
-import { layerTarget } from "@/model/guideAnchor";
-import type { Layer } from "@/model/layers";
+import { guideValueTarget } from "@/model/guideAnchor";
 import { guideRelationshipText, type LengthUnit } from "@/rulers";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -44,7 +43,7 @@ const rowId = (c: MasterChange) =>
  *  reads as the inspector's guide row, not JSON with a custom line's id. */
 function val(v: unknown, path: string | undefined, unit: LengthUnit, t: TFunction): string {
   if (path === "guideX" || path === "guideY") {
-    const target = layerTarget({ [path]: v } as unknown as Layer, path === "guideX" ? "x" : "y");
+    const target = guideValueTarget(path, v);
     return target ? guideRelationshipText(target, unit, t) : "—";
   }
   return v === undefined || v === null ? "—"

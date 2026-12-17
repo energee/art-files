@@ -114,10 +114,14 @@ const GUIDE_LINE_NAMES = {
 /** A guide attachment in words, e.g. "X: Left edge to Center guide": the
  *  inspector's guide row and the Save Master review name it alike. */
 export function guideRelationshipText(target: GuideTarget, unit: LengthUnit, t: TFunction): string {
-  const guide = typeof target.line === "string" ? t(GUIDE_LINE_NAMES[target.line]) : t(
-    target.axis === "x" ? "Vertical guide at {{position}}" : "Horizontal guide at {{position}}",
-    { position: guidePositionLabel(target.axis, target.line.point + BLEED_SHIFT, unit) },
-  );
+  let guide: string;
+  if (typeof target.line === "string") guide = t(GUIDE_LINE_NAMES[target.line]);
+  else {
+    const position = guidePositionLabel(target.axis, target.line.point + BLEED_SHIFT, unit);
+    guide = target.axis === "x"
+      ? t("Vertical guide at {{position}}", { position })
+      : t("Horizontal guide at {{position}}", { position });
+  }
   return t("{{axis}}: {{edge}} to {{guide}}", {
     axis: target.axis.toUpperCase(), edge: t(GUIDE_EDGE_NAMES[target.edge]), guide,
   });

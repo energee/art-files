@@ -28,6 +28,12 @@ export function layerTarget(layer: Layer, axis: "x" | "y"): GuideTarget | undefi
     : { axis, ...guide };
 }
 
+/** The attachment a stored guideX / guideY value names, in either its
+ *  legacy string or its object form; undefined for none. */
+export function guideValueTarget(path: "guideX" | "guideY", value: unknown): GuideTarget | undefined {
+  return layerTarget({ [path]: value } as unknown as Layer, path === "guideX" ? "x" : "y");
+}
+
 /** Attach with no offset. A caller switching from a same-axis layer binding
  *  must also clear that binding; an opposite-axis binding stays untouched. */
 export function anchorPatch(target: GuideTarget): LayerPatch {

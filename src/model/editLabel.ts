@@ -13,7 +13,7 @@ import { fieldRefs } from "./format";
 import { without, type Doc, type Entry, type LayerPatch } from "./editRecords";
 import { clearEntry, isLabelOnly, leafPaths, patchLayer } from "./editLayers";
 import { enableBeneathVersion } from "./editVariants";
-import { layerTarget } from "./guideAnchor";
+import { guideValueTarget } from "./guideAnchor";
 import { t } from "@/i18n";
 
 // --- Label ------------------------------------------------------------------
@@ -136,8 +136,7 @@ export function patchLayers(doc: Doc, entries: [string, LayerPatch][]): Doc {
  *  ({ line: "left", edge: "left" }) are one attachment; compare what they
  *  place by, not how they are spelled. */
 function comparable(path: string, value: unknown): unknown {
-  if (path !== "guideX" && path !== "guideY") return value;
-  return layerTarget({ [path]: value } as unknown as Layer, path === "guideX" ? "x" : "y");
+  return path === "guideX" || path === "guideY" ? guideValueTarget(path, value) : value;
 }
 
 function dropRedundant(master: Master, label: LabelFile, id: string): LabelFile {
