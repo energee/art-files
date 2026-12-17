@@ -56,7 +56,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        # WebView2 never exposes CDP on the Server 2025 image (actions/runner-images#14738).
+        os: [ubuntu-24.04, windows-2022]
     steps:
       - uses: actions/checkout@v7
       # Same system packages release.yml installs for the Linux build.
