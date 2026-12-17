@@ -1747,3 +1747,9 @@ no status, no attempts, no delta.
 - evidence: npx tsc --noEmit clean; npm test 243 files / 2892 tests passed; npm run lint clean; npx knip@6.38.0 clean; node scripts/check-release.mjs origin/main passed.
 - ruling: user approved item 7 (name guides by line direction everywhere).
 - release: binary-impacting; Fixed bullet under Unreleased, no version bump.
+
+## 2026-12-17 release-0.1.126
+- status: done
+- delta: prepared Captiva 0.1.126 from d8b79afd, with the queued notes and synchronized desktop and npm versions. The two later review follow-ups are not part of this snapshot.
+- evidence: release/0.1.126 — npx tsc --noEmit, npm test (2935 passed), npm run lint, npx knip@6.38.0 and both release checks (origin/main and --release label-lab-v0.1.125) passed.
+- release: binary-impacting; publication requires separate merge approval.
