@@ -46,6 +46,7 @@ that section to the new version (see .agents/release-steward.md).
 - **Printer profiles with padding after the profile now import.** Files that other colour tools accept are no longer rejected, and the PDF embeds just the profile.
 - White-ink text you edit on the label stays white with only Gamut warning on, unless its colour is flagged.
 - **Smaller mask PDFs.** The separate mask no longer carries an unused copy of each image layer's artwork.
+- CMYK export handles large JPEG photos up to about 80 megapixels instead of failing at about 40.
 
 ## [0.1.125] - 2026-12-12
 

@@ -23,9 +23,13 @@ export async function convertRasterToCmyk(
   let samples: Uint8Array;
   if (source.kind === "jpg") {
     // Typed arrays work in the browser and the export worker without Buffer.
-    // Retain jpeg-js's resolution and memory limits for untrusted uploads.
-    // jpeg-js reads Adobe transform 0 as YCbCr unless told; browsers don't.
-    samples = decode(source.bytes, { useTArray: true, formatAsRGBA: false, ...(storedRgb && { colorTransform: false }) }).data;
+    // Keep jpeg-js's 100 MP resolution cap for untrusted uploads, but double
+    // its 512 MB memory budget, which stopped at about 40 MP while Original
+    // (no decode) still exported. jpeg-js reads Adobe transform 0 as YCbCr
+    // unless told; browsers don't.
+    samples = decode(source.bytes, {
+      useTArray: true, formatAsRGBA: false, maxMemoryUsageInMB: 1024, ...(storedRgb && { colorTransform: false }),
+    }).data;
   } else {
     samples = decodePDFRawStream(original).decode();
   }
