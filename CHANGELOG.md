@@ -4,10 +4,12 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
-## [0.1.127] - 2026-12-19
+## [Unreleased]
 
 ### Security
 - Captiva now allows WebAssembly compilation in preparation for Illustrator keyline export. JavaScript evaluation from text and remote scripts remain blocked.
+
+## [0.1.127] - 2026-12-19
 
 ### Added
 - **Layer shortcuts:** rename a layer with **⌘R**, hide or show the selection with **⇧⌘H**, and lock or unlock it with **⇧⌘L**. Use Ctrl instead of Command on Windows.

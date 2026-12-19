@@ -1991,8 +1991,17 @@ no status, no attempts, no delta.
 - delta: Integrated main 5fd7f4bd, retaining the bundled-font proof guard and CanvasKit lock entries. Raised stroke precision, released paths on failure and reset failed initialization.
 - evidence: feat/ai-export-runtime — 35 tests passed across ai-expand, ai-format-proof and tauri-capabilities. Production build, scoped ESLint, npm dependency tree and release metadata against origin/main passed.
 - release: binary-impacting; WebAssembly policy note under Unreleased, no bump. Draft pending exporter integration and Illustrator verification.
+
 ## 2026-12-19 release-0.1.127
 - status: prepared
 - delta: Captiva 0.1.127 from main 5fd7f4bd. Synchronized the npm, Cargo and Tauri versions and collected the queued release notes.
 - evidence: release/0.1.127 — 14 release and updater configuration tests passed, plus both release checks (origin/main and --release label-lab-v0.1.126).
 - release: binary-impacting; merging the release PR publishes automatically.
+
+## 2026-12-19 Illustrator outline pass and builder
+- finding: [correctness/high] #769, #597 tasks 3 and 4 — the proof rejected live keylines and embedded unused fonts.
+- status: done
+- attempts: 1/3
+- delta: The proof uses buildAiFile and includes an expanded text keyline. Each visible glyph and barcode bar has its own fill; the print writer retains the page boxes and White Ink without embedding fonts.
+- evidence: feat/ai-export-runtime on main 69a519f3 — 354 tests across 25 files, production build, scoped ESLint and release metadata passed. Collab off/on print, art and mask PDFs matched main byte-for-byte. Regenerated proof: pdffonts listed no fonts; pdfinfo showed 576 by 360 pt trim, 4.56 pt bleed; Ghostscript separated White Ink. Illustrator verification is still open.
+- release: binary-impacting; WebAssembly policy under Unreleased. No menu change or version bump.

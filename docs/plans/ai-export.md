@@ -1,8 +1,7 @@
 # Illustrator (.ai) export: outlined vectors, embedded rasters, White Ink
 
-Issue #597. Phase 1 plan plus the format proof (the issue's "First
-implementation gate"). Branch `feat/ai-export-plan`, worktree
-`.agents/worktrees/ai-export/`. No database changes, no schema migration.
+Issue #597. The format proof uses the outlined builder. Illustrator acceptance
+(Task 1) is still open; the application does not yet offer this export.
 
 ## What the print PDF draws today (src/pdf/build.ts, recorded at e45372b1)
 
@@ -34,11 +33,10 @@ attribute.
 
 Options:
 
-- **Chosen: PDF-compatible .ai.** The builder is
-  `buildPrintPdf(outlineItems(plan))`. A display-list pass replaces every text
-  item and every stroke with filled `paths` items. The unchanged print builder
-  then writes them, together with the existing spot, overprint, raster and
-  page-box code. There is no second renderer and no forked White Ink logic.
+- **Chosen: PDF-compatible .ai.** `buildAiFile` replaces every text item
+  and stroke with filled paths, then uses the combined print writer without
+  embedding fonts. Both formats share spot, overprint, raster and page-box
+  handling.
 - **Rejected: native AI private data.** It is undocumented and proprietary,
   and no licensable spec or library exists.
 - **Rejected: legacy PostScript AI (AI3 to AI8).** It is obsolete and has no
@@ -102,16 +100,15 @@ compilation only, not JavaScript eval.
 
 ## The format proof (done on this branch)
 
-- `scripts/ai-format-proof.ts` writes `proof/ai-format-proof.ai`
-  (about 95 KB, committed).
+- `scripts/ai-format-proof.ts` writes the committed `proof/ai-format-proof.ai`.
 - Regenerate it with `npx tsx scripts/ai-format-proof.ts`.
 - It plans real layers with the export measure (`pdfMeasureFace`) through
-  `planLayers`, outlines them, and calls the unchanged `buildPrintPdf`.
+  `planLayers` and calls `buildAiFile`.
 
 Contents:
 
-- Barlow Condensed Bold "office B8 AVATAR" at 44 pt, which exercises the
-  `f_f_i` ligature and the B/8/O/A counters.
+- Barlow Condensed Bold "office B8 AVATAR" at 44 pt with a black keyline
+  on White Ink, exercising the `f_f_i` ligature and the B/8/O/A counters.
 - A rotated Barlow run, "WAVE TOWER office".
 - A White Ink run, "WHITE INK 0O8", overlapping the process run.
 - The curved laurel SVG logo.
@@ -132,15 +129,9 @@ Contents:
 - The art raster embedded at 256x256 with Flate.
 - The uploaded mask embedded as a Separation image with an SMask.
 
-Ghostscript `tiffsep` shows the expected Black, Cyan and White Ink plates.
-
-**Proof limits, by design:**
-
-- Text and logo keylines are off. Glyph and curve dilation is Task 2. The
-  proof's outline pass throws on any live stroke rather than ship one.
-- `newDoc` still embeds the faces it is given as unreferenced subset fonts
-  (12 Font and 6 FontDescriptor objects in the proof). No page references
-  them. Removing them is Task 4.
+`tests/ai-build.test.ts` also checks for unreferenced font objects, the
+White Ink layer and the print page boxes. These checks cannot establish
+how Illustrator imports and saves the file.
 
 ## Open decisions (user)
 
@@ -199,7 +190,7 @@ task's gate is `npx tsc --noEmit` plus `npx vitest run <its test>`.
    print PDF's live stroke draws that band; overlaps union into one contour.
    Only w ≤ 0 (or NaN) and no paths return `[]`. Skia's round joins come out
    as conics; each becomes one cubic (under 0.03% of the radius off).
-3. **Outline pass.** Create `src/ai/outline.ts` with
+3. **Done. Outline pass.** `src/ai/outline.ts` exposes
    `outlineItems(items: readonly PlacedLayer[], font: FaceFont, dilate): Promise<PlacedLayer[]>`.
    It promotes the proof's pass. It is an exhaustive switch over
    `PlacedLayer["kind"]` that ends in `never`. It handles:
@@ -208,7 +199,7 @@ task's gate is `npx tsc --noEmit` plus `npx vitest run <its test>`.
    - the barcode halo (bars and digits);
    - rasters and pages, passed through.
 
-   The script then imports it instead of carrying its own copy.
+   The proof uses this pass through `buildAiFile`.
    Test: `tests/ai-outline.test.ts`.
    - Every output item is `paths`, `image` or `page`.
    - Stroke items come before fill items.
@@ -218,7 +209,7 @@ task's gate is `npx tsc --noEmit` plus `npx vitest run <its test>`.
    - Missing glyphs throw.
    Types: `PlacedLayer`, `PlacedPaths`, `FaceFont = (face: Face, family?: FontFamilyId) => Font`.
    Depends on: 2 (an injected `dilate` makes it testable with a stub first).
-4. **AI builder, with no embedded fonts.** In `src/pdf/build.ts`, add
+4. **Done. AI builder, with no embedded fonts.** `src/pdf/build.ts` exports
    `buildAiFile(items, assets): Promise<Uint8Array>`. It calls
    `outlineItems`, then the print path, with `newDoc` told not to embed faces.
    Use one parameter, not a new options type.
@@ -356,8 +347,8 @@ and OS for each check.
    Direct Select reaches individual glyph, laurel, QR-module and barcode-bar
    paths. The laurel's curves are smooth curves, not polylines.
 4. **Text objects.** Select → Object → All Text Objects selects nothing.
-5. **Strokes.** No object has a stroke. The QR's black keyline is a filled
-   compound path behind the gold modules.
+5. **Strokes.** No object has a stroke. The black keylines behind the
+   "office B8 AVATAR" glyphs and gold QR modules are filled paths.
 6. **Swatches and separations.**
    - The Swatches panel has exactly one spot swatch named `White Ink`.
    - The White Ink objects use it.

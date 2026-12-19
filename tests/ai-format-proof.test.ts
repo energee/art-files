@@ -15,8 +15,6 @@ it("draws no live type and no live strokes", async () => {
   expect(stream.match(/^f$/gm)?.length).toBeGreaterThan(10);
 });
 
-// newDoc still embeds the faces it is given, unreferenced; dropping them from
-// the AI build is plan Task 4. The page itself must name no font.
 it("references no font from the page", async () => {
   const doc = await PDFDocument.load(await buildAiFormatProof());
   const fonts = doc.getPage(0).node.Resources()?.lookupMaybe(PDFName.of("Font"), PDFDict);
