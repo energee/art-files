@@ -37,14 +37,15 @@ export interface PlacedText {
 }
 
 /** Vector art placed on the label: pre-scaled absolute path data (see
- *  parseLogo) translated to (x, y), top-left origin. Backends fill with the
- *  nonzero rule (pdf-lib's drawSvgPath and Path2D's default agree); a stroke
+ *  parseLogo) translated to (x, y), top-left origin. Authored paths use the
+ *  nonzero rule; only expanded Illustrator keylines use even-odd. A stroke
  *  paints every path before any fill so overlapping laurel branches keep
  *  clean edges. */
 export interface PlacedPaths {
   readonly kind: "paths";
   readonly id: string;
   readonly paths: readonly string[];
+  readonly fillRule?: "evenodd";
   readonly x: number;
   readonly y: number;
   readonly fill: Fill;

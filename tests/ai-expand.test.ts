@@ -1,7 +1,7 @@
 // ai-expand.test.ts — the AI export's stroke expansion (src/ai/expand.ts):
 // a keyline becomes the shape dilated by w (stroke 2w round ∪ fill), as one
 // filled, cubic-only outline. Geometry is checked by re-reading the output
-// with CanvasKit's nonzero fill, the rule the PDF builder draws paths with.
+// with the even-odd fill used by the PDF builder for expanded keylines.
 import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import CanvasKitInit, { type CanvasKit, type Path } from "canvaskit-wasm/full";
@@ -20,7 +20,7 @@ const glyph = (text: string) => outlineText(barlow, {
 let ck: CanvasKit;
 beforeAll(async () => { ck = await CanvasKitInit(); });
 
-/** Parse with the default (nonzero) fill rule; the caller deletes it. */
+/** Source contours are nonzero; the caller sets even-odd for the expansion. */
 const parse = (d: string): Path => {
   const p = ck.Path.MakeFromSVGString(d);
   if (!p) throw new Error(`unparseable: ${d.slice(0, 60)}`);
@@ -86,6 +86,7 @@ describe("dilate", () => {
     const [d] = glyph(ch);
     const [out] = await dilate([d], SHIPPED_W);
     const fill = parse(d), grown = parse(out);
+    grown.setFillType(ck.FillType.EvenOdd);
     const { l, t, r, b } = bounds(d);
     const step = 0.2, nx = Math.ceil((r - l) / step), ny = Math.ceil((b - t) / step);
     const inFill = (i: number, j: number) => fill.contains(l + i * step, t + j * step);
@@ -100,6 +101,16 @@ describe("dilate", () => {
     fill.delete(); grown.delete();
     expect(open[0] + open[1]).toBeGreaterThan(0);
     if (holes === 2) expect(Math.min(...open)).toBeGreaterThan(0);
+  });
+
+  it("does not leave a cavity when the keyline is wider than an i-dot", async () => {
+    const [d] = glyph("i");
+    const grown = parse((await dilate([d], 7.2))[0]);
+    grown.setFillType(ck.FillType.EvenOdd);
+    const { l, r, t } = bounds(d);
+    try {
+      for (let y = t - 7; y < t; y += 0.1) expect(grown.contains((l + r) / 2, y)).toBe(true);
+    } finally { grown.delete(); }
   });
 
   it("unions overlapping inputs into one outline", async () => {
@@ -163,12 +174,12 @@ describe("CanvasKit failure recovery", () => {
     expect(outline.isDeleted()).toBe(true);
   });
 
-  it("releases the winding path if serialization fails", async () => {
-    const winding = vi.spyOn(ck.Path.prototype, "makeAsWinding");
+  it("releases the union if reading its contours fails", async () => {
+    const unions = vi.spyOn(ck.Path, "MakeFromOp");
     vi.spyOn(ck.Path.prototype, "toCmds").mockImplementationOnce(() => {
       throw new Error("serialization failed");
     });
     await expect(expand([line], 1)).rejects.toThrow("serialization failed");
-    expect(winding.mock.results[0].value.isDeleted()).toBe(true);
+    expect(unions.mock.results[0].value.isDeleted()).toBe(true);
   });
 });

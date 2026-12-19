@@ -51,7 +51,7 @@ export async function outlineItems(items: readonly PlacedLayer[], font: FaceFont
     if (stroke && stroke.w > 0) {
       const paths = await expand(fill.paths, stroke.w);
       if (!paths.length) throw new Error(`${item.id}: could not outline the keyline.`);
-      out.push({ ...fill, paths, fill: stroke.fill, layer: stroke.layer });
+      out.push({ ...fill, paths, fillRule: "evenodd", fill: stroke.fill, layer: stroke.layer });
     }
     out.push(fill);
   }

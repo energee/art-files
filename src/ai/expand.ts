@@ -4,7 +4,7 @@
 // by w. `dilate` computes that outline as filled path data, so the .ai file
 // carries no live stroke. Skia PathOps (canvaskit-wasm/full, BSD-3) does the
 // geometry; its 8 MB wasm loads on the first call only, never with the app.
-import type { CanvasKit, Path } from "canvaskit-wasm";
+import type { CanvasKit, Path, PathBuilder } from "canvaskit-wasm";
 
 let kit: Promise<CanvasKit> | undefined;
 
@@ -68,26 +68,78 @@ function union(ck: CanvasKit, a: Path, b: Path): Path {
   return result;
 }
 
+/** The on-curve points, never the control handles. */
+function anchors(ck: CanvasKit, path: Path) {
+  const c = path.toCmds();
+  let n = 0;
+  for (let i = 0; i < c.length;) {
+    const verb = c[i++];
+    if (verb === ck.CLOSE_VERB) continue;
+    if (verb === ck.CUBIC_VERB) i += 4;
+    else if (verb === ck.QUAD_VERB || verb === ck.CONIC_VERB) i += 2;
+    c[n++] = c[i++];
+    c[n++] = c[i++];
+    if (verb === ck.CONIC_VERB) i++;
+  }
+  return c.subarray(0, n);
+}
+
+// Skia can fold a wide stroke back through a tiny contour (e.g. an i-dot).
+// No boundary belongs inside the radius of an on-curve point. Union only
+// discs that meet such a fold: the 0.01 pt inset excludes normal rounding
+// error and leaves the actual silhouette to the stroker.
+function bridge(ck: CanvasKit, fill: Path, outline: Path, w: number): Path | undefined {
+  const radius = w - 0.01;
+  if (radius <= 0) return;
+  const source = anchors(ck, fill), edge = anchors(ck, outline);
+  let builder: PathBuilder | undefined;
+  let discs: Path | undefined;
+  try {
+    for (let i = 0; i < source.length; i += 2) {
+      const x = source[i], y = source[i + 1];
+      for (let j = 0; j < edge.length; j += 2) {
+        const dx = edge[j] - x, dy = edge[j + 1] - y;
+        if (dx * dx + dy * dy >= radius * radius) continue;
+        builder ??= new ck.PathBuilder();
+        builder.addCircle(x, y, radius);
+        break;
+      }
+    }
+    if (!builder) return;
+    discs = builder.detach();
+    return union(ck, outline, discs);
+  } finally {
+    builder?.delete();
+    discs?.delete();
+  }
+}
+
 function expandPath(ck: CanvasKit, d: string, w: number): Path {
   const fill = ck.Path.MakeFromSVGString(d);
   if (!fill) throw new Error("dilate: unparseable SVG path data");
-  let stroke: Path | null = null;
+  let stroke: Path | null = null, outline: Path | undefined;
   try {
     stroke = fill.makeStroked({
       width: 2 * w, precision: STROKE_PRECISION,
       join: ck.StrokeJoin.Round, cap: ck.StrokeCap.Round,
     });
     if (!stroke) throw new Error("dilate: stroke expansion failed");
-    return union(ck, stroke, fill);
+    outline = union(ck, stroke, fill);
+    const repaired = bridge(ck, fill, outline, w);
+    if (repaired) return repaired;
+    const result = outline;
+    outline = undefined; // ownership transfers to the caller
+    return result;
   } finally {
     stroke?.delete();
+    outline?.delete();
     fill.delete();
   }
 }
 
 /**
  * The keyline outline of `paths` (SVG path data, nonzero fill) at keyline
- * width `w` pt: stroke(2w, round join and cap) ∪ fill, as one nonzero,
+ * width `w` pt: stroke(2w, round join and cap) ∪ fill, as one even-odd,
  * cubic-only path, so overlapping inputs leave no seam. An open centre-line
  * becomes its round-capped band, as the print PDF's live stroke draws it.
  * Draw it in the stroke colour, then the original fill on top. Returns []
@@ -98,7 +150,6 @@ export async function dilate(paths: readonly string[], w: number): Promise<strin
   const ck = await canvasKit();
   // Like drawSvgPath, fill each string independently before combining it.
   let all = expandPath(ck, paths[0], w);
-  let winding: Path | null = null;
   try {
     for (let i = 1; i < paths.length; i++) {
       const next = expandPath(ck, paths[i], w);
@@ -110,13 +161,11 @@ export async function dilate(paths: readonly string[], w: number): Promise<strin
         next.delete();
       }
     }
-    // PathOps answers even-odd; the PDF fills nonzero.
-    winding = all.makeAsWinding();
-    if (!winding) throw new Error("dilate: stroke expansion failed");
-    const d = cubicOnly(ck, winding);
+    // Keep PathOps' even-odd rule. makeAsWinding can orient a counter
+    // like its parent after unions (e.g. the o in the Lolev wordmark).
+    const d = cubicOnly(ck, all);
     return d ? [d] : [];
   } finally {
-    winding?.delete();
     all.delete();
   }
 }

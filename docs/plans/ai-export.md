@@ -184,8 +184,10 @@ task's gate is `npx tsc --noEmit` plus `npx vitest run <its test>`.
    - The output has no `Q`.
    Types: none new. Depends on: D1. Parallel with 3.
 
-   As built: all inputs union into one nonzero outline (`[]` or `[d]`), each
-   input string filled on its own as `drawSvgPath` draws it. Deviation: an
+   As built: all inputs union into one even-odd outline (`[]` or `[d]`), each
+   input string filled on its own as `drawSvgPath` draws it. Keeping the
+   PathOps fill rule preserves the o counter in the Lolev wordmark. Interior
+   discs bridge wide strokes that fold through tiny features. Deviation: an
    open centre-line returns its round-capped band, not `[]`, because the
    print PDF's live stroke draws that band; overlaps union into one contour.
    Only w ≤ 0 (or NaN) and no paths return `[]`. Skia's round joins come out
@@ -221,26 +223,41 @@ task's gate is `npx tsc --noEmit` plus `npx vitest run <its test>`.
    - `buildPrintPdf` and `buildArtPdf` bytes and the goldens are unchanged
      (`tests/pdf-print-build.test.ts`, `tests/print-geometry-goldens.test.ts`).
    Depends on: 3.
-5. **Rendered parity with the print PDF.** At 600 DPI, render each plate of
+5. **Done for builder output. Rendered parity with the print PDF.** At 600 DPI, render each plate of
    the AI and of the print PDF with pdftoppm and Ghostscript `tiffsep`, the
    same rasterizer for both. Compare the process plates and the White Ink
    plate separately. Any allowance is bounded to contour edges and stated per
    fixture; there is no blanket percentage. Include image-free and
    transparent-image controls.
    Test: `tests/ai-render-parity.test.ts`. Depends on: 4.
-6. **Machine-readable codes.** Decode the AI's 600 DPI render with zxing-wasm
+
+   Poppler renders process RGB with the White Ink layer off; Ghostscript
+   separates the original files. The raster/mask control is pixel-exact.
+   For the vector and Collab fixtures: 1 px on spot contours, 2 px on
+   process contours. Acute tips allow 5 px only with the opposite edge
+   within 1 px. Single-pixel seams require a local RGB transition (up to
+   80 levels) or, for a Black gap, matching clear stock in both RGB renders.
+   These compare the original builder outputs, not an Illustrator resave.
+6. **Implemented. Machine-readable codes.** Decode the AI's 600 DPI render with zxing-wasm
    (as `tests/qr-print-decode.test.ts` does) to the exact payload. Cover
    UPC-A, EAN-13, Code 128 and QR, upright and in all four quarter-turns,
    over light, dark and textured backgrounds.
    Test: `tests/ai-code-decode.test.ts`. Depends on: 4. Parallel with 5.
-7. **Raster inventory and effective PPI.** Add
+
+   The solid-background UPC-A, EAN-13 and Code 128 fixtures and 11 shipped
+   dots QR payloads decode in all 168 combinations. Separately, **16 of 36
+   halo-only checks remain unreadable** in both print and AI: all three
+   linear codes on dark, and UPC-A on texture, at every turn. The test
+   records these as print limitations, not successful decodes. No artwork
+   changes or implied physical scan approval.
+7. **Done. Raster inventory and effective PPI.** `src/ai/rasterInventory.ts` exposes
    `rasterInventory(items, assets): { asset: string; px: [w, h]; placedPt: [w, h]; ppi: [x, y]; embedded: true }[]`.
    PPI comes from the actual cover or contain placement, not metadata.
    Test: `tests/ai-raster-inventory.test.ts`. A 1200 px image over 4 in gives
    300 PPI, over 8 in gives 150 PPI, and a cover crop uses the real scale.
    Lossless: the decoded embed equals the source for the checkerboard and
    alpha-edge fixtures. Depends on: 4. Parallel with 5 and 6.
-8. **Regression matrix fixtures.** Add the issue's matrix rows as synthetic
+8. **Done. Regression matrix fixtures.** Add the issue's matrix rows as synthetic
    fixtures:
    - Poppins and Barlow; AVATAR, WAVE TOWER, office; accents; tracking;
      alignment and justify; mixed weights; White Ink runs; rotated text.

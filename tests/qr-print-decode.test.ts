@@ -14,14 +14,11 @@ import { createRequire } from "node:module";
 import { buildArtPdf } from "../src/pdf/build";
 import { lolevMaster, lolevQrUrl } from "./fixtures/lolevMaster";
 import { assets, lolevPlan } from "./fixtures";
+import { LOLEV_QR_NAMES } from "./fixtures/ai-codes";
 
 const require = createRequire(import.meta.url);
 const wasm = await openAsBlob(require.resolve("zxing-wasm/reader/zxing_reader.wasm"));
 prepareZXingModule({ overrides: { wasmBinary: await wasm.arrayBuffer() } });
-
-/** Ordinary beer names of every length the shipped layout takes. */
-const NAMES = ["Audit Labradorite", "Lupula", "Hazy", "Obsidian Stout", "Double Dry Hopped Citra",
-  "Golden Hour Lager", "Pils", "Kölsch", "Big Bad Barleywine Reserve", "Topaz IPA"];
 
 function rotate(data: Uint8ClampedArray, side: number) {
   const out = new Uint8ClampedArray(data.length);
@@ -66,7 +63,7 @@ it.each([0, 90])("decodes the printed dots QR at %s degrees (#295)", async (rota
 
 it("decodes the printed dots QR for every name in the corpus (#542)", async () => {
   const misses: string[] = [];
-  for (const name of NAMES) if (await printedQr(name, 0) !== lolevQrUrl(name)) misses.push(name);
+  for (const name of LOLEV_QR_NAMES) if (await printedQr(name, 0) !== lolevQrUrl(name)) misses.push(name);
   expect(misses).toEqual([]);
 }, 60_000);
 

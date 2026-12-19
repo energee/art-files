@@ -38,7 +38,8 @@ import {
   translate,
   type Color,
   type PDFObject,
-  type PDFOperator,
+  PDFOperator,
+  PDFOperatorNames,
   type PDFRef,
   type Rotation,
 } from "pdf-lib";
@@ -376,6 +377,16 @@ function placeXObject(page: PDFPage, tag: string, ref: PDFRef, x: number, y: num
   }));
 }
 
+/** pdf-lib emits a nonzero fill before restoring graphics state. Keep the
+ *  PathOps union's even-odd fill on both the process and spot passes. */
+function keylineOperators(d: string, x: number, y: number, color: Color) {
+  const ops = drawSvgPath(d, { x, y, color, scale: 1, borderWidth: 0, borderColor: undefined });
+  const fill = ops.length - 2;
+  if (ops[fill].toString() !== PDFOperatorNames.FillNonZero) throw new Error("Expected an SVG fill operator.");
+  ops[fill] = PDFOperator.of(PDFOperatorNames.FillEvenOdd);
+  return ops;
+}
+
 function drawItems(
   page: PDFPage,
   fonts: Fonts | undefined,
@@ -417,7 +428,10 @@ function drawItems(
         for (const d of r.paths)
           page.drawSvgPath(d, { ...at, color: sc, borderColor: sc, borderWidth: 2 * r.stroke.w });
       }
-      for (const d of r.paths) page.drawSvgPath(d, { ...at, color });
+      for (const d of r.paths) {
+        if (r.fillRule === "evenodd") page.pushOperators(...keylineOperators(d, at.x, at.y, color));
+        else page.drawSvgPath(d, { ...at, color });
+      }
     } else if (r.kind === "page") {
       // Page art covers the PAGE and must not move with the design: it is
       // drawn under the bleed shift the rest of the list sits in (see
@@ -691,7 +705,9 @@ function drawWhiteInk(
       paths(ds, 0, L.PAGE.h, maskTint(r.layer));
     } else if (r.kind === "paths") {
       if (r.stroke) paths(r.paths, r.x, y(r.y), maskTint(r.stroke.layer), r.stroke.w);
-      paths(r.paths, r.x, y(r.y), maskTint(r.layer));
+      if (r.fillRule === "evenodd") {
+        for (const d of r.paths) paint(keylineOperators(d, r.x, y(r.y), placeholder), maskTint(r.layer));
+      } else paths(r.paths, r.x, y(r.y), maskTint(r.layer));
     } else if (r.kind === "page") {
       if (!pageDrawsOn(r, "mask") || !mask) continue;
       withoutBleedShift(page, () => placeXObject(page, "WhiteMask", mask, r.x, y(r.y + r.h), r.w, r.h));

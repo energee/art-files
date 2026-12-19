@@ -2019,3 +2019,10 @@ no status, no attempts, no delta.
 - delta: Drop expired offers on download HTTP 404/410. Retry and manual checks revalidate the feed, show the replacement version and wait for confirmation. Moved update actions and progress to the top right.
 - evidence: fix/refresh-expired-update — 103 tests in nine files, TypeScript, scoped ESLint and release check against origin/main passed. Orca with simulated Tauri IPC showed the header at 1024px and exercised 404 → Try again → new offer → Install → Restart to finish. No native installer run.
 - release: binary-impacting; Changed and Fixed under Unreleased, no version bump.
+
+## 2026-12-19 Illustrator builder parity and inventory (#597, #769)
+- finding: [correctness/high] Expanded keylines closed the Lolev wordmark's o counter and left small gaps near the warning's i-dots.
+- status: fixed on feat/ai-export-runtime; Illustrator and physical scan gates open
+- delta: Preserve even-odd keylines, bridge folded interiors, and compare builder output with print on RGB, process plates and White Ink. Added raster PPI and decoded sample checks, shipped and synthetic fixtures, and a code matrix.
+- evidence: feat/ai-export-runtime on 83cdc22a — 192 tests across 17 files, production build, scoped ESLint and release metadata passed. All 168 backed linear and dots QR combinations decoded. Extra halo-only controls: 16 of 36 unreadable on both outputs (all linear symbols on dark, UPC-A on texture). No Illustrator resave verified.
+- release: binary-impacting; existing Illustrator preparation note under Unreleased, no version bump or app command.
