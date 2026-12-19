@@ -2005,3 +2005,17 @@ no status, no attempts, no delta.
 - delta: The proof uses buildAiFile and includes an expanded text keyline. Each visible glyph and barcode bar has its own fill; the print writer retains the page boxes and White Ink without embedding fonts.
 - evidence: feat/ai-export-runtime on main 69a519f3 — 354 tests across 25 files, production build, scoped ESLint and release metadata passed. Collab off/on print, art and mask PDFs matched main byte-for-byte. Regenerated proof: pdffonts listed no fonts; pdfinfo showed 576 by 360 pt trim, 4.56 pt bleed; Ghostscript separated White Ink. Illustrator verification is still open.
 - release: binary-impacting; WebAssembly policy under Unreleased. No menu change or version bump.
+## 2026-12-19 versioned updater URLs
+- finding: [correctness/high] Pending offers could point at downloads removed by the next Pages deployment. The 0.1.126 Apple Silicon Pages URL returned 404 after 0.1.127 went live.
+- status: fixed on fix/versioned-updater-urls
+- delta: Keep latest.json on Pages, but link downloads to the exact GitHub release that supplied the signatures.
+- evidence: fix/versioned-updater-urls on 69a519f3 — generated feeds for 0.1.126 and 0.1.127 matched all eight published archive URLs, SHA-256 digests and signature files. 22 targeted tests and the release check against origin/main passed.
+- release: feed generation only; no binary or version change. Already cached offers require a fresh check.
+
+## 2026-12-19 in-app updater recovery
+- finding: [correctness/med] DesktopUpdater kept missing download URLs for retries and hid pending actions among preview controls.
+- status: done
+- attempts: 1/3
+- delta: Drop expired offers on download HTTP 404/410. Retry and manual checks revalidate the feed, show the replacement version and wait for confirmation. Moved update actions and progress to the top right.
+- evidence: fix/refresh-expired-update — 103 tests in nine files, TypeScript, scoped ESLint and release check against origin/main passed. Orca with simulated Tauri IPC showed the header at 1024px and exercised 404 → Try again → new offer → Install → Restart to finish. No native installer run.
+- release: binary-impacting; Changed and Fixed under Unreleased, no version bump.

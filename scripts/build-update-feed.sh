@@ -15,7 +15,9 @@ set -euo pipefail
 
 site=$1
 tag=$2
-base=https://energ.ee/art-files
+# Pages replaces its files on each deploy. An open app can hold an older
+# offer, so pin each download to the release that supplied its signature.
+base="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
 
 # Bare keys only: the updater tries `<os>-<arch>-<bundle>` and then falls back
 # to `<os>-<arch>`.
