@@ -52,7 +52,7 @@ export function QrDestination({ id, link, value, rows, error, onChange, onTabOut
   // the user types. Blur reveals the normalized base. Undo wins over a draft.
   const [draft, setDraft] = useState<string>();
   const input = generated && draft !== undefined && `${draft}/` === link.prefix ? draft : link.prefix;
-  const destination = <>{link.prefix}<strong className="text-primary">{suffix}</strong></>;
+  const destination = <>{link.prefix}<strong className="text-primary-text">{suffix}</strong></>;
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <span id={`${id}-mode`} className="text-xs font-medium">{t("QR destination")}</span>
