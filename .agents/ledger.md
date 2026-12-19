@@ -2013,3 +2013,9 @@ no status, no attempts, no delta.
 - delta: Drop expired offers on download HTTP 404/410. Retry and manual checks revalidate the feed, show the replacement version and wait for confirmation. Moved update actions and progress to the top right.
 - evidence: fix/refresh-expired-update — 103 tests in nine files, TypeScript, scoped ESLint and release check against origin/main passed. Orca with simulated Tauri IPC showed the header at 1024px and exercised 404 → Try again → new offer → Install → Restart to finish. No native installer run.
 - release: binary-impacting; Changed and Fixed under Unreleased, no version bump.
+
+## 2026-12-19 release-0.1.128
+- status: done
+- delta: Captiva 0.1.128 from main a8bbb639, including the updater and QR destination editor.
+- evidence: fix/qr-destination-editor at 21f99cc9 — 10 QR and semantic colour tests, scoped ESLint, Orca preview and PR checks passed after correcting the slug contrast. release/0.1.128 — 14 release and updater configuration tests passed, plus release checks against origin/main and --release label-lab-v0.1.127.
+- release: 0.1.128 patch release requested; synchronized npm, Cargo and Tauri versions and dated the queued notes.
