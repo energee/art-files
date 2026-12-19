@@ -8,6 +8,7 @@ that section to the new version (see .agents/release-steward.md).
 
 ### Changed
 - **Rendered and Can** start preparing when you hover or focus either control. Rendered opens without loading the can model. Switch back from Label or Mask within 30 seconds to reuse an unchanged preview.
+- If you regularly use **Rendered or Can**, Captiva prepares your last 3D view locally while the editor is idle. Smaller previews can show the artwork first and sharpen it after the first frame or when you zoom. Print exports are unchanged.
 
 ### Fixed
 - Detaching or deleting a guide after a label fails to load now reports the failure instead of saying it is still loading. The guide and its layers stay unchanged until loading succeeds.

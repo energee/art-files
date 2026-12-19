@@ -1808,3 +1808,11 @@ no status, no attempts, no delta.
 - delta: Integrated main through 8de45d13 and kept preview preparation under Unreleased rather than in the published 0.1.126 notes.
 - evidence: perf/preview-shaders — 95 targeted tests across 14 files, TypeScript, scoped ESLint and release check against origin/main passed.
 - release: binary-impacting PR; no additional version bump.
+
+## 2026-12-19 preview-idle integration
+- finding: [integration/high] PR #862 conflicted with #861 after the 0.1.126 release.
+- status: done
+- attempts: 1/3
+- delta: Integrated perf/preview-shaders through 105a2142 and kept idle preparation and progressive detail under Unreleased.
+- evidence: perf/preview-idle — 139 targeted tests across 17 files passed (can-model rerun with the worktree-local Three.js dependency), plus TypeScript, scoped ESLint and release check against origin/perf/preview-shaders.
+- release: binary-impacting PR; preserved the released notes and version.
