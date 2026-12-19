@@ -1657,6 +1657,15 @@ no status, no attempts, no delta.
 - evidence: energee/edit-label-text-in — 206 tests across 16 suites, scoped ESLint, production build and release metadata against origin/main passed. Orca production preview with default_cmyk.icc showed magenta over saturated green and blue, unchanged mid-grey with proof off, proofed mid-grey with both toggles on and unchanged mask pixels. Switching warnings off restored proof-only colours; disabling both restored original pixels.
 - release: binary-impacting; queued preview gamut warning under Unreleased, no version bump.
 
+## 2026-12-17 Rendered and Can first entry
+
+- finding: [UX/med] src/three/canScene.ts — opening a 3D preview paid for runtime model and lighting conversion, CPU mask readback, and a second artwork program for the hidden reverse.
+- status: done
+- attempts: 1/3
+- delta: prepare on intent, reuse a completed scene for 30 seconds, bake the geometry and studio lighting, classify foil on the GPU and trim corners in the shader. Compile only the visible subject, overlapping uploads. Draw the artwork once: the reverse is stock on a sheet and inside the aluminum on a wrap.
+- evidence: perf/preview-shaders on 4f63cacf. Native WKWebView compared the last change against double-sided artwork across 30 matte/foil views (flat through full bend, rear, seam, single can and pack). One fewer program each; draw calls 3 → 2, 4 → 3 and 16 → 12 respectively. Front-on flat matched exactly. All channel deltas over 8/255 were within two pixels of reference edges. No GL errors. Driver cache not reset; no first-ever latency claim.
+- verification: 236 tests across 28 suites, build, lint, Knip, can bake check, native studio/foil parity and release check against origin/main passed. Orca showed Starter in Rendered, Can and four-pack after returning via Mask.
+- release: binary-impacting; Changed under Unreleased, no version bump.
 ## 2026-12-17 review-color-findings
 - finding: [correctness/high] src/printerGamut.ts:112, src/pdf/cmyk.ts:28, src/components/ColorField.tsx:211, :225 — review of #858/#860: neutral HEX vectors flagged out of gamut; CMYK PDF ignored embedded iCCP/APP2 profiles and APP14 transform 0; a HEX/CMYK switch on a multi-selection wrote the shown layer's colour to every peer and turned strokes on; a typed cmyk(...) dropped focus to <body>.
 - status: done
@@ -1773,3 +1782,11 @@ no status, no attempts, no delta.
 - delta: prepared Captiva 0.1.126 from d8b79afd, with the queued notes and synchronized desktop and npm versions. The two later review follow-ups are not part of this snapshot.
 - evidence: release/0.1.126 — npx tsc --noEmit, npm test (2935 passed), npm run lint, npx knip@6.38.0 and both release checks (origin/main and --release label-lab-v0.1.125) passed.
 - release: binary-impacting; publication requires separate merge approval.
+
+## 2026-12-18 preview-shaders integration
+- finding: [integration/high] PR #861 conflicted with main after 0.1.126 shipped.
+- status: done
+- attempts: 1/3
+- delta: Integrated main through 8de45d13 and kept preview preparation under Unreleased rather than in the published 0.1.126 notes.
+- evidence: perf/preview-shaders — 95 targeted tests across 14 files, TypeScript, scoped ESLint and release check against origin/main passed.
+- release: binary-impacting PR; no additional version bump.

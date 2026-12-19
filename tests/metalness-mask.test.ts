@@ -1,66 +1,47 @@
-// metalness-mask.test.ts — the white-ink plate's per-pixel foil classifier
-// (issue #396 moved it off the main thread into a worker): bright grey page
-// pixels become foil (255), any ink becomes matte (0), alpha is opaque, and
-// the async derive falls back to running inline where Worker is unavailable,
-// pairs worker replies with their requests, and rejects if the worker fails.
-import { afterEach, expect, it, vi } from "vitest";
-import { classifyMetalness, deriveMetalnessPixels, type MaskJob } from "../src/three/metalnessMask";
+// @vitest-environment happy-dom
+import { expect, it, vi } from "vitest";
+import { buildLabelTextures } from "../src/three/labelTextures";
+import type { PlacedLayer } from "../src/planLayers";
+import type { PlacedBarcode } from "../src/plan";
+import { setBleed, liveGeometry } from "../src/layout";
 
-const px = (...rgb: number[][]) => new Uint8ClampedArray(rgb.flatMap((c) => [...c, 255]));
+vi.mock("../src/canvas/draw", () => ({ drawPlate: vi.fn() }));
+vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as never);
+const page = { kind: "page", role: "mask", asset: "mask", id: "mask", x: 0, y: 0, w: 200, h: 50 } as const;
+const paths = { kind: "paths", id: "logo", layer: "white", fill: "#fff", paths: ["M0 0L1 1"], stroke: null, x: 0, y: 0 } as const;
+const code: PlacedBarcode = {
+  kind: "barcode", id: "code", S: 1, stroke: "none", fill: "#000", fillLayer: "white", strokeLayer: "metallic",
+  textSize: 12, rotated: false, geo: { bars: [{ x: 1, yTop: 2, w: 3, h: 8 }], mod: 1, bottom: 10, digits: [] }, digits: [], footprint: [],
+};
+const mask = (item: PlacedLayer) => buildLabelTextures([item], {}, "serif", null).mask;
 
-it("maps bare page to foil and any ink to matte, in place", () => {
-  const d = px([255, 255, 255], [200, 200, 205], [0, 0, 255], [30, 30, 30], [250, 120, 120]);
-  classifyMetalness(d);
-  expect(Array.from(d)).toEqual([
-    255, 255, 255, 255, 255, 255, 255, 255,
-    0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
-  ]);
+it("omits the mask only for a flood with no visible knockouts", () => {
+  expect(mask(paths)).toBeNull();
+  expect(mask(code)).toBeNull();
+  expect(mask({ ...code, stroke: "#000", S: 0 })).toBeNull();
+  expect(mask({ ...code, stroke: "#000" })).not.toBeNull();
+  expect(mask({ ...code, fillLayer: "metallic" })).not.toBeNull();
+  expect(mask({ ...paths, stroke: { fill: "#fff", layer: "metallic", w: 1 } })).not.toBeNull();
+  expect(mask({ ...paths, layer: "metallic" })).not.toBeNull();
 });
 
-it("derives without a Worker (inline fallback) and returns the same pixels", async () => {
-  const out = await deriveMetalnessPixels(px([255, 255, 255], [0, 0, 0]));
-  expect(Array.from(out)).toEqual([255, 255, 255, 255, 0, 0, 0, 255]);
+it("distinguishes unavailable, replaced and background-only page bitmaps", () => {
+  expect(mask(page)).toBeNull();
+  const first = { images: { mask: {} as ImageBitmap } };
+  const prior = buildLabelTextures([page], first, "serif", null);
+  expect(prior.mask).not.toBeNull();
+  expect(buildLabelTextures([page], { images: { mask: {} as ImageBitmap } }, "serif", prior).mask).not.toBe(prior.mask);
+  expect(buildLabelTextures([{ ...page, role: "background" }], first, "serif", prior).mask).toBeNull();
 });
 
-// A fake Worker that runs the real classifier on postMessage (or fails, to
-// stand in for a worker that won't load), so the request/response plumbing is
-// exercised without a browser. Each test re-imports the module so its cached
-// worker starts fresh.
-function stubWorker(fail: boolean) {
-  const made: FakeWorker[] = [];
-  class FakeWorker {
-    onmessage: ((e: { data: MaskJob }) => void) | null = null;
-    onerror: ((e: { message: string }) => void) | null = null;
-    terminated = false;
-    constructor() { made.push(this); }
-    postMessage(job: MaskJob) {
-      queueMicrotask(() => {
-        if (fail) { this.onerror?.({ message: "boom" }); return; }
-        classifyMetalness(job.pixels);
-        this.onmessage?.({ data: job });
-      });
-    }
-    terminate() { this.terminated = true; }
+it("invalidates the mask when bleed shifts even with unchanged geometry", () => {
+  const plan = [{ ...paths, layer: "metallic" as const }];
+  const prior = buildLabelTextures(plan, {}, "serif", null);
+  const bleed = liveGeometry().bleedIn;
+  try {
+    setBleed(bleed + 0.01);
+    expect(buildLabelTextures(plan, {}, "serif", prior).mask).not.toBe(prior.mask);
+  } finally {
+    setBleed(bleed);
   }
-  vi.stubGlobal("Worker", FakeWorker);
-  return made;
-}
-
-afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
-
-it("matches each worker reply to its own request", async () => {
-  stubWorker(false);
-  const { deriveMetalnessPixels: derive } = await import("../src/three/metalnessMask");
-  const [a, b] = await Promise.all([derive(px([255, 255, 255])), derive(px([0, 0, 0]))]);
-  expect(Array.from(a)).toEqual([255, 255, 255, 255]);
-  expect(Array.from(b)).toEqual([0, 0, 0, 255]);
-});
-
-it("rejects instead of hanging when the worker fails, and starts a fresh one next time", async () => {
-  const made = stubWorker(true);
-  const { deriveMetalnessPixels: derive } = await import("../src/three/metalnessMask");
-  await expect(derive(px([255, 255, 255]))).rejects.toThrow(/foil-mask worker failed: boom/);
-  expect(made[0].terminated).toBe(true);
-  await expect(derive(px([255, 255, 255]))).rejects.toThrow();
-  expect(made).toHaveLength(2);
 });

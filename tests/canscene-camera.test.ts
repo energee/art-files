@@ -23,8 +23,8 @@ vi.mock("three", async (importOriginal) => {
   }
   return { ...actual, WebGLRenderer };
 });
-vi.mock("three/addons/loaders/GLTFLoader.js", () => ({ GLTFLoader: class { load() {} } }));
-vi.mock("three/addons/loaders/HDRLoader.js", () => ({ HDRLoader: class { load() {} } }));
+vi.mock("../src/three/canModel", () => ({ loadCanGeometry: () => new Promise(() => {}) }));
+vi.mock("../src/three/studioEnvironment", () => ({ loadStudioEnvironment: () => new Promise(() => {}) }));
 import { CanScene } from "../src/three/canScene";
 
 type CameraScene = {

@@ -6,6 +6,9 @@ that section to the new version (see .agents/release-steward.md).
 
 ## [Unreleased]
 
+### Changed
+- **Rendered and Can** start preparing when you hover or focus either control. Rendered opens without loading the can model. Switch back from Label or Mask within 30 seconds to reuse an unchanged preview.
+
 ### Fixed
 - Detaching or deleting a guide after a label fails to load now reports the failure instead of saying it is still loading. The guide and its layers stay unchanged until loading succeeds.
 - **Numbers on the label accept a decimal comma.** `5,8` saves and prints as typed; arrow steps keep its comma and precision and respect the limits.
