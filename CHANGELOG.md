@@ -4,11 +4,11 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
-## [Unreleased]
+## [0.1.128] - 2026-12-19
 
 ### Changed
 - **Update available**, download progress and **Restart to finish** now appear at the top right of the window.
-- **QR destination** now separates fixed links from links generated from a text field. Check the generated URL, see when a field is empty, and open the link before printing.
+- **QR destination** now separates fixed links from links generated from a text field. Preview the URL, see when it uses placeholder text, and open the link before printing.
 
 ### Fixed
 - If an update download link expires, **Try again** checks for a fresh link without making you quit and reopen Captiva.
