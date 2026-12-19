@@ -84,6 +84,10 @@ export const Position = memo(function Position(props: Ctx & {
       onChange={(v) => set({ y: v })}
     />
   );
+  const compact = props.floating;
+  const actionSize = compact ? "icon-lg" : "sm";
+  const actionClass = compact ? "size-[30px] touch:size-tap" : "min-w-fit flex-1";
+  const actionLabel = (label: string) => <span className={compact ? "sr-only" : undefined}>{label}</span>;
   const xBadge = showX && badge(["guideX", "anchor"], t("Horizontal guide"));
   const yBadge = showY && badge(["guideY", "vAnchor"], t("Vertical guide"));
   // Image layers are the one kind no backend rotates: raster art places as
@@ -94,23 +98,22 @@ export const Position = memo(function Position(props: Ctx & {
     <div className="group/reset flex flex-1 items-center gap-1.5 [&>span:empty]:hidden">
       <BadgeSlot badge={badge(["rotation"], t("Rotation"))} />
       <Toggle
-        size="sm" variant="format" className="min-w-fit flex-1 border border-input"
+        size={compact ? "icon" : "sm"} variant="format" className={cn("border border-input", actionClass)}
         pressed={layer.rotation === 90}
         onPressedChange={(on) => set({ rotation: on ? 90 : 0 })}
         aria-label={t("Rotate 90°")}
         title={t("Rotate 90° counter-clockwise (reads bottom to top)")}
       >
-        <RotateCcw data-icon="inline-start" aria-hidden="true" /> {t("Rotate 90°")}
+        <RotateCcw aria-hidden="true" /> {actionLabel(t("Rotate 90°"))}
       </Toggle>
     </div>
   );
-  // Binding remains a separate action, not another guide or rotation icon.
   const bind = !binding && !props.multi && (
     <DropdownMenu>
       <DropdownMenuTrigger render={
-        <Button variant="outline" size="sm" className="min-w-fit flex-1" aria-label={t("Bind to layer…")}
+        <Button variant="outline" size={actionSize} className={actionClass} aria-label={t("Bind to layer…")} title={t("Bind to layer…")}
           disabled={!props.onBind || others.length === 0}>
-          <Link2 data-icon="inline-start" aria-hidden="true" /> {t("Bind to layer…")}
+          <Link2 aria-hidden="true" /> {actionLabel(t("Bind to layer…"))}
         </Button>
       } />
       <DropdownMenuContent align="start">
@@ -133,16 +136,20 @@ export const Position = memo(function Position(props: Ctx & {
   return (
     <div className="flex flex-col gap-2">
       {!props.floating && <Heading>{t("Position")}</Heading>}
-      {pair(xField, yField)}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <div className="group/reset flex flex-1 items-center gap-1.5 [&>span:empty]:hidden">
-          <Button size="sm" className="min-w-fit flex-1" disabled={!props.onPickGuide} onClick={props.onPickGuide}>
-            <Anchor data-icon="inline-start" aria-hidden="true" /> {t("Anchor to guide")}
-          </Button>
-          <BadgeSlot badge={<>{!xTarget && xBadge}{!yTarget && yBadge}</>} />
+      <div className={compact ? "flex flex-wrap items-center gap-2" : "contents"}>
+        <div className={compact ? "min-w-0 flex-1 basis-72 touch:basis-full" : "contents"}>
+          {pair(xField, yField)}
         </div>
-        {rotation}
-        {bind}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="group/reset flex flex-1 items-center gap-1.5 [&>span:empty]:hidden">
+            <Button size={actionSize} className={actionClass} title={t("Anchor to guide")} disabled={!props.onPickGuide} onClick={props.onPickGuide}>
+              <Anchor aria-hidden="true" /> {actionLabel(t("Anchor to guide"))}
+            </Button>
+            <BadgeSlot badge={<>{!xTarget && xBadge}{!yTarget && yBadge}</>} />
+          </div>
+          {rotation}
+          {bind}
+        </div>
       </div>
       {showX && xTarget && <GuideRelationship target={xTarget} unit={props.unit} badge={xBadge}
         offset={layer.x} onResetOffset={() => set({ x: 0 })} onDetach={props.onDetachGuide} />}
@@ -226,7 +233,7 @@ type TextProps = Ctx & { layer: TextLayer; fontFamily?: string };
 
 /** Typography's rows around CharacterHeight, the one row that follows the
  *  text being typed: it stays out of the memoized halves so they can skip. */
-export function TextGeometry(props: TextProps) {
+export function TextGeometry(props: TextProps & { showHeadingScale: boolean }) {
   const { layer, set } = props;
   const setSize = useCallback((size: number) => set({ size }), [set]);
   return (
@@ -422,7 +429,7 @@ const TextFace = memo(function TextFace(props: TextProps) {
   );
 }, ignoringContentAndPlacement);
 
-const TextSetting = memo(function TextSetting(props: TextProps) {
+const TextSetting = memo(function TextSetting(props: TextProps & { showHeadingScale: boolean }) {
   const { layer, set, badge } = props;
   const { t } = useTranslation();
   const { aligns } = useInspectorOptions();
@@ -447,26 +454,26 @@ const TextSetting = memo(function TextSetting(props: TextProps) {
         />
       </FieldPair>
       <FieldPair>
-        <ScrubField badge={badge(["headerScale"], t("Header scale"))}
-          id={`${id}-header-scale`} label={t("Heading scale")} unit="×"
-          value={layer.headerScale ?? 1} min={0.5} max={4} step={0.01} dragStep={0.05}
-          onChange={(headerScale) => set({ headerScale })}
-        />
         <ScrubField badge={badge(["style.letterSpacing"], t("Letter Spacing"))}
           id={`${id}-tracking`} label={t("Letter spacing")} unit="pt"
           unitTitle={t("Letter spacing is always points")}
           value={layer.style.letterSpacing ?? 0} min={-2} max={20} step={0.01} dragStep={0.1}
           onChange={(letterSpacing) => set({ style: { letterSpacing } })}
         />
+        {/* Display only: keep the typed case for references such as {name|slug}. */}
+        <SwitchRow
+          label={t("Uppercase")} checked={uppercaseOf(layer)}
+          badge={badge(["style.uppercase", "uppercase"], t("Uppercase"))}
+          onChange={(uppercase) => set({ style: { uppercase } })}
+        />
       </FieldPair>
-      {/* A display transform, not an edit: the stored text keeps its
-          typed case, which is what lets the QR's {name|slug} still read
-          it. Legacy masters author it one level up, hence uppercaseOf. */}
-      <SwitchRow
-        label={t("Uppercase")} checked={uppercaseOf(layer)}
-        badge={badge(["style.uppercase", "uppercase"], t("Uppercase"))}
-        onChange={(uppercase) => set({ style: { uppercase } })}
-      />
+      {props.showHeadingScale && (
+        <ScrubField badge={badge(["headerScale"], t("Header scale"))}
+          id={`${id}-header-scale`} label={t("Heading scale")} unit="×"
+          value={layer.headerScale ?? 1} min={0.5} max={4} step={0.01} dragStep={0.05}
+          onChange={(headerScale) => set({ headerScale })}
+        />
+      )}
     </>
   );
 }, ignoringContentAndPlacement);

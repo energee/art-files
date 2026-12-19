@@ -291,6 +291,8 @@ it("captions the fill field by input kind", async () => {
     await act(async () => { document.getElementById("abv-content")!.click(); });
     expect(caption("abv")).toBe("Number");
     await selectLayer("styleLine");
+    expect(document.querySelector("input#styleLine-content")).toBeNull();
+    await act(async () => { document.getElementById("styleLine-content")!.click(); });
     expect(caption("styleLine")).toBe("Text");
   });
 });

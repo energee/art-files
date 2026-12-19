@@ -3,11 +3,10 @@
 // field positioned over the layer's drawn glyphs at label metrics, with its
 // Header/Bold/White-ink pill portaled to <body>. Split out of
 // PreviewCompare.tsx (#433), which owns when a session opens and closes.
-import { useEffect, useLayoutEffect, useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { Check, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { LiveView } from "@/useZoomPan";
 import { useTranslation } from "@/i18n";
 import { facesOf } from "@/planLayers";
 import type { LayerBox } from "@/hittestLayers";
@@ -19,7 +18,6 @@ import type { Style } from "@/types";
 import { FACE_WEIGHT } from "@/fonts";
 import { tabOutKey, TextToolbarButtons, useTextField, type LinePaint } from "./TextEditor";
 import { corner, cqh, inkOf, textStroke } from "./previewOverlay";
-import { paneBounds, toolbarPosition } from "./inspectorPlacement";
 import { QuickTypeFields } from "./InspectorQuickTools";
 import type { Patch } from "./LayerInspectorControls";
 import type { CanvasAssets } from "@/canvas/draw";
@@ -41,12 +39,6 @@ function paintFor(faces: { base: Face; bold: Face }, st: Style, proof?: CanvasAs
   };
 }
 
-/** Geometry captured at open. Inspector edits have no pointer position. */
-export interface RichStart {
-  point?: { x: number; y: number };
-  sheet: HTMLDivElement;
-  box: LayerBox;
-}
 
 /** The IN-PLACE session for a rich text layer: the same rich-lines engine as
  *  the sidebar field (useTextField), but the contenteditable sits over the
@@ -64,7 +56,7 @@ export function InPlaceRichField(props: {
   onEditType?: (patch: Patch) => void;
   /** The layer's drawn box, label-space points, BLEED_SHIFT applied. */
   box: LayerBox;
-  start: RichStart;
+  point?: { x: number; y: number };
   onTabOut: () => boolean;
   onApply: (lines: TextLine[]) => void;
   onUppercase: (uppercase: boolean) => void;
@@ -74,12 +66,10 @@ export function InPlaceRichField(props: {
    *  as "inside the session" (see PreviewCompare's pointerdown capture effect). */
   fieldRef: React.RefObject<HTMLDivElement | null>;
   toolbarRef: React.RefObject<HTMLDivElement | null>;
-  liveView?: LiveView;
   onOpenProperties?: () => void;
 }) {
   const { t } = useTranslation();
-  const { layer, fontCss, box, start, onApply, onClose, fieldRef, toolbarRef } = props;
-  const { point } = start;
+  const { layer, fontCss, box, point, onApply, onClose, fieldRef, toolbarRef } = props;
   const size = layer.size;
   const leading = (layer.leading ?? 1.2) * size;
   const faces = facesOf(layer);
@@ -101,33 +91,6 @@ export function InPlaceRichField(props: {
       if (rootRef.current?.isConnected && !toolbarRef.current?.contains(document.activeElement)) restoreSelection();
     });
   };
-
-  useLayoutEffect(() => {
-    const pill = toolbarRef.current!;
-    const pane = start.sheet.closest<HTMLElement>('[data-slot="preview-pane"]');
-    const position = () => {
-      const bounds = paneBounds(pane);
-      pill.style.maxWidth = `${bounds.right - bounds.left}px`;
-      const { width, height } = pill.getBoundingClientRect();
-      const { left, top } = toolbarPosition(start.sheet.getBoundingClientRect(), start.box, bounds, width, height);
-      pill.style.left = `${left}px`;
-      pill.style.top = `${top}px`;
-    };
-    position();
-    const observer = new ResizeObserver(position);
-    observer.observe(pane ?? start.sheet.parentElement!);
-    observer.observe(start.sheet);
-    observer.observe(pill);
-    const unsubscribe = props.liveView?.subscribe(position);
-    window.visualViewport?.addEventListener("resize", position);
-    window.visualViewport?.addEventListener("scroll", position);
-    return () => {
-      observer.disconnect();
-      unsubscribe?.();
-      window.visualViewport?.removeEventListener("resize", position);
-      window.visualViewport?.removeEventListener("scroll", position);
-    };
-  }, [start, toolbarRef, props.liveView]);
 
   // The hook has seeded the DOM. Let the browser resolve wrapped rows,
   // inline runs, zoom and rotation rather than measuring the text again.

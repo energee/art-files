@@ -262,7 +262,8 @@ export function LayerInspector(props: {
   // Keep the fields mounted across layout switches so half-typed drafts survive.
   const body = (
     <div hidden={!showBody} className={cn("space-y-1 px-4 py-3", floating &&
-      "pointer-events-auto min-h-0 max-h-[50dvh] w-[min(340px,var(--inspector-max-width,90vw))] self-end overflow-y-auto overscroll-contain rounded-xl border bg-popover shadow-lg")}>
+      "pointer-events-auto min-h-0 max-h-[50dvh] w-[min(340px,var(--inspector-max-width,90vw))] self-end overflow-y-auto overscroll-contain rounded-xl border bg-popover shadow-lg",
+      floating && position && "w-[min(400px,var(--inspector-max-width,90vw))] px-3 py-1.5")}>
       <div id={`${layer.id}-actions`} role="group" aria-label={t("Layer actions")}
         hidden={!properties} className="flex items-center gap-2 touch:flex-wrap">
         {!floating && editButton}
@@ -334,7 +335,8 @@ export function LayerInspector(props: {
       {maskControls && layer.kind === "image" && <PrintMaskControls layer={layer} {...ctx} />}
       {hasGeometry && (
         <div id={`${layer.id}-properties`} hidden={!properties} className={cn(floating && "mt-2 border-t pt-2")}>
-          {layer.kind === "text" && <TextGeometry layer={layer} fontFamily={props.fontFamily} {...ctx} />}
+          {layer.kind === "text" && <TextGeometry layer={layer} fontFamily={props.fontFamily} {...ctx}
+            showHeadingScale={multi || layer.headerScale !== undefined || overridden(["headerScale"]) || layer.lines.some((line) => line.header)} />}
           {layer.kind === "image" && <ImageGeometry layer={layer} rasterArt={props.rasterArt && !hasMaskPeer} {...ctx} />}
           {layer.kind === "barcode" && <BarcodeGeometry layer={layer} {...ctx} />}
           {layer.kind === "qr" && <QrGeometry layer={layer} {...ctx} />}

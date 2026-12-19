@@ -25,6 +25,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { CaseUpper, Bold, Heading as HeaderIcon } from "lucide-react";
 import { PlateStack } from "./icons";
+import { useChoiceList } from "./useChoiceList";
 import type { Style } from "@/types";
 import type { Choice, Symbology, TextLine } from "@/model/layers";
 import { validateLayerInput } from "@/model/fields";
@@ -670,41 +671,26 @@ export function ChoiceBox(props: {
   describedBy?: string;
   className?: string;
 }) {
-  const { t } = useTranslation();
   const { id, value, choices, onCommit, placeholder, invalid, describedBy } = props;
   const [draft, setDraft] = useState<string | null>(null);
-  const [active, setActive] = useState(-1);
   const typed = draft ?? value;
-  const open = draft !== null;
-
-  // Filtering starts when you TYPE, not when you focus: opening a field that
-  // is already filled must show the whole list, not narrow it to the one
-  // entry already in the box.
-  const needle = draft !== null && draft !== value ? draft.trim().toLowerCase() : "";
-  const shown = needle
-    ? choices.filter((c) => `${c.title ?? ""} ${c.value}`.toLowerCase().includes(needle))
-    : choices;
-  // A typed value nobody offers is itself an option — the picker never blocks.
-  const novel = !!typed.trim() && !choices.some((c) => c.value === typed.trim());
-
-  const commit = (text: string) => {
+  // Show every option on focus, even when the field already has a value.
+  const picker = useChoiceList(id, draft === null ? undefined : choices, typed, typed !== value, commit);
+  function close() {
     setDraft(null);
-    setActive(-1);
+    picker.reset();
+  }
+  function commit(text: string) {
+    close();
     onCommit(text);
-  };
+  }
 
   return (
     <div className="relative flex-1">
       <Input
         id={id}
         className={cn("h-7 text-xs", props.className)}
-        role="combobox"
-        aria-expanded={open}
-        aria-autocomplete="list"
-        // Focus never leaves the input, so these two are how a screen reader
-        // finds the list and hears the highlighted option.
-        aria-controls={open ? `${id}-list` : undefined}
-        aria-activedescendant={open && active >= 0 ? `${id}-opt-${active}` : undefined}
+        {...picker.input}
         value={typed}
         placeholder={placeholder}
         aria-invalid={invalid || undefined}
@@ -715,64 +701,29 @@ export function ChoiceBox(props: {
         // out. Escape has already cleared the draft, so it still cancels.
         onBlur={() => {
           if (draft !== null && draft !== value) onCommit(draft.trim());
-          setDraft(null);
-          setActive(-1);
+          close();
         }}
-        onChange={(e) => { setDraft(e.target.value); setActive(-1); }}
+        onChange={(e) => { setDraft(e.target.value); picker.reset(); }}
         onKeyDown={(e) => {
-          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          if (e.nativeEvent.isComposing || picker.onKeyDown(e)) return;
+          if (e.key === "Enter") {
             e.preventDefault();
-            const n = shown.length + (novel ? 1 : 0);
-            if (!n) return;
-            setActive((i) => {
-              if (i < 0) return e.key === "ArrowDown" ? 0 : n - 1;
-              return (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
-            });
-          } else if (e.key === "Enter") {
-            e.preventDefault();
-            commit(active >= 0 && active < shown.length ? shown[active].value : typed.trim());
+            commit(typed.trim());
           } else if (e.key === "Escape") {
             e.preventDefault();
-            setDraft(null);
-            setActive(-1);
+            close();
           } else if (e.key === "Tab") {
             // Tab leaves the box, and may go to another layer's field
             // (onTabOut), which removes this box with no blur: keep what was
             // typed and close the list here, as the blur would.
             if (draft !== null && draft !== value) onCommit(draft.trim());
-            setDraft(null);
-            setActive(-1);
+            close();
           }
         }} />
-      {open && (shown.length > 0 || novel) && (
-        // Named by the field's own caption: callers give their Label `${id}-label`.
-        <ul id={`${id}-list`} role="listbox" aria-labelledby={`${id}-label`}
-          className="absolute z-50 mt-1 max-h-48 w-full overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-md group-data-[side=floating]/inspector:static">
-          {shown.map((c, i) => (
-            <li key={c.value} id={`${id}-opt-${i}`} role="option" data-choice aria-selected={i === active}
-              // The press is cancelled so the field keeps focus (the list closes
-              // on blur); the click commits, so a finger that scrolls the list
-              // commits nothing. Both press events are cancelled: engines differ
-              // on which one moves focus.
-              onPointerDown={(e) => e.preventDefault()}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => commit(c.value)}
-              className={cn("cursor-default rounded-sm px-2 py-1 text-xs touch:flex touch:min-h-tap touch:items-center",
-                i === active ? "bg-accent" : "hover:bg-accent")}>
-              {c.title ?? c.value}
-            </li>
-          ))}
-          {novel && (
-            <li key="__novel" id={`${id}-opt-${shown.length}`} role="option" data-novel aria-selected={active === shown.length}
-              onPointerDown={(e) => e.preventDefault()}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => commit(typed.trim())}
-              className={cn("cursor-default rounded-sm px-2 py-1 text-xs text-muted-foreground touch:flex touch:min-h-tap touch:items-center",
-                active === shown.length ? "bg-accent" : "hover:bg-accent")}>
-              {t("Use “{{value}}”", { value: typed.trim() })}
-            </li>
-          )}
-        </ul>
+      {picker.list && (
+        <div className="absolute z-50 mt-1 w-full group-data-[side=floating]/inspector:static">
+          {picker.list}
+        </div>
       )}
     </div>
   );

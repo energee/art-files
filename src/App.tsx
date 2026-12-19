@@ -98,7 +98,7 @@ import { LayerList } from "@/components/LayerList";
 import { createLayerHover } from "@/components/layerHover";
 import { useStableCallback } from "@/useStableCallback";
 import { LayerInspector, type InspectorSection } from "@/components/LayerInspector";
-import { ChoiceBox, TextEditor, tabOutKey, usesRichText } from "@/components/TextEditor";
+import { ChoiceBox, TextEditor, tabOutKey } from "@/components/TextEditor";
 import { FileDrop } from "@/components/FileDrop";
 import { MasterPicker, type LibraryEntry } from "@/components/MasterPicker";
 import { AssetDropOverlay } from "@/components/AssetDropOverlay";
@@ -2355,11 +2355,10 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  list, while the key listener dispatches off `key`. A ⌘ key here fires
    *  even inside a text field, so never bind one a field needs (A/C/V/X/Z). */
   const twoD = viewMode === "2d";
-  // Plain fields still need the inspector, notably Style's suggestions.
-  // Only the rich text toolbar replaces it while typing.
+  // The on-label toolbar or suggestions take the floating inspector's place.
   const editingLayer = editSession ? rowById.get(editSession)?.layer : undefined;
-  const richEditing = editingLayer?.kind === "text" && usesRichText(editingLayer);
-  const inspectorHidden = !!picker || (!phone && (transforming || panning || richEditing));
+  const inlineTools = editingLayer?.kind === "text" && !editingLayer.input;
+  const inspectorHidden = !!picker || (!phone && (transforming || panning || inlineTools));
   const inspectorBox = useMemo(() => {
     if (phone || !twoD || !drawBoxes || !selected.length || inspectorHidden) return;
     const layers = previewLayers.filter((l) => selected.includes(l.id));
@@ -3158,7 +3157,7 @@ export const DocumentEditor = memo(function DocumentEditor({
                   if (box) patch(inspected.layer.id, bindingPatch(inspected.layer, to, side, box));
                 }}
                 onEditText={twoD && rowDraws(inspected) && inspected.layer.kind === "text"
-                  && inspected.layer.input !== "code" && !inspected.layer.choices?.length
+                  && (!inspected.layer.input || (inspected.layer.input === "number" && !inspected.layer.choices?.length))
                   ? () => !!previewPane.current && !!previewRef.current?.editText(
                     inspected.layer.id, previewPane.current.getBoundingClientRect())
                   : undefined}

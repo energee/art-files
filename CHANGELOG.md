@@ -17,7 +17,9 @@ that section to the new version (see .agents/release-steward.md).
 - **Gamut warning** in the preview toolbar highlights out-of-gamut artwork in magenta, with or without Proof colors. The highlights never print.
 
 ### Changed
-- **Layer properties** pairs text settings and image dimensions side by side. **Position** groups Anchor, Rotate and Bind in one row when space allows.
+- Edit **Style** directly on the label with **T** or a double-click. Type to filter suggestions, pick one with the arrow keys and Enter, or keep your own wording.
+- Suggestions put your most frequent picks first, breaking ties by the most recent pick. This order stays on your device and doesn't change the master.
+- **Layer properties** pairs related settings and hides unused heading scale on plain text. **Position** puts X, Y, Anchor, Rotate and Bind on one line when space allows.
 - **Rendered** lights the label from the front and slightly below. Tilt the label or turn **Lighting** in the single-can and four-pack previews to see highlights move across metallic details.
 - **Document recovery** now shows each filename and recovery time in a compact, centered dialog. Press Enter to restore, choose Later to keep the copies for next launch, or confirm before discarding them.
 - **Icons drawn for label printing.** The Metallic mask row, metallic fill and stroke controls, and white ink toggle share a stacked-plate icon. The larger metallic controls use a solid icon when on and a dimmed one when off, without a gray box. The Background row and the one-can and four-pack buttons have their own icons, and every icon is drawn with a lighter line.

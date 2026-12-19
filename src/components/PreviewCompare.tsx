@@ -36,7 +36,8 @@ import {
   BLEED, BLEED_STROKE, cornerRadius, dieRadius, GROUP_PAD, HANDLES, pageBox, pagePointOf,
   SEL_PAD, snapColor, type SnapLines,
 } from "./previewOverlay";
-import { InPlaceRichField, type RichStart } from "./InPlaceRichField";
+import { InPlaceRichField } from "./InPlaceRichField";
+import { paneBounds, toolbarPosition } from "./inspectorPlacement";
 import { InPlacePlainField } from "./InPlacePlainField";
 import { usesRichText } from "./TextEditor";
 import { useSheetPress } from "./useSheetPress";
@@ -269,7 +270,7 @@ export const PreviewCompare = forwardRef<
   // it IN PLACE over the artwork. Every keystroke goes straight to the
   // document (see onEditText's doc), so the drawn render is the feedback.
   const [editing, setEditing] = useState<string | null>(null);
-  const [richStart, setRichStart] = useState<RichStart>();
+  const [start, setStart] = useState<{ point?: { x: number; y: number }; box: LayerBox }>();
   // The open session's click-away boundary.
   const sessionRef = useRef<HTMLDivElement>(null);
   // The pill portals to <body>, so click-away must ask it separately.
@@ -293,10 +294,8 @@ export const PreviewCompare = forwardRef<
         || r.left + (b.x + b.w) * sx > Math.min(from.right, r.right)
         || r.top + (b.y + b.h) * sy > Math.min(from.bottom, r.bottom)) return false;
     }
-    if (usesRichText(layer)) {
-      const point = "clientX" in from ? { x: from.clientX, y: from.clientY } : undefined;
-      setRichStart({ point, sheet, box: b });
-    }
+    const point = "clientX" in from ? { x: from.clientX, y: from.clientY } : undefined;
+    setStart({ point, box: b });
     hover?.set(null);
     setEditing(id);
     return true;
@@ -387,6 +386,37 @@ export const PreviewCompare = forwardRef<
   );
   const found = editing ? layers.find((l) => l.id === editing) : undefined;
   const editLayer = found && editLayerOf(found);
+
+  // Both the formatting pill and the choice list live outside the clipped,
+  // zoomed sheet. Anchor them to the opening box so typing won't shift them.
+  useLayoutEffect(() => {
+    const tools = toolbarRef.current;
+    const sheet = pageElement.current;
+    if (!editing || !tools || !sheet || !start) return;
+    const pane = sheet.closest<HTMLElement>('[data-slot="preview-pane"]');
+    const position = () => {
+      const bounds = paneBounds(pane);
+      tools.style.maxWidth = `${bounds.right - bounds.left}px`;
+      const { width, height } = tools.getBoundingClientRect();
+      const { left, top } = toolbarPosition(sheet.getBoundingClientRect(), start.box, bounds, width, height);
+      tools.style.left = `${left}px`;
+      tools.style.top = `${top}px`;
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(pane ?? sheet.parentElement!);
+    observer.observe(sheet);
+    observer.observe(tools);
+    const unsubscribe = liveView?.subscribe(position);
+    window.visualViewport?.addEventListener("resize", position);
+    window.visualViewport?.addEventListener("scroll", position);
+    return () => {
+      observer.disconnect();
+      unsubscribe?.();
+      window.visualViewport?.removeEventListener("resize", position);
+      window.visualViewport?.removeEventListener("scroll", position);
+    };
+  }, [editing, start, liveView]);
   const hovered = useHoveredLayer(hover);
   const hoverBox = hovered && !transforming && !selected.includes(hovered) && hovered !== editing
     ? boxesById.get(hovered) : undefined;
@@ -586,7 +616,7 @@ export const PreviewCompare = forwardRef<
                 edited.current = true;
               })}
               box={b}
-              start={richStart!}
+              point={start?.point}
               onTabOut={tabOut}
               onApply={apply}
               onUppercase={(uppercase) => {
@@ -596,7 +626,6 @@ export const PreviewCompare = forwardRef<
               onClose={close}
               fieldRef={sessionRef}
               toolbarRef={toolbarRef}
-              liveView={liveView}
               onOpenProperties={onOpenProperties}
             />
           );
@@ -609,6 +638,7 @@ export const PreviewCompare = forwardRef<
             proof={canvasRender.drawAssets.proof}
             box={b}
             measure={canvasRender.m}
+            toolbarRef={toolbarRef}
             onTabOut={tabOut}
             onApply={apply}
             onClose={close}

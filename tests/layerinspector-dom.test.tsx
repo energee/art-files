@@ -437,6 +437,18 @@ describe("LayerInspector geometry follows the kind", () => {
     expect(onChange).toHaveBeenLastCalledWith({ style: { uppercase: true } });
   });
 
+  it("tracks heading changes without losing access to a saved scale on plain text", () => {
+    render(text());
+    expect($("#name-header-scale")).toBeNull();
+    const { onChange } = render(text({ lines: [{ text: "Hazy", ...STYLE, header: true }] }));
+    type($("#name-header-scale")!, "1.5");
+    expect(onChange).toHaveBeenLastCalledWith({ headerScale: 1.5 });
+    render(text({ headerScale: 1.5 }));
+    expect(($("#name-header-scale") as HTMLInputElement).value).toBe("1.5");
+    render(text());
+    expect($("#name-header-scale")).toBeNull();
+  });
+
   it("after blur a field shows exactly the number it applied (#135)", () => {
     // #135: the field kept "1e2" on screen after applying 100. NumberField
     // now owns the text: it rejects what doesn't parse and reformats on blur.

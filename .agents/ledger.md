@@ -1768,3 +1768,27 @@ no status, no attempts, no delta.
 - delta: Paired text and image settings, moved coordinates inline and grouped Position actions, keeping touch fields stacked.
 - evidence: feat/label-gamut-preview — 501 tests across 20 files, typecheck, scoped ESLint and release check against de0ff62 passed. Orca measured the Name inspector including toolbar at 269→221 px for properties and 185→122 px for Position. Changed and reset wrap width and line spacing.
 - release: binary-impacting; queued under Unreleased, no version bump.
+
+## 2026-12-18 single-line-position
+- finding: [UX/low] src/components/LayerInspectorSections.tsx — Position used two rows and plain text showed unused heading scale.
+- status: done
+- attempts: 1/3
+- delta: Put desktop coordinates and labeled icon actions on one line where space permits. Paired letter spacing with uppercase and kept heading scale available for headings, saved values, overrides and multi-selection.
+- evidence: feat/label-gamut-preview — 280 tests across 12 files, typecheck, scoped ESLint and release check against de0ff62 passed. Orca on 5338 showed one Position row, opened Bind and measured the Name inspector including toolbar at 93 px for Position and 201 px for properties.
+- release: binary-impacting; updated Unreleased, no version bump.
+
+## 2026-12-18 on-label-style-suggestions
+- finding: [UX/low] src/components/InPlacePlainField.tsx — Style needed a separate inspector input for suggestions.
+- status: done
+- attempts: 1/3
+- delta: Shared the suggestion list and keyboard handling across the inspector and on-label text editor. The list uses the inline toolbar's placement and session boundaries.
+- evidence: feat/label-gamut-preview — 262 tests across 12 files, typecheck, scoped ESLint and release check against de0ff62 passed. Orca on 5338 verified filtering, arrow/Enter and pointer selection, custom Rye Saison learned and undone in one step, and inspector pickers in Rendered and Can.
+- release: binary-impacting; queued under Unreleased, no version bump.
+
+## 2026-12-18 rank-choice-suggestions
+- finding: [UX/low] src/components/useChoiceList.tsx — frequently chosen suggestions stayed in template order.
+- status: done
+- attempts: 1/3
+- delta: Remember explicit picks per field locally, rank by frequency then recency, retain original order for unpicked options.
+- evidence: feat/label-gamut-preview — 263 tests across 12 files, typecheck, scoped ESLint and release check against de0ff62 passed. Orca verified pointer and keyboard picks, the 2:1 order, a 2:2 recency tie, filtering in Rendered and persisted counts in another tab on an isolated origin.
+- release: binary-impacting; queued under Unreleased, no version bump.
