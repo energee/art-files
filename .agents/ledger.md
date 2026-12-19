@@ -2004,3 +2004,10 @@ no status, no attempts, no delta.
 - delta: Added explicit modes, base and source controls, empty-field feedback and a clickable resolved preview. Only web URLs can open externally. No change to QR encoding or existing templates.
 - evidence: fix/qr-destination-editor on eebef38f — 271 tests in nine files, TypeScript, scoped ESLint, offline locked Cargo check and release metadata against origin/main passed. Orca verified a new QR, mode switch, path joining and keyboard source selection. Native external browser launch not exercised.
 - release: binary-impacting; Changed under Unreleased, no version bump.
+## 2026-12-19 in-app updater recovery
+- finding: [correctness/med] DesktopUpdater kept missing download URLs for retries and hid pending actions among preview controls.
+- status: done
+- attempts: 1/3
+- delta: Drop expired offers on download HTTP 404/410. Retry and manual checks revalidate the feed, show the replacement version and wait for confirmation. Moved update actions and progress to the top right.
+- evidence: fix/refresh-expired-update — 103 tests in nine files, TypeScript, scoped ESLint and release check against origin/main passed. Orca with simulated Tauri IPC showed the header at 1024px and exercised 404 → Try again → new offer → Install → Restart to finish. No native installer run.
+- release: binary-impacting; Changed and Fixed under Unreleased, no version bump.

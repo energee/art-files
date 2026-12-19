@@ -311,6 +311,35 @@ it("keeps failed installs discoverable, and Try again retries the install itself
   } finally { await act(async () => root.unmount()); host.remove(); bar.remove(); }
 });
 
+it.each(["404 Not Found", "410 Gone"])("refreshes expired downloads (%s) without relaunching", async (status) => {
+  mocks.invoke.mockResolvedValue(true);
+  const expired = { version: "0.2.0", currentVersion: "0.1.0", close: vi.fn(async () => {}),
+    downloadAndInstall: vi.fn().mockRejectedValue(`\`Download request failed with status: ${status}\``) };
+  const fresh = { ...expired, version: "0.2.1", close: vi.fn(async () => {}), downloadAndInstall: vi.fn(async () => {}) };
+  mocks.check.mockResolvedValueOnce(expired).mockResolvedValueOnce(fresh);
+  const host = document.body.appendChild(document.createElement("div"));
+  const bar = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const render = (request: number) => root.render(<DesktopUpdater checkRequest={request} statusHost={bar} />);
+  const button = (text: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === text)!;
+  try {
+    await act(async () => render(0));
+    await act(async () => render(1));
+    await act(async () => button("Install").click());
+    expect(document.body.textContent).toContain("This download has expired");
+    expect(expired.close).toHaveBeenCalledOnce();
+    if (status === "404 Not Found") await act(async () => button("Try again").click());
+    else await act(async () => render(2));
+    expect(document.body.textContent).toContain("0.1.0 → 0.2.1");
+    expect(fresh.downloadAndInstall).not.toHaveBeenCalled();
+    await act(async () => button("Install").click());
+    expect(expired.downloadAndInstall).toHaveBeenCalledOnce();
+    expect(fresh.downloadAndInstall).toHaveBeenCalledOnce();
+    expect(bar.textContent).toContain("Restart to finish · 0.2.1");
+    expect(mocks.invoke).not.toHaveBeenCalledWith("relaunch_app");
+  } finally { await act(async () => root.unmount()); host.remove(); bar.remove(); }
+});
+
 it("logs a failed automatic check without opening the dialog or marking the status bar", async () => {
   vi.useFakeTimers();
   mocks.invoke.mockResolvedValue(true);
