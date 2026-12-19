@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { ExternalLink } from "lucide-react";
+import { parseRuns } from "@/description";
 import { useTranslation } from "@/i18n";
 import { errMsg } from "@/lib/utils";
 import { formatLink } from "@/model/format";
@@ -12,14 +13,22 @@ import { Label } from "./ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
 
-// Only join paths. A query, fragment or non-web payload can intentionally
-// place the field directly after a delimiter, e.g. ?beer={name|slug}.
 function webLink(value: string) {
-  return /^https?:\/\//i.test(value) && URL.canParse(value);
+  if (!/^https?:\/\//i.test(value)) return false;
+  try {
+    // Older WKWebView versions lack URL.canParse.
+    new URL(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
+// Only join ordinary path segments. Keep explicit separators (beer-, id=),
+// query values and fragments directly adjacent to the field.
 function baseUrl(value: string) {
-  return webLink(value) && !value.endsWith("/") && !/[?#]/.test(value) ? `${value}/` : value;
+  if (/[?#]/.test(value) || !/[\p{L}\p{N}\]]$/u.test(value)) return value;
+  return webLink(value) ? `${value}/` : value;
 }
 
 export function QrDestination({ id, link, value, rows, error, onChange, onTabOut }: {
@@ -38,7 +47,7 @@ export function QrDestination({ id, link, value, rows, error, onChange, onTabOut
   const lastSource = useRef(link.id);
   const generated = !!link.id;
   const suffix = value.slice(link.prefix.length);
-  const blank = source && !source.layer.lines.some((line) => line.text.trim());
+  const blank = source && !source.layer.lines.some((line) => parseRuns(line).some((run) => run.text.trim()));
   // Store the separator immediately, but don't move the caret past it as
   // the user types. Blur reveals the normalized base. Undo wins over a draft.
   const [draft, setDraft] = useState<string>();
@@ -102,8 +111,9 @@ export function QrDestination({ id, link, value, rows, error, onChange, onTabOut
                 .catch((err: unknown) => notify.error(t("Could not open {{name}}: {{error}}", { name: value, error: errMsg(err) })));
             }}>{destination}<ExternalLink className="ml-1 inline size-3" aria-hidden="true" /></a> : destination}
         </div>
-        {source && <p>{blank ? t("{{name}} is empty.", { name: source.label })
-          : t("Updates automatically when {{name}} changes.", { name: source.label })}</p>}
+        {source && <p>{!blank ? t("Updates automatically when {{name}} changes.", { name: source.label })
+          : suffix ? t("{{name}} is empty. The QR uses the placeholder “{{slug}}”.", { name: source.label, slug: suffix })
+          : t("{{name}} is empty.", { name: source.label })}</p>}
       </div>}
     </div>
   );

@@ -571,6 +571,7 @@ const en = {
   "Missing field": "Missing field",
   "Add a text layer to generate a URL.": "Add a text layer to generate a URL.",
   "{{name}} is empty.": "{{name}} is empty.",
+  "{{name}} is empty. The QR uses the placeholder “{{slug}}”.": "{{name}} is empty. The QR uses the placeholder “{{slug}}”.",
   "Updates automatically when {{name}} changes.": "Updates automatically when {{name}} changes.",
   "Code": "Code",
   "Value": "Value",

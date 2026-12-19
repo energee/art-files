@@ -62,7 +62,7 @@ it("names the feeding text layer by its layer name, not its id", () => {
 });
 
 it("distinguishes a placeholder from a filled source and previews the resolved destination", async () => {
-  expect(document.body.textContent).toContain("Name is empty.");
+  expect(document.body.textContent).toContain("Name is empty. The QR uses the placeholder “name”.");
   expect(preview()?.href).toBe("https://lolev.beer/beer/name");
   await act(async () => { trigger().click(); });
   const brand = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
@@ -87,8 +87,28 @@ it("joins paths once, leaves query values intact and never links non-web payload
   expect(preview()?.href).toBe("https://example.com/products/name");
   await type("https://example.com/products/");
   expect(preview()?.href).toBe("https://example.com/products/name");
+  await type("https://example.com/beer-");
+  expect(preview()?.href).toBe("https://example.com/beer-name");
+  await type("https://example.com/beer_");
+  expect(preview()?.href).toBe("https://example.com/beer_name");
+  await type("https://example.com/#beer");
+  expect(preview()?.href).toBe("https://example.com/#beername");
   await type("https://example.com/?beer=");
   expect(preview()?.href).toBe("https://example.com/?beer=name");
   await type("file:///tmp/");
   expect(preview()).toBeNull();
+});
+
+it("previews valid links without URL.canParse and leaves malformed links inactive", async () => {
+  const NativeURL = URL;
+  vi.stubGlobal("URL", class extends NativeURL {});
+  Object.defineProperty(URL, "canParse", { value: undefined });
+  try {
+    await type("https://example.com/shop");
+    expect(preview()?.href).toBe("https://example.com/shop/name");
+    await type("https://bad host/beer");
+    expect(preview()).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

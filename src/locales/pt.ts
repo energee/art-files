@@ -572,6 +572,7 @@ const pt: Record<keyof typeof en, string> = {
   "Missing field": "Campo ausente",
   "Add a text layer to generate a URL.": "Adicione uma camada de texto para gerar uma URL.",
   "{{name}} is empty.": "O campo “{{name}}” está vazio.",
+  "{{name}} is empty. The QR uses the placeholder “{{slug}}”.": "O campo “{{name}}” está vazio. O QR usa o texto provisório “{{slug}}”.",
   "Updates automatically when {{name}} changes.": "Atualiza automaticamente quando “{{name}}” muda.",
   "Code": "Código",
   "Value": "Valor",
