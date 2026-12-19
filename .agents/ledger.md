@@ -1983,3 +1983,9 @@ no status, no attempts, no delta.
 - delta: Open Style through Edit in the save and close suites to exercise the inspector fallback with the preview unavailable.
 - evidence: feat/label-gamut-preview on main b01a41d6 — 112 tests across both files, TypeScript, scoped ESLint and release check against origin/main passed.
 - release: test-only correction; no additional release note or bump.
+
+## 2026-12-19 release-0.1.127
+- status: prepared
+- delta: Captiva 0.1.127 from main 5fd7f4bd. Synchronized the npm, Cargo and Tauri versions and collected the queued release notes.
+- evidence: release/0.1.127 — 14 release and updater configuration tests passed, plus both release checks (origin/main and --release label-lab-v0.1.126).
+- release: binary-impacting; merging the release PR publishes automatically.
