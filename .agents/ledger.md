@@ -1983,3 +1983,11 @@ no status, no attempts, no delta.
 - delta: Open Style through Edit in the save and close suites to exercise the inspector fallback with the preview unavailable.
 - evidence: feat/label-gamut-preview on main b01a41d6 — 112 tests across both files, TypeScript, scoped ESLint and release check against origin/main passed.
 - release: test-only correction; no additional release note or bump.
+
+## 2026-12-19 Illustrator keyline review
+- finding: [correctness/high] #769 — default curve precision missed the print tolerance, failed expansions leaked native paths, and a rejected initialization blocked retries.
+- status: done
+- attempts: 1/3
+- delta: Integrated main 5fd7f4bd, retaining the bundled-font proof guard and CanvasKit lock entries. Raised stroke precision, released paths on failure and reset failed initialization.
+- evidence: feat/ai-export-runtime — 35 tests passed across ai-expand, ai-format-proof and tauri-capabilities. Production build, scoped ESLint, npm dependency tree and release metadata against origin/main passed.
+- release: binary-impacting; WebAssembly policy note under Unreleased, no bump. Draft pending exporter integration and Illustrator verification.

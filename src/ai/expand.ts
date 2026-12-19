@@ -17,7 +17,10 @@ function canvasKit(): Promise<CanvasKit> {
     if (globalThis.process?.versions?.node) return init();
     const { default: wasm } = await import("canvaskit-wasm/bin/full/canvaskit.wasm?url");
     return init({ locateFile: () => wasm });
-  })();
+  })().catch((error) => {
+    kit = undefined;
+    throw error;
+  });
   return kit;
 }
 
@@ -55,6 +58,33 @@ function cubicOnly(ck: CanvasKit, path: Path): string {
   return out.join("");
 }
 
+// Skia's curve tolerance is 1 / (4 * precision) in path units (points).
+// Leave room within 0.01 pt for rounding when writing the cubic outline.
+const STROKE_PRECISION = 32;
+
+function union(ck: CanvasKit, a: Path, b: Path): Path {
+  const result = ck.Path.MakeFromOp(a, b, ck.PathOp.Union);
+  if (!result) throw new Error("dilate: stroke expansion failed");
+  return result;
+}
+
+function expandPath(ck: CanvasKit, d: string, w: number): Path {
+  const fill = ck.Path.MakeFromSVGString(d);
+  if (!fill) throw new Error("dilate: unparseable SVG path data");
+  let stroke: Path | null = null;
+  try {
+    stroke = fill.makeStroked({
+      width: 2 * w, precision: STROKE_PRECISION,
+      join: ck.StrokeJoin.Round, cap: ck.StrokeCap.Round,
+    });
+    if (!stroke) throw new Error("dilate: stroke expansion failed");
+    return union(ck, stroke, fill);
+  } finally {
+    stroke?.delete();
+    fill.delete();
+  }
+}
+
 /**
  * The keyline outline of `paths` (SVG path data, nonzero fill) at keyline
  * width `w` pt: stroke(2w, round join and cap) ∪ fill, as one nonzero,
@@ -66,25 +96,27 @@ function cubicOnly(ck: CanvasKit, path: Path): string {
 export async function dilate(paths: readonly string[], w: number): Promise<string[]> {
   if (!(w > 0) || !paths.length) return [];
   const ck = await canvasKit();
-  const union = (a: Path | null, b: Path | null) => {
-    const u = a && b && ck.Path.MakeFromOp(a, b, ck.PathOp.Union);
-    a?.delete(); b?.delete();
-    if (!u) throw new Error("dilate: stroke expansion failed");
-    return u;
-  };
-  // Each string is its own nonzero fill, as drawSvgPath draws it, so they
-  // are unioned rather than concatenated (which would also make a leading
-  // relative `m` relative to the previous string).
-  const all = paths.map((d) => {
-    const fill = ck.Path.MakeFromSVGString(d);
-    if (!fill) throw new Error("dilate: unparseable SVG path data");
-    return union(fill.makeStroked({ width: 2 * w, join: ck.StrokeJoin.Round, cap: ck.StrokeCap.Round }), fill);
-  }).reduce(union);
-  // PathOps answers even-odd; the PDF fills nonzero.
-  const winding = all.makeAsWinding();
-  all.delete();
-  if (!winding) throw new Error("dilate: stroke expansion failed");
-  const d = cubicOnly(ck, winding);
-  winding.delete();
-  return d ? [d] : [];
+  // Like drawSvgPath, fill each string independently before combining it.
+  let all = expandPath(ck, paths[0], w);
+  let winding: Path | null = null;
+  try {
+    for (let i = 1; i < paths.length; i++) {
+      const next = expandPath(ck, paths[i], w);
+      try {
+        const merged = union(ck, all, next);
+        all.delete();
+        all = merged;
+      } finally {
+        next.delete();
+      }
+    }
+    // PathOps answers even-odd; the PDF fills nonzero.
+    winding = all.makeAsWinding();
+    if (!winding) throw new Error("dilate: stroke expansion failed");
+    const d = cubicOnly(ck, winding);
+    return d ? [d] : [];
+  } finally {
+    winding?.delete();
+    all.delete();
+  }
 }

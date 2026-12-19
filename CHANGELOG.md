@@ -6,6 +6,9 @@ that section to the new version (see .agents/release-steward.md).
 
 ## [Unreleased]
 
+### Security
+- Captiva now allows WebAssembly compilation in preparation for Illustrator keyline export. JavaScript evaluation from text and remote scripts remain blocked.
+
 ### Added
 - **Layer shortcuts:** rename a layer with **⌘R**, hide or show the selection with **⇧⌘H**, and lock or unlock it with **⇧⌘L**. Use Ctrl instead of Command on Windows.
 - Press **⌘D** (Ctrl+D on Windows), or choose **Duplicate** from a layer's right-click menu, to make an independently editable copy of text, artwork, a mask, a barcode or a QR code.
@@ -256,7 +259,6 @@ that section to the new version (see .agents/release-steward.md).
 
 ### Security
 - **Safer update downloads.** Updated the built-in updater to a version whose zip library fixes a crash on a malformed update archive (RUSTSEC-2026-0429) and three older zip extraction flaws. Updates are still verified against Label Lab's signature before they are opened.
-- **WebAssembly for the coming Illustrator export.** The desktop app's security policy now lets it compile the WebAssembly code it ships with, which the upcoming Illustrator (.ai) export uses to turn keylines into outlines. It still cannot run JavaScript from text or load code from the internet. Nothing loads this code until that export exists.
 
 ### Changed
 - **Colour-profile embedding is deferred.** PDF exports keep CMYK fills and White Ink but do not embed an output ICC profile or claim PDF/X-4 compliance. In Acrobat, enable Overprint Preview manually before reviewing the White Ink separation.

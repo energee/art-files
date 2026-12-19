@@ -3,7 +3,7 @@
 // filled, cubic-only outline. Geometry is checked by re-reading the output
 // with CanvasKit's nonzero fill, the rule the PDF builder draws paths with.
 import { readFileSync } from "node:fs";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import CanvasKitInit, { type CanvasKit, type Path } from "canvaskit-wasm/full";
 import { dilate } from "../src/ai/expand";
 import { openFont } from "../src/fontkit";
@@ -66,6 +66,12 @@ describe("dilate", () => {
     expect([b.l, b.t, b.r, b.b]).toEqual([-w, -w, 10 + w, 10 + w].map((v) => expect.closeTo(v, 2)));
   });
 
+  it("offsets a curved logo's apex within 0.01 pt", async () => {
+    // y(t) = -27t(1-t) has a horizontal tangent at t = 1/2.
+    const [out] = await dilate(["M0 0C10 -9 20 -9 30 0Z"], 1.8);
+    expect(Math.abs(bounds(out).t - (-6.75 - 1.8))).toBeLessThanOrEqual(0.01);
+  });
+
   it("grows Barlow glyph bounds by w on every side", async () => {
     const [d] = glyph("B8office");
     const [out] = await dilate([d], SHIPPED_W);
@@ -119,5 +125,50 @@ describe("dilate", () => {
     const out = (await dilate(glyph("B8office"), SHIPPED_W)).join(" ");
     expect(out).toMatch(/C/);
     expect(out).not.toMatch(/[^MLCZ\d\s.eE-]/);
+  });
+});
+
+describe("CanvasKit failure recovery", () => {
+  const line = "M0 0L10 0";
+  const init = vi.fn(async () => ck);
+  let expand: typeof dilate;
+
+  beforeEach(async () => {
+    // A static import would reuse the initialized singleton from the geometry tests.
+    vi.resetModules();
+    vi.doMock("canvaskit-wasm/full", () => ({ default: init }));
+    expand = (await import("../src/ai/expand")).dilate;
+  });
+
+  afterEach(() => {
+    vi.doUnmock("canvaskit-wasm/full");
+    vi.restoreAllMocks();
+    init.mockClear();
+  });
+
+  it("shares a failed initialization and retries on the next export", async () => {
+    const failure = new Error("wasm unavailable");
+    init.mockRejectedValueOnce(failure);
+    const failed = await Promise.allSettled([expand([line], 1), expand([line], 1)]);
+    expect(failed).toEqual(Array(2).fill({ status: "rejected", reason: failure }));
+    const [out] = await expand([line], 1);
+    expect(bounds(out)).toEqual({ l: -1, t: -1, r: 11, b: 1 });
+    expect(init).toHaveBeenCalledTimes(2);
+  });
+
+  it("releases earlier outlines when a later input cannot be parsed", async () => {
+    const unions = vi.spyOn(ck.Path, "MakeFromOp");
+    await expect(expand([line, "not a path"], 1)).rejects.toThrow("unparseable SVG");
+    const outline = unions.mock.results[0].value;
+    expect(outline.isDeleted()).toBe(true);
+  });
+
+  it("releases the winding path if serialization fails", async () => {
+    const winding = vi.spyOn(ck.Path.prototype, "makeAsWinding");
+    vi.spyOn(ck.Path.prototype, "toCmds").mockImplementationOnce(() => {
+      throw new Error("serialization failed");
+    });
+    await expect(expand([line], 1)).rejects.toThrow("serialization failed");
+    expect(winding.mock.results[0].value.isDeleted()).toBe(true);
   });
 });
