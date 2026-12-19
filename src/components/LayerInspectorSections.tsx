@@ -89,8 +89,9 @@ export const Position = memo(function Position(props: Ctx & {
   const actionSize = compact ? "icon-lg" : "sm";
   const actionClass = compact ? "size-[30px] touch:size-tap" : "min-w-fit flex-1";
   const actionLabel = (label: string) => <span className={compact ? "sr-only" : undefined}>{label}</span>;
-  const xBadge = showX && badge(["guideX", "anchor"], t("Horizontal guide"));
-  const yBadge = showY && badge(["guideY", "vAnchor"], t("Vertical guide"));
+  // Name each guide by the direction of its line, as the picker does.
+  const xBadge = showX && badge(["guideX", "anchor"], t("Vertical guide"));
+  const yBadge = showY && badge(["guideY", "vAnchor"], t("Horizontal guide"));
   // Image layers are the one kind no backend rotates: raster art places as
   // a bare rect with no transform, so honoring it would mean adding one to
   // all three backends. Hide the control rather than ship a toggle that
@@ -155,7 +156,7 @@ export const Position = memo(function Position(props: Ctx & {
       {showX && xTarget && <GuideRelationship target={xTarget} unit={props.unit} badge={xBadge}
         offset={layer.x} onResetOffset={props.onResetGuide} onDetach={props.onDetachGuide} />}
       {showY && typeof y === "number" && yTarget && <GuideRelationship target={yTarget} unit={props.unit} badge={yBadge}
-        offset={y} onResetOffset={() => set({ y: 0 })} onDetach={props.onDetachGuide} />}
+        offset={y} onResetOffset={props.onResetGuide} onDetach={props.onDetachGuide} />}
       {binding && !props.multi && (
         <>
           <Field label={t("Bound to")} badge={badge(["binding", "y"], t("Binding"))}>

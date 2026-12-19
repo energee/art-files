@@ -626,6 +626,9 @@ export async function buildMaskPdf(items: readonly PlacedLayer[], assets: Assets
     doc, items, embedded, PDFName.of(assets.cmyk ? "DeviceCMYK" : "DeviceRGB"),
     blue, assets.cmyk ? [0, 0, 0, 0] : [255, 255, 255],
   );
+  // Drop source artwork used only for its alpha, not a shared page raster.
+  const drawn = new Set(items.flatMap((r) => r.kind === "page" && pageDrawsOn(r, "mask") ? [r.asset] : []));
+  for (const [asset, image] of embedded) if (!drawn.has(asset)) doc.context.delete(image.ref);
   atGeometry(assets, () => {
     shiftForBleed(page);
     drawItems(page, fonts, items, embedded, "mask", footprints, assets.cmyk);

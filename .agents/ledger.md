@@ -1967,3 +1967,11 @@ no status, no attempts, no delta.
 - delta: Integrated perf/preview-idle through 8631134f and kept the combined artwork, foil and local preview cache note under Unreleased.
 - evidence: perf/preview-plates — 244 tests across 23 files, TypeScript, scoped ESLint and release check against origin/perf/preview-idle passed.
 - release: binary-impacting PR; preserved the published 0.1.126 notes and version.
+
+## 2026-12-19 label editing integration
+- finding: [integration/high] #875 conflicted with #863 after the 0.1.126 release and editor fixes.
+- status: done
+- attempts: 1/3
+- delta: Integrated perf/preview-plates through a9b04637. Shared live toolbar placement between Style and rich text, retained IME and guide fixes, and removed unused artwork from mask PDFs while retaining inverted and knockout footprints.
+- evidence: feat/label-gamut-preview — 972 tests across 39 files passed including a rerun of the shortcut suite after updating its lock label. TypeScript, scoped ESLint and release metadata against origin/perf/preview-plates passed. Orca showed the Style suggestions and the Name toolbar after switching layers.
+- release: binary-impacting PR; additions and changes under Unreleased, no version bump.

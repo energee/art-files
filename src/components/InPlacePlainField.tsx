@@ -134,7 +134,8 @@ export function InPlacePlainField(props: {
             onApply([{ ...st, text: e.target.value }]);
           }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing || picker.onKeyDown(e)) return;
+            // WebKit's IME-confirming Enter arrives after compositionend as keyCode 229.
+            if (e.nativeEvent.isComposing || e.keyCode === 229 || picker.onKeyDown(e)) return;
             if (e.key === "Enter" || e.key === "Escape") {
               e.preventDefault(); e.stopPropagation(); onClose();
             }

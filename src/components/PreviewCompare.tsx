@@ -281,7 +281,7 @@ export const PreviewCompare = forwardRef<
   // it IN PLACE over the artwork. Every keystroke goes straight to the
   // document (see onEditText's doc), so the drawn render is the feedback.
   const [editing, setEditing] = useState<string | null>(null);
-  const [start, setStart] = useState<{ point?: { x: number; y: number }; box: LayerBox }>();
+  const [startPoint, setStartPoint] = useState<{ x: number; y: number }>();
   // The open session's click-away boundary.
   const sessionRef = useRef<HTMLDivElement>(null);
   // The pill portals to <body>, so click-away must ask it separately.
@@ -305,8 +305,7 @@ export const PreviewCompare = forwardRef<
         || r.left + (b.x + b.w) * sx > Math.min(from.right, r.right)
         || r.top + (b.y + b.h) * sy > Math.min(from.bottom, r.bottom)) return false;
     }
-    const point = "clientX" in from ? { x: from.clientX, y: from.clientY } : undefined;
-    setStart({ point, box: b });
+    setStartPoint("clientX" in from ? { x: from.clientX, y: from.clientY } : undefined);
     hover?.set(null);
     setEditing(id);
     return true;
@@ -398,21 +397,25 @@ export const PreviewCompare = forwardRef<
   const found = editing ? layers.find((l) => l.id === editing) : undefined;
   const editLayer = found && editLayerOf(found);
 
-  // Both the formatting pill and the choice list live outside the clipped,
-  // zoomed sheet. Anchor them to the opening box so typing won't shift them.
+  // A change of input type can replace the portal mid-session.
+  const toolbarKind = editLayer?.kind !== "text" || !editBox ? null
+    : usesRichText(editLayer) ? "rich" : !editLayer.input && editLayer.choices?.length ? "choices" : null;
+  const position = useStableCallback(() => {
+    const tools = toolbarRef.current;
+    const sheet = pageElement.current;
+    if (!tools || !sheet || !editBox) return;
+    const bounds = paneBounds(sheet.closest<HTMLElement>('[data-slot="preview-pane"]'));
+    tools.style.maxWidth = `${bounds.right - bounds.left}px`;
+    const { width, height } = tools.getBoundingClientRect();
+    const { left, top } = toolbarPosition(sheet.getBoundingClientRect(), editBox, bounds, width, height);
+    tools.style.left = `${left}px`;
+    tools.style.top = `${top}px`;
+  });
   useLayoutEffect(() => {
     const tools = toolbarRef.current;
     const sheet = pageElement.current;
-    if (!editing || !tools || !sheet || !start) return;
+    if (!toolbarKind || !tools || !sheet) return;
     const pane = sheet.closest<HTMLElement>('[data-slot="preview-pane"]');
-    const position = () => {
-      const bounds = paneBounds(pane);
-      tools.style.maxWidth = `${bounds.right - bounds.left}px`;
-      const { width, height } = tools.getBoundingClientRect();
-      const { left, top } = toolbarPosition(sheet.getBoundingClientRect(), start.box, bounds, width, height);
-      tools.style.left = `${left}px`;
-      tools.style.top = `${top}px`;
-    };
     position();
     const observer = new ResizeObserver(position);
     observer.observe(pane ?? sheet.parentElement!);
@@ -427,7 +430,20 @@ export const PreviewCompare = forwardRef<
       window.visualViewport?.removeEventListener("resize", position);
       window.visualViewport?.removeEventListener("scroll", position);
     };
-  }, [editing, start, liveView]);
+  }, [editing, toolbarKind, liveView, position]);
+
+  // Hold still while typing unless the text grows under the toolbar.
+  useLayoutEffect(() => {
+    const tools = toolbarRef.current;
+    if (!tools || !editBox || tools.contains(document.activeElement)) return;
+    const sheet = pageElement.current!.getBoundingClientRect();
+    const scale = sheet.width / PAGE.w;
+    const x = sheet.left + editBox.x * scale;
+    const y = sheet.top + editBox.y * scale;
+    const p = tools.getBoundingClientRect();
+    if (p.left < x + editBox.w * scale && p.right > x
+      && p.top < y + editBox.h * scale && p.bottom > y) position();
+  }, [editBox, position]);
   const hovered = useHoveredLayer(hover);
   const hoverBox = hovered && !transforming && !selected.includes(hovered) && hovered !== editing
     ? boxesById.get(hovered) : undefined;
@@ -616,7 +632,7 @@ export const PreviewCompare = forwardRef<
           close();
           return true;
         };
-        if (usesRichText(layer) && richStart) {
+        if (usesRichText(layer)) {
           return (
             <InPlaceRichField
               key={editing}
@@ -628,7 +644,7 @@ export const PreviewCompare = forwardRef<
                 if (onEditType(editing, patch, !edited.current)) edited.current = true;
               })}
               box={b}
-              point={start?.point}
+              point={startPoint}
               onTabOut={tabOut}
               onApply={apply}
               onUppercase={(uppercase) => {

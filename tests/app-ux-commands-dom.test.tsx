@@ -153,8 +153,8 @@ it.each([{ metaKey: true }, { ctrlKey: true }])("renames, hides and locks the se
   input.value = "Brand";
   await press({ key: "Enter" }, input);
   expect(row.textContent).toContain("Brand");
-  for (const [key, control] of [["H", "enabled"], ["L", "locked"]]) {
-    const state = () => row.querySelector(`[aria-label="Brand: ${control}"]`)!.getAttribute("aria-pressed");
+  for (const [key, label] of [["H", "Brand: enabled"], ["L", "Lock Brand"]]) {
+    const state = () => row.querySelector(`[aria-label="${label}"]`)!.getAttribute("aria-pressed");
     const before = state();
     expect(await press({ key, shiftKey: true, ...mods })).toBe(true);
     expect(state()).toBe(before === "true" ? "false" : "true");
