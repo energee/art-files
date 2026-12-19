@@ -1991,3 +1991,8 @@ no status, no attempts, no delta.
 - delta: Integrated main 5fd7f4bd, retaining the bundled-font proof guard and CanvasKit lock entries. Raised stroke precision, released paths on failure and reset failed initialization.
 - evidence: feat/ai-export-runtime — 35 tests passed across ai-expand, ai-format-proof and tauri-capabilities. Production build, scoped ESLint, npm dependency tree and release metadata against origin/main passed.
 - release: binary-impacting; WebAssembly policy note under Unreleased, no bump. Draft pending exporter integration and Illustrator verification.
+## 2026-12-19 release-0.1.127
+- status: prepared
+- delta: Captiva 0.1.127 from main 5fd7f4bd. Synchronized the npm, Cargo and Tauri versions and collected the queued release notes.
+- evidence: release/0.1.127 — 14 release and updater configuration tests passed, plus both release checks (origin/main and --release label-lab-v0.1.126).
+- release: binary-impacting; merging the release PR publishes automatically.
