@@ -1997,6 +1997,15 @@ no status, no attempts, no delta.
 - evidence: fix/versioned-updater-urls on 69a519f3 — generated feeds for 0.1.126 and 0.1.127 matched all eight published archive URLs, SHA-256 digests and signature files. 22 targeted tests and the release check against origin/main passed.
 - release: feed generation only; no binary or version change. Already cached offers require a fresh check.
 
+## 2026-12-19 QR destination editor
+- finding: [UX/med] QR link editing did not distinguish fixed destinations from generated links or explain placeholder values.
+- status: done
+- attempts: 1/3
+- delta: Added explicit modes, base and source controls, empty-field feedback and a clickable resolved preview. Only web URLs can open externally. No change to QR encoding or existing templates.
+- evidence: fix/qr-destination-editor on eebef38f — 271 tests in nine files, TypeScript, scoped ESLint, offline locked Cargo check and release metadata against origin/main passed. Orca verified a new QR, mode switch, path joining and keyboard source selection. Native external browser launch not exercised.
+- verification: fix/qr-destination-editor stacked on #879 at 7b26d5f0 — 323 tests across 16 files, TypeScript, scoped ESLint and release metadata against origin/fix/refresh-expired-update passed.
+- review: fix/qr-destination-editor after 4e918206 — preserved literal path separators, removed the URL.canParse dependency and named encoded placeholders. 107 tests across six files, TypeScript and scoped ESLint passed. Orca confirmed `beer-style` and the placeholder notice. Older WebKit simulated by removing URL.canParse in the DOM test.
+- release: binary-impacting; Changed under Unreleased, no version bump.
 ## 2026-12-19 in-app updater recovery
 - finding: [correctness/med] DesktopUpdater kept missing download URLs for retries and hid pending actions among preview controls.
 - status: done

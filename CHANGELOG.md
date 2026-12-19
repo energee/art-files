@@ -8,6 +8,7 @@ that section to the new version (see .agents/release-steward.md).
 
 ### Changed
 - **Update available**, download progress and **Restart to finish** now appear at the top right of the window.
+- **QR destination** now separates fixed links from links generated from a text field. Check the generated URL, see when a field is empty, and open the link before printing.
 
 ### Fixed
 - If an update download link expires, **Try again** checks for a fresh link without making you quit and reopen Captiva.
