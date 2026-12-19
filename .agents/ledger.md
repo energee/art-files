@@ -1782,3 +1782,11 @@ no status, no attempts, no delta.
 - delta: prepared Captiva 0.1.126 from d8b79afd, with the queued notes and synchronized desktop and npm versions. The two later review follow-ups are not part of this snapshot.
 - evidence: release/0.1.126 — npx tsc --noEmit, npm test (2935 passed), npm run lint, npx knip@6.38.0 and both release checks (origin/main and --release label-lab-v0.1.125) passed.
 - release: binary-impacting; publication requires separate merge approval.
+
+## 2026-12-18 preview-shaders integration
+- finding: [integration/high] PR #861 conflicted with main after 0.1.126 shipped.
+- status: done
+- attempts: 1/3
+- delta: Integrated main through 8de45d13 and kept preview preparation under Unreleased rather than in the published 0.1.126 notes.
+- evidence: perf/preview-shaders — 95 targeted tests across 14 files, TypeScript, scoped ESLint and release check against origin/main passed.
+- release: binary-impacting PR; no additional version bump.

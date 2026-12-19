@@ -6,6 +6,9 @@ that section to the new version (see .agents/release-steward.md).
 
 ## [Unreleased]
 
+### Changed
+- **Rendered and Can** start preparing when you hover or focus either control. Rendered opens without loading the can model. Switch back from Label or Mask within 30 seconds to reuse an unchanged preview.
+
 ### Fixed
 - Detaching or deleting a guide after a label fails to load now reports the failure instead of saying it is still loading. The guide and its layers stay unchanged until loading succeeds.
 - **Numbers on the label accept a decimal comma.** `5,8` saves and prints as typed; arrow steps keep its comma and precision and respect the limits.
@@ -18,7 +21,6 @@ that section to the new version (see .agents/release-steward.md).
 - **Proof colors** in the preview toolbar compares your artwork with a simulation of the selected printer profile. It leaves the label, White Ink mask and exports unchanged.
 
 ### Changed
-- **Rendered and Can** start preparing when you hover or focus either control. Rendered opens without loading the can model. Switch back from Label or Mask within 30 seconds to reuse an unchanged preview.
 - **Icons drawn for label printing.** The white ink toggle, the Metallic mask and Background rows, and the one-can and four-pack buttons have their own icons, and every icon is drawn with a lighter line. On the recovery bar, Discard is a trash button (hover for its name) and Restore is green.
 - In **Position**, hover a guide to preview the nearest edge or centre under your pointer. Click to anchor, choose another alignment icon, or fine-tune with the arrow keys after anchoring. Custom guides save with the layers anchored to them. Moving a guide moves those layers together; removing it leaves them in place.
 - **The desktop inspector floats beside the selected layer.** The stroke ring previews outline thickness; hover to read its width. Fill and stroke pickers put the colour field and hue slider first, with a live colour preview and saved swatches above the print settings. The metallic button switches the fill plate in one click. Open Position or layer settings directly. Hover over a changed setting to reset it or a layer row to lock it. The toolbar follows your selection without shrinking the preview.
