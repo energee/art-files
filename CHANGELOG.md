@@ -4,7 +4,7 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
-## [Unreleased]
+## [0.1.127] - 2026-12-19
 
 ### Added
 - **Layer shortcuts:** rename a layer with **⌘R**, hide or show the selection with **⇧⌘H**, and lock or unlock it with **⇧⌘L**. Use Ctrl instead of Command on Windows.
@@ -12,10 +12,9 @@ that section to the new version (see .agents/release-steward.md).
 - **Add layer → Mask** places a transparent PNG, WebP or SVG over part of the label. Reveal metallic stock or add white ink without changing the artwork. Move, resize, invert, duplicate and stack masks alongside the full-page Metallic mask.
 
 ### Changed
-- **Rendered and Can** start preparing when you hover or focus either control. Rendered opens without loading the can model. Switch back from Label or Mask within 30 seconds to reuse an unchanged preview.
-- **Rendered and Can** keep your artwork visible while 3D loads, then sharpen the artwork and foil together. Captiva prepares frequently used views while idle and saves up to eight recent previews locally for reuse. Print exports are unchanged.
-- Edit **Style** directly on the label with **T** or a double-click. Type to filter suggestions, pick one with the arrow keys and Enter, or keep your own wording.
-- Suggestions put your most frequent picks first, breaking ties by the most recent pick. This order stays on your device and doesn't change the master.
+- **Rendered and Can** keep your artwork visible while 3D loads, then sharpen the artwork and foil together. Hover or focus either control to start preparing the view. Switch back from Label or Mask within 30 seconds to reuse an unchanged preview.
+- Captiva prepares frequently used views while idle and saves up to eight recent previews locally for reuse. These preview changes don't affect print exports.
+- Edit **Style** directly on the label with the **T** button or a double-click. Type to filter suggestions, pick one with the arrow keys and Enter, or keep your own wording. Frequent picks come first, with the most recent first in a tie. This order stays on your device and doesn't change the master.
 - **Layer properties** pairs related settings and hides unused heading scale on plain text. **Position** puts X, Y, Anchor, Rotate and Bind on one line when space allows.
 - Click the **sliders** to rename, hide, lock or remove a layer and edit its settings. Hover for the layer name, or select several layers to see their count.
 - **Rendered** lights the label from the front and slightly below. Tilt the label or turn **Lighting** in the single-can and four-pack previews to see highlights move across metallic details.
