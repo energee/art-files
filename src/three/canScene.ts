@@ -8,6 +8,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import can from "./assets/can.json";
+import studio from "./assets/studio.pmrem.json";
 import { loadCanGeometry } from "./canModel";
 import { loadStudioEnvironment } from "./studioEnvironment";
 import type { LabelTextures } from "./labelTextures";
@@ -110,20 +111,21 @@ export function bendPlane(geometry: THREE.PlaneGeometry, radius: number): THREE.
   return geometry;
 }
 
-/** The label material's roughness, read from the soft mask in the shader:
- *  matte where the mask is black (white ink) down to foil where it's white.
- *  A separate roughness map cost a main-thread readback, a per-pixel loop and
- *  another upload on every rebuild, for a straight line through the same
- *  texels (#718). */
-function foilRoughness(shader: { fragmentShader: string }) {
-  shader.fragmentShader = shader.fragmentShader.replace(
-    "#include <roughnessmap_fragment>",
-    `#ifdef USE_METALNESSMAP
-       float roughnessFactor = mix(${MATTE_ROUGHNESS.toFixed(6)}, ${METALLIC_ROUGHNESS.toFixed(6)}, texture2D( metalnessMap, vMetalnessMapUv ).b);
-     #else
-       float roughnessFactor = roughness;
-     #endif`,
-  );
+/** The classifier writes the same value to RGB. Use the central metalness
+ *  sample for roughness and bump height too; only the two displaced samples
+ *  need to go back to the mask. Keep Three's normal and lighting model. */
+function foilSurface(shader: { fragmentShader: string }) {
+  shader.fragmentShader = shader.fragmentShader
+    .replace("#include <roughnessmap_fragment>", "")
+    .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
+      float roughnessFactor = mix(${MATTE_ROUGHNESS.toFixed(6)}, ${METALLIC_ROUGHNESS.toFixed(6)}, texelMetalness.b);`)
+    .replace("#include <normal_fragment_maps>", `
+      float height = bumpScale * texelMetalness.r;
+      vec2 slopes = bumpScale * vec2(
+        texture2D(bumpMap, vBumpMapUv + dFdx(vBumpMapUv)).r,
+        texture2D(bumpMap, vBumpMapUv + dFdy(vBumpMapUv)).r
+      ) - height;
+      normal = perturbNormalArb(-vViewPosition, normal, slopes, faceDirection);`);
 }
 
 /** Signed distance to the trim in label points. The geometry UV spans the
@@ -132,7 +134,7 @@ function foilRoughness(shader: { fragmentShader: string }) {
 function applyDieCut(material: THREE.MeshStandardMaterial, trim: THREE.Uniform<THREE.Vector3>) {
   material.defines = { ...material.defines, USE_UV: "" };
   material.onBeforeCompile = shader => {
-    if (material.map) foilRoughness(shader);
+    if (material.metalnessMap) foilSurface(shader);
     shader.uniforms.dieCut = trim;
     shader.fragmentShader = "uniform vec3 dieCut;\n" + shader.fragmentShader.replace(
       "#include <alphamap_fragment>",
@@ -232,6 +234,8 @@ export class CanScene {
   private disposed = false;
   private paused = false;
 
+  /** The view can defer high-resolution artwork until a textured frame exists. */
+  onDraw?: (zoom: number) => void;
   private programs: "cold" | "compiling" | "ready" = "cold";
   private raf: number | null = null;
   private controlsSettling = false;
@@ -318,8 +322,11 @@ export class CanScene {
   /** Reflections only. Each renderer owns its upload and disposes its clone. */
   private async loadEnvironment() {
     try {
-      const studio = await loadStudio();
-      if (!this.disposed) this.scene.environment = studio.clone();
+      const lighting = await loadStudio();
+      if (!this.disposed) {
+        this.scene.environment = lighting.clone();
+        if (this.programs === "compiling") this.renderer.initTexture(this.scene.environment);
+      }
     } catch (error) {
       // Keep direct lighting usable if the studio asset could not be decoded.
       console.warn("Failed to load HDR environment:", error);
@@ -330,12 +337,9 @@ export class CanScene {
   }
 
   private async loadCan() {
-    if (this.canModel || this.loadingCan) return;
+    if (this.canModel) return;
     this.loadingCan = true;
-    const geometry = await loadGeometry()
-      .catch((err) => { console.warn("Failed to load can model:", err); return null; });
-    this.loadingCan = false;
-    if (!geometry || this.disposed) return;
+    const geometry = loadGeometry();
 
     // Matched to a studio photo of a printed can, where the bare top and
     // bottom read bright silver: a darker colour or a smoother finish mirrors
@@ -344,14 +348,29 @@ export class CanScene {
       color: "#d0d0d0", metalness: 1.0, roughness: 0.4,
       clearcoat: 1.0, clearcoatRoughness: 0.1, side: THREE.DoubleSide,
     });
-    const model = new THREE.Mesh(geometry, material);
-
+    // Compile against the baked vertex layout while its bytes load. Omitting
+    // the normal attribute would link an extra flat-shaded program instead.
+    const layout = new THREE.BufferGeometry();
+    const xyz = new THREE.BufferAttribute(new Float32Array(0), 3);
+    layout.setAttribute("position", xyz);
+    layout.setAttribute("normal", xyz);
+    const model = new THREE.Mesh(layout, material);
     model.scale.setScalar(can.scale);
     model.position.fromArray(can.position);
     this.single.add(model);
     this.canModel = model;
-    this.createDropShadow();
-    this.applyMode();
+    try {
+      const loaded = await geometry;
+      if (!this.disposed) model.geometry = loaded;
+    } catch (error) {
+      this.single.remove(model);
+      this.canModel = null;
+      if (!this.disposed) material.dispose();
+      console.warn("Failed to load can model:", error);
+    } finally {
+      this.loadingCan = false;
+    }
+    if (!this.disposed) this.applyMode();
   }
 
   /** No shadow mapping — a radial-gradient plane under the can, per captiva. */
@@ -468,8 +487,8 @@ export class CanScene {
    *  fresh attempt on the next entry. Three's filtered HDR stays cached on
    *  this renderer for as long as its environment texture stays alive. */
   pause(): boolean {
-    if (!this.labelMaterial || !this.scene.environment || this.renderer.getContext().isContextLost()) return false;
-    if (this.mode !== "flat" && !this.canModel) return false;
+    if (!this.textures || !this.scene.environment || this.renderer.getContext().isContextLost()) return false;
+    if (this.mode !== "flat" && (!this.canModel || this.loadingCan)) return false;
     this.paused = true;
     this.controls.enabled = false;
     this.renderer.domElement.hidden = true;
@@ -478,40 +497,67 @@ export class CanScene {
     return true;
   }
 
-  /** New art or mask. The first call builds the label; after that only the
-   *  maps that changed are replaced, on the same material and meshes. Disposing
-   *  a material releases its shader programs before the next render can reuse
-   *  them, so keep the artwork program alive across edits. */
+  private artMap(art: HTMLCanvasElement): THREE.CanvasTexture {
+    const map = new THREE.CanvasTexture(art);
+    this.configureTexture(map);
+    map.colorSpace = THREE.SRGBColorSpace;
+    return map;
+  }
+
+  /** Called before the plate painter. A program depends on which maps are
+   *  present, not their pixels. Never spend a second paint on a live edit. */
+  beginArtwork(art: HTMLCanvasElement, foil: boolean): number {
+    if (this.labelMaterial) return 0;
+    if (foil) this.foil = new FoilMask(this.renderer);
+    const mask = this.foil?.texture ?? null;
+    // Three compiles transparent DoubleSide materials twice. Only the printed
+    // face uses the artwork; the reverse is matte stock or inside the can.
+    this.labelMaterial = new THREE.MeshStandardMaterial({
+      transparent: true, side: THREE.FrontSide, roughness: MATTE_ROUGHNESS,
+      bumpScale: LAYER_DEPTH, alphaTest: 0.5, map: this.artMap(art),
+      metalness: foil ? 1 : 0, metalnessMap: mask, bumpMap: mask,
+    });
+    applyDieCut(this.labelMaterial, this.trim);
+    if (this.mode !== "flat") this.createDropShadow();
+    this.buildLabelMeshes(this.labelMaterial);
+
+    const { clientWidth, clientHeight } = this.container;
+    const width = fitSheetWidth(clientWidth, clientHeight);
+    // OrbitControls keeps the camera just inside its distance limits.
+    // Match the toolbar's whole-percent readout, not floating-point drift.
+    if (!width || Math.round(this.zoom * 100) > 100) return 0;
+    return Math.ceil(width * this.renderer.getPixelRatio() / TRIM_UV.w / (this.mode === "pack" ? FOUR_PACK_ZOOM : 1));
+  }
+
+  /** Replace storage only on a size change. WebGL2's texStorage2D is
+   *  immutable; same-sized edits can go straight through texSubImage2D. */
   applyTextures(tex: LabelTextures) {
-    // Don't show an old document while an edited plate is being built.
     if (this.paused) {
       this.paused = false;
       this.controls.enabled = true;
       this.requestRender();
     }
     if (this.textures === tex) return;
-    const sameMask = tex.mask === this.textures?.mask;
-    this.textures = tex;
-
-    const map = new THREE.CanvasTexture(tex.art);
-    this.configureTexture(map);
-    map.colorSpace = THREE.SRGBColorSpace;
-    if (this.labelMaterial) {
-      this.labelMaterial.map?.dispose();
-      this.labelMaterial.map = map;
-      if (!sameMask) this.replaceMaskMap(this.labelMaterial, tex);
-      this.requestRender();
-      return;
+    if (!this.labelMaterial) this.beginArtwork(tex.art, !!tex.mask);
+    const material = this.labelMaterial!;
+    const map = material.map!;
+    const prior = map.image as HTMLCanvasElement;
+    if (prior !== tex.art) {
+      if (prior.width === tex.art.width && prior.height === tex.art.height) {
+        map.image = tex.art;
+        map.needsUpdate = true;
+        this.configureTexture(map);
+      } else {
+        map.dispose();
+        material.map = this.artMap(tex.art);
+      }
     }
-    // Three compiles and draws transparent DoubleSide materials twice.
-    // Stock covers the reverse of the sheet, and aluminum covers the wrap.
-    this.labelMaterial = new THREE.MeshStandardMaterial({
-      transparent: true, side: THREE.FrontSide, roughness: MATTE_ROUGHNESS,
-      bumpScale: LAYER_DEPTH, alphaTest: 0.5, map,
-    });
-    this.replaceMaskMap(this.labelMaterial, tex);
-    applyDieCut(this.labelMaterial, this.trim);
-    this.buildLabelMeshes(this.labelMaterial);
+    // Run the mask first. A synchronous canvas upload ahead of classification
+    // can stall WebKit while it waits for the lit artwork program.
+    if (tex.mask !== this.textures?.mask) this.replaceMaskMap(material, tex);
+    if (this.programs === "compiling") this.renderer.initTexture(material.map!);
+    this.textures = tex;
+    this.requestRender();
   }
 
   /** The label's surfaces share the baked can dimensions: the cylinder and
@@ -585,7 +631,10 @@ export class CanScene {
    *  for a different view IS asking to be shown it from the front. */
   setMode(mode: CanSceneMode) {
     this.mode = mode;
-    if (mode !== "flat") void this.loadCan();
+    if (mode !== "flat") {
+      void this.loadCan();
+      if (this.labelMaterial && !this.shadowMesh) this.createDropShadow();
+    }
     this.ambient.intensity = mode === "flat" ? AMBIENT.flat : AMBIENT.can;
     // Frame first: applyMode may build the 4-pack, which lays out against the
     // azimuth frameCamera settles on. Zoom and pan survive the switch (framing
@@ -605,7 +654,7 @@ export class CanScene {
 
     this.sheet.visible = mode === "flat";
     this.single.visible = mode === "can" && !!this.labelMesh;
-    if (mode === "pack" && this.canModel && this.labelMesh) this.buildPackGroup();
+    if (mode === "pack" && this.canModel && !this.loadingCan && this.labelMesh) this.buildPackGroup();
     this.requestRender();
   }
 
@@ -902,21 +951,49 @@ export class CanScene {
     camera.position.sub(controls.target).multiplyScalar(inside / distance).add(controls.target);
   }
 
-  /** Compile each visible material once (the pack shares a single can's
-   *  programs) while uploading the label and lighting to the same context. */
-  private async prepareView(art: THREE.Texture, studio: THREE.Texture) {
+  /** A convex sheet's two outer tangent planes bound its front-facing arc.
+   *  Stay conservative near grazing angles and for bends past a half turn. */
+  private canSeeStock(): boolean {
+    const { x, z } = this.camera.position;
+    if (z <= 0) return true;
+    if (!this.curve) return false;
+    const radius = can.radius * 1.005 / this.curve;
+    const angle = this.labelHeight() * (ART.w / ART.h) / (2 * radius);
+    return angle >= Math.PI / 2
+      || (z + radius) * Math.cos(angle) - Math.abs(x) * Math.sin(angle) <= radius;
+  }
+
+  /** compileAsync inspects the PMREM layout synchronously. The baked mip
+   *  dimensions are known before the fetch finishes; only the real texture
+   *  may be uploaded or drawn. The pack shares the single can's programs. */
+  private async prepareView() {
     this.programs = "compiling";
+    const environment = this.scene.environment;
     try {
-      const subject = this.mode === "flat" ? this.sheet : this.single;
-      const ready = this.renderer.compileAsync(subject, this.camera, this.scene);
+      this.foil?.precompile();
+      if (!environment && this.loadingStudio) {
+        const layout = new THREE.CubeTexture();
+        layout.isPMREMTexture = true;
+        const empty = new Uint16Array(0);
+        layout.mipmaps = Array.from({ length: studio.levels }, (_, i) => ({
+          width: studio.size >> i, height: studio.size >> i, data: empty,
+        }));
+        this.scene.environment = layout;
+      }
+      let subject: THREE.Object3D = this.single;
+      if (this.mode === "flat") subject = this.canSeeStock() ? this.sheet : this.flat!.front;
+      let ready;
       try {
-        this.renderer.initTexture(art);
-        this.renderer.initTexture(studio);
+        ready = this.renderer.compileAsync(subject, this.camera, this.scene);
+      } finally {
+        this.scene.environment = environment;
+      }
+      try {
+        if (environment) this.renderer.initTexture(environment);
       } finally {
         await ready;
       }
     } catch (error) {
-      // Fall back to ordinary rendering, including Three's diagnostics.
       console.warn("Could not precompile the preview:", error);
     } finally {
       this.programs = "ready";
@@ -927,14 +1004,10 @@ export class CanScene {
   /** Coalesce renders to one per animation frame (on-demand rendering). */
   private requestRender() {
     if (this.disposed || this.paused || this.programs === "compiling") return;
-    // Start on the last dependency's arrival, not one frame later. Never
-    // compile an unlit variant just because the studio is still decoding.
-    if (this.programs === "cold" && this.labelMaterial?.map && this.scene.environment
-        && (this.mode === "flat" || this.canModel)
-        && this.renderer.extensions.has("KHR_parallel_shader_compile")) {
+    if (this.programs === "cold" && this.flat && this.renderer.extensions.has("KHR_parallel_shader_compile")) {
       if (this.raf != null) cancelAnimationFrame(this.raf);
       this.raf = null;
-      void this.prepareView(this.labelMaterial.map, this.scene.environment);
+      void this.prepareView();
       return;
     }
     if (this.raf != null) return;
@@ -952,9 +1025,12 @@ export class CanScene {
         this.controlsSettling = false;
         this.emitZoom();
       }
-      if (this.labelMesh && (this.loadingStudio || (this.mode !== "flat" && !this.canModel))) return;
+      if (this.labelMesh && (!this.textures || this.loadingStudio
+          || (this.mode !== "flat" && (this.loadingCan || !this.canModel)))) return;
+      if (this.mode === "flat" && this.flat) this.flat.back.visible = this.canSeeStock();
       this.renderer.render(this.scene, this.camera);
       if (this.renderer.domElement.hidden) this.renderer.domElement.hidden = false;
+      this.onDraw?.(this.zoom);
     });
   }
 

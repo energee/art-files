@@ -138,30 +138,72 @@ export const CanView = forwardRef<CanViewHandle, {
   // Inputs the last build already used (a re-entry with no edit since) skip
   // the rebuild and the debounce; see lastBuilt.
   useEffect(() => {
-    if (!running || !source || !sceneRef.current) return;
+    const scene = sceneRef.current;
+    if (!running || !source || !scene) return;
+    let cancelIdle: (() => void) | undefined;
+    const cancelDetail = () => {
+      scene.onDraw = undefined;
+      cancelIdle?.();
+    };
+    const failed = (err: unknown) => {
+      if (visible) onRenderError(errMsg(err));
+      else console.warn("Could not prepare 3D textures:", err);
+    };
+    const show = (textures: LabelTextures) => {
+      scene.applyTextures(textures);
+      if (visible) onRenderError("");
+      const refine = textures.refine;
+      if (!refine) return;
+
+      const finish = () => {
+        cancelDetail();
+        try {
+          const full = { art: refine(), mask: textures.mask };
+          scene.applyTextures(full);
+          if (lastBuilt?.textures === textures) lastBuilt.textures = full;
+        } catch (err) {
+          failed(err);
+        }
+      };
+      // Do not let the high-resolution paint compete with the first frame,
+      // even when WebKit spends a long time compiling. Zoom takes priority.
+      scene.onDraw = zoom => {
+        if (Math.round(zoom * 100) > 100) return finish();
+        if (cancelIdle) return;
+        if (window.requestIdleCallback) {
+          const id = window.requestIdleCallback(finish, { timeout: 300 });
+          cancelIdle = () => window.cancelIdleCallback(id);
+        } else {
+          const id = window.setTimeout(finish, 50);
+          cancelIdle = () => window.clearTimeout(id);
+        }
+      };
+    };
     if (lastBuilt?.source === source && lastBuilt.layers === layers && lastBuilt.bleedIn === bleedIn) {
       started.current = true;
-      sceneRef.current?.applyTextures(lastBuilt.textures);
-      if (visible) onRenderError("");
-      return;
+      show(lastBuilt.textures);
+      return cancelDetail;
     }
     setLoading(true);
     const timer = setTimeout(() => {
       started.current = true;
       try {
         const plan = planLayers(layers, source.m, source.planAssets, { skip: source.skip });
-        const textures = buildLabelTextures(plan, source.drawAssets, source.fontCss, lastBuilt?.textures ?? null);
-        sceneRef.current?.applyTextures(textures);
+        const textures = buildLabelTextures(plan, source.drawAssets, source.fontCss, lastBuilt?.textures ?? null,
+          (art, foil) => {
+            const width = scene.beginArtwork(art, foil);
+            // Hidden preparation has no first frame to race. Paint only once.
+            return visible ? width : 0;
+          });
+        show(textures);
         lastBuilt = { source, layers, bleedIn, textures };
-        if (visible) onRenderError("");
       } catch (err) {
-        if (visible) onRenderError(errMsg(err));
-        else console.warn("Could not prepare 3D textures:", err);
+        failed(err);
       } finally {
         setLoading(false);
       }
     }, started.current ? 150 : 0);
-    return () => { clearTimeout(timer); setLoading(false); };
+    return () => { clearTimeout(timer); cancelDetail(); setLoading(false); };
     // onRenderError is a useState setter in App — identity-stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running, visible, source, layers, bleedIn]);

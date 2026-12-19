@@ -14,6 +14,8 @@ interface MaskPlate {
 
 export interface LabelTextures {
   art: HTMLCanvasElement;
+  /** Only the first, smaller paint has a pending full-size replacement. */
+  refine?: () => HTMLCanvasElement;
   /** Null is a solid white-ink flood, not an unpainted metallic page. */
   mask: MaskPlate | null;
 }
@@ -65,21 +67,37 @@ function sameMaskItem(a: PlacedLayer, b: PlacedLayer, assets: CanvasAssets, prev
 
 export function buildLabelTextures(
   plan: readonly PlacedLayer[], assets: CanvasAssets, fontCss: string, previous: LabelTextures | null,
+  begin?: (art: HTMLCanvasElement, foil: boolean) => number,
 ): LabelTextures {
   const scale = Math.min(4, 4096 / Math.max(PAGE.w, PAGE.h));
-  const plate = (mode: "art" | "mask") => {
-    const c = document.createElement("canvas");
-    c.width = Math.round(PAGE.w * scale);
-    c.height = Math.round(PAGE.h * scale);
-    drawPlate(c.getContext("2d")!, plan, assets, mode, fontCss);
-    return c;
+  const paint = (canvas: HTMLCanvasElement, mode: "art" | "mask", density = scale) => {
+    canvas.width = Math.round(PAGE.w * density);
+    canvas.height = Math.round(PAGE.h * density);
+    drawPlate(canvas.getContext("2d")!, plan, assets, mode, fontCss);
+    return canvas;
   };
-  const art = plate("art");
-  if (!plan.some(item => needsMask(item, assets))) return { art, mask: null };
+  const foil = plan.some(item => needsMask(item, assets));
+  const art = document.createElement("canvas");
+  // Start the exact material variant before painting either plate. Only make
+  // a second pass when the opening upload saves at least half the pixels.
+  const width = begin?.(art, foil);
+  const textures: LabelTextures = { art, mask: null };
+  if (width && width < PAGE.w * scale * Math.SQRT1_2) {
+    paint(art, "art", width / PAGE.w);
+    textures.refine = () => paint(document.createElement("canvas"), "art");
+  } else {
+    paint(art, "art");
+  }
+  if (!foil) return textures;
+
+  // Keep foil classification, bump and softness at final resolution throughout.
   const old = previous?.mask;
   if (old && old.bleedShift === BLEED_SHIFT && old.fontCss === fontCss && old.plan.length === plan.length
       && plan.every((item, i) => sameMaskItem(item, old.plan[i], assets, old.assets))) {
-    return { art, mask: old };
+    textures.mask = old;
+  } else {
+    const canvas = paint(document.createElement("canvas"), "mask");
+    textures.mask = { canvas, plan, assets, fontCss, bleedShift: BLEED_SHIFT };
   }
-  return { art, mask: { canvas: plate("mask"), plan, assets, fontCss, bleedShift: BLEED_SHIFT } };
+  return textures;
 }

@@ -14,11 +14,13 @@ import { measure } from "./fixtures";
 const applied = vi.hoisted(() => [] as unknown[]);
 const lifetime = vi.hoisted(() => ({ created: vi.fn(), dispose: vi.fn(), pause: vi.fn(() => true), pan: vi.fn() }));
 const buildLabelTextures = vi.hoisted(() => vi.fn(() => ({})));
+const active = vi.hoisted(() => ({ scene: null as { onDraw?: (zoom: number) => void } | null }));
 vi.mock("../src/three/canScene", () => ({
   CanScene: class {
     onZoomChange?: unknown;
     applyTextures(tex: unknown) { applied.push(tex); }
-    constructor() { lifetime.created(); }
+    onDraw?: (zoom: number) => void;
+    constructor() { lifetime.created(); active.scene = this; }
     pause = lifetime.pause;
     dispose = lifetime.dispose;
     setPan = lifetime.pan;
@@ -156,6 +158,40 @@ it("does no texture work in 2D, refreshes on return, and releases a parked tab e
   expect(lifetime.dispose).toHaveBeenCalledTimes(1);
   await act(() => vi.advanceTimersByTimeAsync(30_000));
   expect(lifetime.dispose).toHaveBeenCalledTimes(1);
+});
+
+it.each(["idle", "zoom", "park", "edit"] as const)("only refines the current first frame on %s", async action => {
+  vi.stubGlobal("requestIdleCallback", undefined);
+  const view = editor();
+  const detail = document.createElement("canvas");
+  const refine = vi.fn(() => detail);
+  const draft = { art: document.createElement("canvas"), refine, mask: null };
+  buildLabelTextures.mockReturnValueOnce(draft);
+  try {
+    await view.show("flat");
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(refine).not.toHaveBeenCalled();
+    active.scene!.onDraw!(1);
+    if (action === "zoom") {
+      active.scene!.onDraw!(1.5);
+      expect(applied.at(-1)).toEqual({ art: detail, mask: null });
+    }
+    if (action === "park") await view.show(null);
+    if (action === "edit") await view.show("flat", []);
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    if (action === "park" || action === "edit") {
+      expect(refine).not.toHaveBeenCalled();
+      expect(applied).toEqual([draft]);
+    } else {
+      expect(refine).toHaveBeenCalledTimes(1);
+      await view.show(null);
+      await view.show("can");
+      expect(applied.at(-1)).toEqual({ art: detail, mask: null });
+      expect(active.scene!.onDraw).toBeUndefined();
+    }
+  } finally {
+    view.close();
+  }
 });
 
 it("discards an incomplete scene instead of retaining a failed asset load", async () => {

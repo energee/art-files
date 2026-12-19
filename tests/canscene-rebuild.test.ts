@@ -13,9 +13,10 @@ vi.mock("three", async (importOriginal) => {
     domElement = document.createElement("canvas");
     capabilities = { getMaxAnisotropy: () => 1 };
     toneMapping = 0; toneMappingExposure = 1;
-    setPixelRatio() {} setSize() {} forceContextLoss() {} dispose() {}
+    setPixelRatio() {} getPixelRatio() { return 2; } setSize() {} forceContextLoss() {} dispose() {}
     extensions = { has: () => false };
     getContext() { return { isContextLost: () => false }; }
+    compile() {}
     compileAsync = vi.fn(async () => {});
     initTexture = vi.fn();
     xr = { enabled: false };
@@ -179,12 +180,82 @@ it.each(["flat", "can", "pack"] as const)("prepares only %s materials and upload
   const materials: THREE.Material[] = [];
   subject.traverse(o => { if (o instanceof THREE.Mesh) materials.push(o.material); });
   expect(materials).toContain(internals.labelMaterial);
-  expect(materials.includes(internals.flat.back.material)).toBe(mode === "flat");
+  // The stock isn't visible on an opening front-on sheet.
+  expect(materials).not.toContain(internals.flat.back.material);
   expect(materials.filter(m => m instanceof THREE.MeshPhysicalMaterial)).toHaveLength(mode === "flat" ? 0 : 1);
   expect(renderer.initTexture).toHaveBeenCalledWith(internals.labelMaterial.map);
-  expect(renderer.initTexture).toHaveBeenCalledWith(internals.scene.environment);
+  // When the environment arrives after compilation, Three uploads it on draw.
+  expect(internals.scene.environment).not.toBeNull();
   drainFrames();
   expect(renders.count).toBeGreaterThan(0);
+  scene.dispose();
+});
+
+it.each([1 + 1e-12, 1.5])("chooses opening artwork density at %sx zoom", zoom => {
+  const host = document.createElement("div");
+  Object.defineProperties(host, { clientWidth: { value: 640 }, clientHeight: { value: 480 } });
+  const scene = new CanScene(host, "flat");
+  scene.setZoom(zoom);
+  const width = scene.beginArtwork(canvas(), false);
+  if (zoom === 1.5) expect(width).toBe(0);
+  else {
+    expect(width).toBeGreaterThanOrEqual(1280);
+    expect(width).toBeLessThan(1400);
+  }
+  scene.dispose();
+});
+
+it("links smooth aluminum before geometry arrives and never draws the empty buffer", async () => {
+  const scene = new CanScene(document.createElement("div"), "can");
+  const { renderer } = scene as unknown as Internals;
+  vi.spyOn(renderer.extensions, "has").mockReturnValue(true);
+  const tex = plates();
+  scene.beginArtwork(tex.art, true);
+  const [subject] = vi.mocked(renderer.compileAsync).mock.calls[0];
+  const body = subject.children.find(o => o instanceof THREE.Mesh && o.material instanceof THREE.MeshPhysicalMaterial) as THREE.Mesh;
+  expect(body.geometry.getAttribute("normal").itemSize).toBe(3);
+  scene.applyTextures(tex);
+  drainFrames();
+  expect(renders.count).toBe(0);
+  await vi.waitFor(() => expect(body.geometry.getAttribute("normal").count).toBeGreaterThan(0));
+  drainFrames();
+  expect(renders.count).toBeGreaterThan(0);
+  scene.dispose();
+});
+
+it("starts compiling before pixels exist but never uploads or shows an unpainted label", async () => {
+  const scene = new CanScene(document.createElement("div"), "flat");
+  const { renderer } = scene as unknown as Internals;
+  vi.spyOn(renderer.extensions, "has").mockReturnValue(true);
+  const tex = plates();
+  scene.beginArtwork(tex.art, true);
+  expect(renderer.compileAsync).toHaveBeenCalledTimes(1);
+  expect(renderer.initTexture).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect((scene as unknown as Internals).scene.environment).not.toBeNull());
+  drainFrames();
+  expect(renders.count).toBe(0);
+  expect(scene.pause()).toBe(false);
+  scene.applyTextures(tex);
+  drainFrames();
+  expect(renders.count).toBeGreaterThan(0);
+  expect(renderer.compileAsync).toHaveBeenCalledTimes(1);
+  scene.dispose();
+});
+
+it("draws blank stock on the far side of a bend and after orbiting behind a flat sheet", async () => {
+  const { scene, internals } = await loadedScene("flat");
+  const { back } = internals.flat;
+  scene.setCurve(0.15);
+  drainFrames();
+  expect(back.visible).toBe(false);
+  scene.setCurve(1);
+  drainFrames();
+  expect(back.visible).toBe(true);
+  scene.setCurve(0);
+  const { camera } = scene as unknown as { camera: THREE.PerspectiveCamera };
+  camera.position.z *= -1;
+  drainFrames();
+  expect(back.visible).toBe(true);
   scene.dispose();
 });
 
@@ -209,7 +280,7 @@ it("swaps the maps on the live material, so a rebuild relinks no shaders", async
   scene.dispose();
 });
 
-it("keeps the meshes through a rebuild and frees the replaced maps", async () => {
+it("updates same-size art in place and releases storage when the plate grows", async () => {
   const { scene, internals } = await loadedScene();
   const { labelMesh, flat } = internals;
   const geometry = labelMesh.geometry;
@@ -222,8 +293,16 @@ it("keeps the meshes through a rebuild and frees the replaced maps", async () =>
   expect(internals.labelMesh).toBe(labelMesh);
   expect(internals.labelMesh.geometry).toBe(geometry);
   expect(internals.flat).toBe(flat);
+  expect(internals.labelMaterial.map).toBe(oldMap);
+  expect(freed).not.toHaveBeenCalled();
+  const larger = plates();
+  larger.art.width *= 2;
+  scene.applyTextures(larger);
+  expect(internals.labelMaterial.map!.image).toBe(larger.art);
+  expect(internals.labelMaterial.map).not.toBe(oldMap);
   expect(freed).toHaveBeenCalledTimes(1);
   scene.dispose();
+  expect(freed).toHaveBeenCalledTimes(1);
 });
 
 it("paints a rebuild, in every view", async () => {
@@ -262,7 +341,7 @@ it("patches three's own standard shader with the two roughness endpoints", async
   // Guards a three upgrade: a renamed chunk would leave the shader unpatched.
   expect(shader.fragmentShader).not.toContain("<roughnessmap_fragment>");
   // 204/255 where the mask is black (white ink), 84/255 where it's white (foil).
-  expect(shader.fragmentShader).toContain("mix(0.800000, 0.329412, texture2D( metalnessMap");
+  expect(shader.fragmentShader).toContain("mix(0.800000, 0.329412, texelMetalness.b)");
   scene.dispose();
 });
 
@@ -280,7 +359,8 @@ it("reuses a GPU mask for color-only edits but recomputes it for changed glyphs"
   const recolored = buildLabelTextures([{ ...foilText, fill: "#123456" }], {}, "serif", first);
   scene.applyTextures(recolored);
   expect(renders.maskPasses).toBe(before);
-  expect(internals.labelMaterial.map).not.toBe(map);
+  expect(internals.labelMaterial.map).toBe(map);
+  expect(map!.image).toBe(recolored.art);
   expect(internals.labelMaterial.metalnessMap).toBe(metalnessMap);
   const moved = buildLabelTextures([{ ...foilText, x: 30 }], {}, "serif", recolored);
   scene.applyTextures(moved);

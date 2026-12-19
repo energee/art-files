@@ -1666,6 +1666,24 @@ no status, no attempts, no delta.
 - evidence: perf/preview-shaders on 4f63cacf. Native WKWebView compared the last change against double-sided artwork across 30 matte/foil views (flat through full bend, rear, seam, single can and pack). One fewer program each; draw calls 3 → 2, 4 → 3 and 16 → 12 respectively. Front-on flat matched exactly. All channel deltas over 8/255 were within two pixels of reference edges. No GL errors. Driver cache not reset; no first-ever latency claim.
 - verification: 236 tests across 28 suites, build, lint, Knip, can bake check, native studio/foil parity and release check against origin/main passed. Orca showed Starter in Rendered, Can and four-pack after returning via Mask.
 - release: binary-impacting; Changed under Unreleased, no version bump.
+
+## 2026-12-17 first 3D frame 22–26
+
+- finding: [UX/med] src/three/canScene.ts — shader work began after large uploads and every edit replaced artwork storage.
+- status: done
+- attempts: 1/3
+- branch: perf/preview-idle over perf/preview-shaders (924edc08ad). Release steward: Main.
+- delta: locally learn a 3D preference over three sustained visits, then prepare once when idle. Link against the baked lighting and vertex layouts before painting. Skip hidden stock, share foil samples, reuse same-sized allocations and avoid intermediate mips where possible. Only refine a directly opened small view when that saves half the initial artwork pixels. Keep the foil mask at full density.
+- measurement: Starter, production loopback WKWebView at 1440 × 960 @2x, seven fresh processes per build and starting view. Median click through rAF after the first textured draw: Rendered 250 → 219 ms (range 217–323 → 183–320), Can 230 → 224 ms (216–281 → 205–331). Shared driver cache, variable host load, not first-ever compilation or presentation. No GL errors in 28 runs. Keep canvas uploads: bitmap conversion had no consistent advantage.
+- parity: 34 native scene pairs pixel-identical (matte and foil, both sides, bends, seam, pack); stable texture counts through repeated replacements and resizes. Rendered linked two programs instead of three on Starter, Can four on both. At 1024 × 768, 1559 × 984 opening artwork refined to 2341 × 1477; settled native snapshot matched the parent. No cold 2D GL or warm-return uploads. Orca verified inert hover, Rendered, Can and return to pack.
+- verification: 283 tests in 33 suites including adaptive timing/cancellation, mask, zoom, proofing and PDF/PSD; TypeScript/Vite, lint, Knip, baked model, native studio and mask verification, release gate against origin/perf/preview-shaders passed. Existing Vite chunk warning.
+- release: binary-impacting; Changed under Unreleased. No version bump.
+
+## 2026-12-17 Windows preview CI
+
+- status: done — perf/preview-idle. Windows CI builds NSIS, checks baked inputs and exercises the production executable via CDP with SwiftShader. Preserve LF for byte-hashed source inputs.
+- verification: actionlint, ESLint, lockfile dry run, studio verification, release gate and 12 Node pin/model tests passed. Same harness passed on the energee/simplify production browser build under Chromium/SwiftShader. Native WebView2 and NSIS await Windows CI; no hardware coverage.
+- release: CI-only tooling and checkout rules, no installed runtime change or version bump.
 ## 2026-12-17 review-color-findings
 - finding: [correctness/high] src/printerGamut.ts:112, src/pdf/cmyk.ts:28, src/components/ColorField.tsx:211, :225 — review of #858/#860: neutral HEX vectors flagged out of gamut; CMYK PDF ignored embedded iCCP/APP2 profiles and APP14 transform 0; a HEX/CMYK switch on a multi-selection wrote the shown layer's colour to every peer and turned strokes on; a typed cmyk(...) dropped focus to <body>.
 - status: done
@@ -1790,3 +1808,11 @@ no status, no attempts, no delta.
 - delta: Integrated main through 8de45d13 and kept preview preparation under Unreleased rather than in the published 0.1.126 notes.
 - evidence: perf/preview-shaders — 95 targeted tests across 14 files, TypeScript, scoped ESLint and release check against origin/main passed.
 - release: binary-impacting PR; no additional version bump.
+
+## 2026-12-19 preview-idle integration
+- finding: [integration/high] PR #862 conflicted with #861 after the 0.1.126 release.
+- status: done
+- attempts: 1/3
+- delta: Integrated perf/preview-shaders through 105a2142 and kept idle preparation and progressive detail under Unreleased.
+- evidence: perf/preview-idle — 139 targeted tests across 17 files passed (can-model rerun with the worktree-local Three.js dependency), plus TypeScript, scoped ESLint and release check against origin/perf/preview-shaders.
+- release: binary-impacting PR; preserved the released notes and version.

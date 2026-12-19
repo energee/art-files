@@ -87,6 +87,7 @@ import { usePreviewToastAnchor } from "@/toastAnchor";
 import { overlayTitlebar } from "@/titlebar";
 import { useFileBaseline, useProjectSave, useSaveTurns } from "@/useProjectSave";
 import { useOwnedToast } from "@/useOwnedToast";
+import { useAdaptivePreviewPreparation } from "@/useAdaptivePreviewPreparation";
 // setBleed is aliased so the call site reads as what it writes: the
 // document's actual geometry (layout.ts), not a view option.
 import {
@@ -138,31 +139,36 @@ type CanViewComponent = typeof import("@/components/CanView").CanView;
 type CanViewProps = ComponentPropsWithRef<CanViewComponent>;
 const loadCanView = () => import("@/components/CanView");
 
-function useCanView(active: boolean, visible: boolean, onError: (message: string) => void) {
+function useCanView(active: boolean, visible: boolean, ready: boolean, onError: (message: string) => void) {
   const [View, setView] = useState<CanViewComponent | null>(null);
   const [intent, setIntent] = useState<CanViewProps["mode"]>(null);
   const timer = useRef<number | undefined>(undefined);
-  const cancel = () => {
+  const generation = useRef(0);
+  const cancel = useStableCallback(() => {
+    generation.current++;
     window.clearTimeout(timer.current);
     setIntent(null);
-  };
+  });
   useEffect(() => {
-    if (!active || visible) cancel();
-    return () => window.clearTimeout(timer.current);
-  }, [active, visible]);
+    if (!active || visible || !ready) cancel();
+    return cancel;
+  }, [active, visible, ready, cancel]);
 
-  // Start local reads immediately. Only a sustained hover or keyboard focus
-  // merits GPU work. Bound speculation even if focus stays on the button.
-  const prepare = (mode: NonNullable<CanViewProps["mode"]>) => {
-    if (!active || visible) return;
-    window.clearTimeout(timer.current);
-    void loadCanView().then(m => m.preloadCanAssets(mode))
-      .catch(error => console.warn("Could not preload 3D preview:", error));
+  // Start local reads immediately. Only sustained intent (or learned idle
+  // preparation) merits GPU work. Bound speculation even with held focus.
+  const prepare = useStableCallback((mode: NonNullable<CanViewProps["mode"]>) => {
+    if (!active || visible || !ready || document.visibilityState !== "visible" || !document.hasFocus()) return;
+    cancel();
+    const ticket = generation.current;
+    void loadCanView().then(m => {
+      if (ticket === generation.current) return m.preloadCanAssets(mode);
+    }).catch(error => console.warn("Could not preload 3D preview:", error));
     timer.current = window.setTimeout(() => {
+      if (ticket !== generation.current) return;
       setIntent(mode);
       timer.current = window.setTimeout(cancel, 3000);
     }, 120);
-  };
+  });
   useEffect(() => {
     if ((!visible && !intent) || View) return;
     let cancelled = false;
@@ -410,6 +416,7 @@ export const DocumentEditor = memo(function DocumentEditor({
   const openChain = useRef<Promise<void>>(Promise.resolve());
   /** A finished fileToOpen attempt, until the effect below reports it. */
   const [openSettled, setOpenSettled] = useState<{ seq: number; cancelled: boolean } | null>(null);
+  const [bootReady, setBootReady] = useState(false);
   // The master as of the last open/save — the baseline the "unsaved master
   // edits" dot (Save Master) compares against, itemised by masterChanges.
   const pristineMaster = useRef(doc.master);
@@ -643,8 +650,6 @@ export const DocumentEditor = memo(function DocumentEditor({
   // white-ink), so the View menu can check off whichever end it sits at.
   const [split, setSplit] = useState(0);
   const [viewMode, setViewMode] = useState<ViewMode>("2d");
-  const { CanView, intent, prepare: prepareView, cancel: cancelPreparation } =
-    useCanView(active, active && viewMode !== "2d", setRenderError);
   // How many cans the 3D view shows — one, or the 2x2 four-pack.
   const [cans, setCans] = useState<1 | 4>(1);
   // The Rendered view's bend, % of the can's curvature. A subtle default.
@@ -1293,6 +1298,23 @@ export const DocumentEditor = memo(function DocumentEditor({
   });
   const proofProfile = render.cmykPdf ? render.printerProfile : undefined;
   const proof = useSoftProof(originalSource, active, proofProfile);
+  const preparationReady = bootReady && previewReady && !!proof.canvasSource
+    && !fileToOpen && !blocked && !assetsFailed && !renderError && !exportBusy
+    && !editSession && !transforming && !panning && !settingsOpen && !covered
+    && !missingMaster && !pendingSave;
+  const { CanView, intent, prepare, cancel: cancelPreparation } =
+    useCanView(active, active && viewMode !== "2d", preparationReady, setRenderError);
+  const preparationRevision = useMemo(() => ({ doc, source: proof.canvasSource, render }),
+    [doc, proof.canvasSource, render]);
+  const stopIdlePreparation = useAdaptivePreviewPreparation({
+    active, ready: preparationReady,
+    mode: viewMode === "2d" ? null : canSceneMode,
+    revision: preparationRevision, prepare, cancel: cancelPreparation,
+  });
+  const prepareView = (mode: NonNullable<CanViewProps["mode"]>) => {
+    stopIdlePreparation();
+    prepare(mode);
+  };
 
   /** The in-flight canvas drag or resize; null until its first move. `key` is
    *  its history session, fresh per gesture: the moves fold into one undo step,
@@ -2077,6 +2099,8 @@ export const DocumentEditor = memo(function DocumentEditor({
         setDirty(true);
       } catch (err) {
         if (!claimed()) reportLoadError(t("Could not restore master: {{error}}", { error: errMsg(err) }));
+      } finally {
+        if (!cancelled) setBootReady(true);
       }
     });
     return () => { cancelled = true; };
@@ -2366,6 +2390,7 @@ export const DocumentEditor = memo(function DocumentEditor({
       } catch (err) {
         reportOpenError(err);
       } finally {
+        setBootReady(true);
         setOpenSettled({ seq: mySeq, cancelled: openCancelled.current });
       }
     });
