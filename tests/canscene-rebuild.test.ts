@@ -388,6 +388,27 @@ it("drops the foil target for a flood, skips softness work and restores foil on 
   scene.dispose();
 });
 
+it("switches the live foil lighting and relief between Rendered and Can without relinking", async () => {
+  const { scene, internals } = await loadedScene("flat");
+  const material = internals.labelMaterial;
+  const shader = { uniforms: {} as Record<string, THREE.Uniform<boolean>>, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+  material.onBeforeCompile(shader as never, null as never);
+  const version = material.version;
+  expect(shader.uniforms.flatFoil.value).toBe(true);
+  expect(material.bumpScale).toBe(0);
+  scene.setMode("can");
+  expect(shader.uniforms.flatFoil.value).toBe(false);
+  expect(material.bumpScale).toBeGreaterThan(0);
+  const passes = renders.maskPasses;
+  scene.setMode("pack");
+  expect(renders.maskPasses).toBe(passes);
+  scene.setMode("flat");
+  expect(shader.uniforms.flatFoil.value).toBe(true);
+  expect(material.bumpScale).toBe(0);
+  expect(material.version).toBe(version);
+  scene.dispose();
+});
+
 it("feeds metalness and bump from one texture", async () => {
   const { scene, internals } = await loadedScene();
   expect(internals.labelMaterial.bumpMap).toBe(internals.labelMaterial.metalnessMap);

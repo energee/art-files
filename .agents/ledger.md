@@ -1827,3 +1827,11 @@ no status, no attempts, no delta.
 - evidence: Starter WKWebView at 1440 × 960 @2x, direct click to rAF after textured draw, three fresh processes per condition, shared driver cache and site storage. Median Rendered 297 → 284 ms and Can 287 → 269 ms, warm Mask returns 47 → 53 and 52 → 49 ms. No sub-150 ms claim. Art and mask 1800 × 1136 → 2341 × 1477. Final plate hashes matched the previous renderer and across worker and persistent-cache paths. No early asset fetches. Ignored out/preview-27-32.json.
 - verification: 281 tests in 38 suites including PDF/PSD (spinner suite rerun uncached after shared cache ENOENT), TypeScript/Vite, lint, Knip, baked assets and native studio parity passed. Orca and Chromium SwiftShader exercised Rendered, Can, pack and return via Mask. Windows CI result applies to parent only.
 - release: binary-impacting preview changes; Changed under Unreleased, no version bump. Release steward: Main.
+
+## 2026-12-18 preview-stack-integration
+- finding: [integration/high] PR #875 conflicted with the preview pipeline in #863.
+- status: done
+- attempts: 1/3
+- delta: Retained GPU classification, die cuts, idle preparation and progressive previews. Applied view-specific foil lighting, supported independent masks in worker painting, and invalidated cached masks on effect and inversion changes.
+- evidence: feat/label-gamut-preview with perf/preview-plates at 1a15244d — 380 tests across 28 suites, TypeScript, scoped ESLint and release check against origin/perf/preview-plates passed. Orca showed Rendered, Can, four-pack, Mask and warm Rendered with no console entries.
+- release: binary-impacting; combined both branches' Unreleased notes without a version bump.

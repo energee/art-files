@@ -207,14 +207,15 @@ describe("drawPlate", () => {
     expect(items.filter((x) => x.op === "drawImage").map((x) => x.args[0])).toEqual([scratchCanvas]);
   });
 
-  it("keeps shared-source print-mask variants separate, ordered, and off the art plate", () => {
-    const scratch: { canvas: HTMLCanvasElement; log: { op: string; args: unknown[] }[] }[] = [];
-    vi.stubGlobal("document", { createElement: () => {
-      const { ctx, log } = fakeCtx();
-      const canvas = { width: 0, height: 0, getContext: () => ctx } as unknown as HTMLCanvasElement;
-      scratch.push({ canvas, log });
-      return canvas;
-    } });
+  it.each(["window", "worker"])("keeps shared-source print-mask variants separate, ordered, and off the art plate in the %s", (host) => {
+    const scratch: { log: { op: string; args: unknown[] }[] }[] = [];
+    class Canvas {
+      private paint = fakeCtx();
+      constructor(public width = 0, public height = 0) { scratch.push(this.paint); }
+      getContext() { return this.paint.ctx; }
+    }
+    vi.stubGlobal("document", host === "worker" ? undefined : { createElement: () => new Canvas() });
+    if (host === "worker") vi.stubGlobal("OffscreenCanvas", Canvas);
     const bmp = { width: 4, height: 2 } as ImageBitmap;
     const image = { kind: "image" as const, id: "art", asset: "shared", x: 10, y: 20, w: 30, h: 15 };
     const masks = (["metallic", "white"] as const).flatMap((effect) =>

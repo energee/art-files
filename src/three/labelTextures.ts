@@ -25,12 +25,12 @@ export interface LabelTextures {
   mask: MaskPlate | null;
 }
 
-/** A raster image adds only white ink. A page mask, a knockout fill or
- *  a metallic stroke can expose stock, even without a mask file. */
+/** Ordinary raster art adds white ink. A print mask can expose stock even
+ *  when no page mask or metallic artwork is present. */
 function needsMask(item: PlacedLayer, assets: CanvasAssets): boolean {
   switch (item.kind) {
     case "page": return item.role === "mask" && !!assets.images?.[item.asset];
-    case "image": return false;
+    case "image": return item.printMask?.effect === "metallic" && !!item.asset && !!assets.images?.[item.asset];
     case "barcode": return item.fillLayer === "metallic"
       || (item.S > 0 && item.stroke !== "none" && item.strokeLayer === "metallic");
     case "paths":
@@ -47,6 +47,8 @@ function sameMaskItem(a: PlacedLayer, b: PlacedLayer, assets: CanvasAssets, prev
       if (a.role !== b.role) return false;
       if (a.role === "background") return true;
     }
+    if (a.kind === "image" && b.kind === "image" && (a.printMask?.effect !== b.printMask?.effect
+      || a.printMask?.invert !== b.printMask?.invert)) return false;
     return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
       && (a.asset && assets.images?.[a.asset]) === (b.asset && previous.images?.[b.asset]);
   }

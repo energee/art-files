@@ -133,10 +133,34 @@ function tinted(bmp: ImageBitmap, color: string, mode: Mode): TintCanvas {
   const tintCache = tintCaches[mode];
   const hit = tintCache.get(bmp);
   if (hit?.color === color) return hit.canvas;
-  const canvas = hit?.canvas ?? (typeof document === "undefined"
-    ? new OffscreenCanvas(bmp.width, bmp.height) : document.createElement("canvas"));
-  canvas.width = bmp.width;
-  canvas.height = bmp.height;
+  const canvas = paintAlpha(bmp, color, false, hit?.canvas);
+  tintCache.set(bmp, { color, canvas });
+  return canvas;
+}
+
+/** Keep all four print-mask variants separate from ordinary bitmap tints. */
+const printMaskCache = new WeakMap<ImageBitmap, Map<number, TintCanvas>>();
+function printMaskBitmap(bmp: ImageBitmap, effect: "metallic" | "white", invert: boolean): TintCanvas {
+  let variants = printMaskCache.get(bmp);
+  if (!variants) printMaskCache.set(bmp, (variants = new Map()));
+  const key = (effect === "white" ? 2 : 0) + (invert ? 1 : 0);
+  let canvas = variants.get(key);
+  if (!canvas) {
+    canvas = paintAlpha(bmp, cssMask(effect), invert);
+    variants.set(key, canvas);
+  }
+  return canvas;
+}
+
+/** Inversion is bounded by the fitted bitmap, including in the plate worker. */
+function paintAlpha(bmp: ImageBitmap, color: string, invert: boolean, canvas?: TintCanvas): TintCanvas {
+  if (!canvas && typeof document === "undefined") {
+    canvas = new OffscreenCanvas(bmp.width, bmp.height);
+  } else {
+    canvas ??= document.createElement("canvas");
+    canvas.width = bmp.width;
+    canvas.height = bmp.height;
+  }
   const c = canvas.getContext("2d")!;
   if (invert) {
     c.fillStyle = color;
@@ -149,6 +173,7 @@ function tinted(bmp: ImageBitmap, color: string, mode: Mode): TintCanvas {
     c.fillStyle = color;
     c.fillRect(0, 0, canvas.width, canvas.height);
   }
+  return canvas;
 }
 
 /** Paint one plate from the plan. The canvas's pixel size sets the scale
