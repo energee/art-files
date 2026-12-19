@@ -52,9 +52,8 @@ export interface PlacedPaths {
   readonly stroke: StrokeSpec | null;
 }
 
-/** A raster collab logo's fitted rect. The bytes stay with the backend
- *  (keyed by id); art mode draws the image, mask mode paints the rect
- *  white-ink blue so a full-color logo prints on white ink. */
+/** A fitted raster. Ordinary artwork gets a white underlay; a print mask
+ *  modifies that underlay without drawing any colour. */
 export interface PlacedImage {
   readonly kind: "image";
   readonly id: string;
@@ -69,6 +68,8 @@ export interface PlacedImage {
    *  recolors the bitmap at draw time (#414). The exports ignore it — they
    *  embed bytes already tinted with tintRgba (useExport imageAssets, generate-lib). */
   readonly tint?: Fill;
+  /** Paint only the ink plate, through the fitted image's alpha. */
+  readonly printMask?: { effect: "metallic" | "white"; invert: boolean };
 }
 
 /** The barcode as one item: shared geometry plus everything both plates

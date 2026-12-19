@@ -123,6 +123,46 @@ it("leaves the zoom keys to the tab behind an open dialog", async () => {
   expect(zoomPct(container)).toBe(100);
 });
 
+it.each([{ metaKey: true }, { ctrlKey: true }])("duplicates one selected layer with D and %o", async (mods) => {
+  const { container } = await mount();
+  const row = (id: string) => container.querySelector<HTMLElement>(`[data-layer-id="${id}"] [data-slot="sidebar-menu-button"]`)!;
+  const ids = () => [...container.querySelectorAll<HTMLElement>("[data-layer-id]")].map((el) => el.dataset.layerId!);
+  const original = ids();
+  const duplicate = () => press({ key: "d", ...mods });
+  await duplicate();
+  await act(async () => row("background").click());
+  await duplicate();
+  expect(ids()).toEqual(original);
+  await act(async () => row("name").click());
+  expect(await duplicate()).toBe(true);
+  const copy = ids().find((id) => !original.includes(id))!;
+  expect(ids().filter((id) => id !== copy)).toEqual(original);
+  expect(row(copy).textContent).toContain("Name copy");
+  expect(rowSelected(container, copy)).toBe(true);
+  await press({ key: "z", ...mods });
+  expect(ids()).toEqual(original);
+});
+
+it.each([{ metaKey: true }, { ctrlKey: true }])("renames, hides and locks the selected layer with %o", async (mods) => {
+  const { container } = await mount();
+  const row = container.querySelector<HTMLElement>('[data-layer-id="name"]')!;
+  await act(async () => row.querySelector<HTMLElement>('[data-slot="sidebar-menu-button"]')!.click());
+  await press({ key: "r", ...mods });
+  await vi.waitFor(() => expect(row.querySelector("input")).toBe(document.activeElement));
+  const input = row.querySelector("input")!;
+  input.value = "Brand";
+  await press({ key: "Enter" }, input);
+  expect(row.textContent).toContain("Brand");
+  for (const [key, label] of [["H", "Brand: enabled"], ["L", "Lock Brand"]]) {
+    const state = () => row.querySelector(`[aria-label="${label}"]`)!.getAttribute("aria-pressed");
+    const before = state();
+    expect(await press({ key, shiftKey: true, ...mods })).toBe(true);
+    expect(state()).toBe(before === "true" ? "false" : "true");
+    await press({ key, shiftKey: true, ...mods });
+    expect(state()).toBe(before);
+  }
+});
+
 it("removes the selected layer with Delete or Backspace, but not while typing", async () => {
   const { container } = await mount();
   const select = (id: string) => act(async () => {
@@ -174,7 +214,7 @@ it("leaves Delete and the arrows alone while an in-place session is open", async
 it("offers Add … Layer and Remove Layer in the palette", async () => {
   await mount();
   const rows = await paletteRows();
-  for (const label of ["Add Text Layer", "Add Image Layer", "Add Barcode Layer", "Add QR Layer", "Remove Layer"])
+  for (const label of ["Add Text Layer", "Add Image Layer", "Add Mask Layer", "Add Barcode Layer", "Add QR Layer", "Remove Layer"])
     expect(rows.some((r) => r.startsWith(label)), label).toBe(true);
 });
 
@@ -325,7 +365,9 @@ it("names palette rows as the menus do, grouped by menu, with a check for what i
     "Export PDF", "Export PDF As…", "Export PSD", "Export PSD As…", "Use CMYK for PDFs",
   ]);
   expect(groups.Layer.map((r) => r.replace(/⌫$/, ""))).toEqual([
-    "Add Text Layer", "Add Image Layer", "Add Barcode Layer", "Add QR Layer", "Remove Layer",
+    "Add Text Layer", "Add Image Layer", "Add Mask Layer", "Add Barcode Layer", "Add QR Layer",
+    expect.stringMatching(/^Rename(⌘|Ctrl\+)R$/), expect.stringMatching(/^Duplicate Layer(⌘|Ctrl\+)D$/),
+    expect.stringMatching(/^Hide(⇧⌘|Ctrl\+Shift\+)H$/), expect.stringMatching(/^Lock(⇧⌘|Ctrl\+Shift\+)L$/), "Remove Layer",
   ]);
   expect(groups.View.slice(0, 9).map((r) => r.replace(/(⌘|Ctrl\+)?[0-9A-Z]$/, ""))).toEqual([
     "Label", "Mask", "Rendered", "Can", "One Can", "Four-Pack", "Layers", "Rulers", "Guides",

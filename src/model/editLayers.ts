@@ -5,10 +5,11 @@
 // references. The routing rule (where an edit lands follows the layer) is
 // spelled out once, in withLayer.
 import type {
-  BarcodeLayer, ImageLayer, LabelFile, Layer, LayerKind, Master, QrLayer, TextLayer,
+  AddLayerKind, BarcodeLayer, ImageLayer, LabelFile, Layer, Master, QrLayer, TextLayer,
 } from "./layers";
 import type { Box } from "./place";
 import { parseMaster } from "./layers";
+import { t } from "@/i18n";
 import { isImportedFontId, type ImportedFontId } from "../fontCatalog";
 import { isPlain, unsafePath, type DeepPartial } from "./merge";
 import { applyDiff, mergeLayer, resolveLayers } from "./resolveLayers";
@@ -40,7 +41,7 @@ const CODE = { ...KEYLINE, fill: "#000000", layer: "white", stroke: "#FFFFFF" } 
 /** A sensible starting layer per kind, dropped at the center guide 100pt
  *  down. Text and image styles mirror starterLayers' defaults so a new layer
  *  looks like it belongs; codes take CODE. */
-function defaultLayer(kind: LayerKind, id: string): Layer {
+function defaultLayer(kind: AddLayerKind, id: string): Layer {
   const base = { id, enabled: true, x: CENTER_X, anchor: "center" as const, y: 100 };
   switch (kind) {
     case "text": {
@@ -48,8 +49,10 @@ function defaultLayer(kind: LayerKind, id: string): Layer {
         lines: [{ text: "", ...GOLD_METAL }], style: KEYLINED };
       return l;
     }
+    case "mask":
     case "image": {
-      const l: ImageLayer = { ...base, kind, name: "Image", asset: "", w: 60,
+      const l: ImageLayer = { ...base, kind: "image", name: kind === "mask" ? "Mask" : "Image", asset: "", w: 60,
+        ...(kind === "mask" ? { role: "printMask" as const } : {}),
         style: { ...GOLD_METAL, strokeLayer: DEFAULT_STROKE_LAYER } };
       return l;
     }
@@ -78,7 +81,7 @@ function allIds(master: Master): Set<string> {
  *  into that variant's diff (it exists only while the variant is on);
  *  otherwise it joins master.layers at the end, or right after `after`. */
 export function addLayer(
-  master: Master, kind: LayerKind, opts: { variant?: string; after?: string } = {},
+  master: Master, kind: AddLayerKind, opts: { variant?: string; after?: string } = {},
 ): { master: Master; id: string } {
   const id = mintLayerId(kind, allIds(master));
   const layer = defaultLayer(kind, id);
@@ -98,11 +101,38 @@ export function addLayer(
  *  then vanished on reopen with its value benched.
  *  ponytail: Save Master's review skips label-only layers (masterChanges),
  *  so this layer cannot be promoted into the template yet. */
-export function addLabelLayer(doc: Doc, kind: LayerKind): { doc: Doc; id: string } {
-  const taken = allIds(doc.master);
-  for (const k of Object.keys(doc.label.overrides ?? {})) taken.add(k);
-  const id = mintLayerId(kind, taken);
+export function addLabelLayer(doc: Doc, kind: AddLayerKind): { doc: Doc; id: string } {
+  const id = mintLayerId(kind, documentIds(doc));
   const label = { ...doc.label, overrides: { ...doc.label.overrides, [id]: defaultLayer(kind, id) } };
+  return { id, doc: { ...doc, label } };
+}
+
+/** Label values can outlive their layers after a master switch or removal;
+ *  their ids must not be reused by a new label layer or duplicate. */
+function documentIds(doc: Doc): Set<string> {
+  const ids = allIds(doc.master);
+  for (const id of Object.keys(doc.label.overrides ?? {})) ids.add(id);
+  for (const id of Object.keys(doc.label.values)) ids.add(id);
+  return ids;
+}
+
+/** Copy the resolved content into the current editing scope. Code layers
+ *  keep their template, not the current expansion of its field references. */
+export function duplicateLayerIn(
+  doc: Doc, layer: Layer, variant?: string,
+  id = mintLayerId(layer.kind === "image" && layer.role === "printMask" ? "mask" : layer.kind, documentIds(doc)),
+): { doc: Doc; id: string } {
+  const copy = { ...layer, id, name: t("{{name}} copy", { name: layer.name }) };
+  if (copy.kind === "barcode" || copy.kind === "qr") {
+    copy.value = copy.format ?? copy.value;
+    delete copy.format;
+  }
+  if (variant !== undefined) {
+    variantOf(doc.master, variant);
+    const master = withVariant(doc.master, variant, (v) => withEntries(v, { ...v.layers, [id]: copy }));
+    return { id, doc: { ...doc, master } };
+  }
+  const label = { ...doc.label, overrides: { ...doc.label.overrides, [id]: copy } };
   return { id, doc: { ...doc, label } };
 }
 
@@ -243,9 +273,6 @@ function blockShifted<T>(list: readonly T[], ids: ReadonlySet<string>, idOf: (x:
  *  layer only reorders among its peers. The target index is clamped to the
  *  ends; a move that lands where it started returns `master` itself. */
 export function moveLayers(master: Master, ids: readonly string[], id: string, delta: number): Master {
-  // ponytail: a label-only legacy layer (#264) has no draw-order slot of its
-  // own (resolveLayers appends it), so it doesn't reorder; add a label-side
-  // order if anyone needs to move one.
   if (!master.layers.some((l) => l.id === id) && !master.variants.some((v) => id in v.layers)) return master;
   const block = new Set(ids);
   const where = whereLayerLives(master, id);
@@ -264,6 +291,27 @@ export function moveLayers(master: Master, ids: readonly string[], id: string, d
   const order = keys.map((k) => (masterIds.has(k) ? k : reordered[n++]));
   return withVariant(master, v.id, (x) =>
     withEntries(x, Object.fromEntries(order.map((k) => [k, x.layers[k]]))));
+}
+
+/** Document-side reorder: label-only layers draw in their override key
+ *  order, after the template's layers. Only their keys move; overrides of
+ *  template layers keep their slots and never join the selected block. */
+export function moveLayersIn(doc: Doc, ids: readonly string[], id: string, delta: number): Doc {
+  if (!isLabelOnly(doc.master, doc.label, id)) {
+    const master = moveLayers(doc.master, ids, id, delta);
+    return master === doc.master ? doc : { ...doc, master };
+  }
+  const overrides = doc.label.overrides!;
+  const keys = Object.keys(overrides);
+  const defined = allIds(doc.master);
+  const added = keys.filter((key) => overrides[key].kind && !defined.has(key));
+  const reordered = blockShifted(added, new Set(ids), (key) => key, added.indexOf(id), delta);
+  if (!reordered) return doc;
+  const addedIds = new Set(added);
+  let n = 0;
+  const order = keys.map((key) => addedIds.has(key) ? reordered[n++] : key);
+  const label = { ...doc.label, overrides: Object.fromEntries(order.map((key) => [key, overrides[key]])) };
+  return { ...doc, label };
 }
 
 // --- Content, policy, position ---------------------------------------------

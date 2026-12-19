@@ -85,6 +85,33 @@ describe("sharedPatch", () => {
       .toEqual([["logo", { tintRaster: true }], ["photo", { tintRaster: true }]]);
   });
 
+  it("keeps mask effects and inversion isolated from artwork and page masks", () => {
+    const mask = image({ id: "mask", role: "printMask" });
+    const second = image({ id: "second", role: "printMask" });
+    const page = image({ id: "page", role: "mask" });
+    const patch = { maskEffect: "white", invertMask: true } as const;
+    expect(sharedPatch(mask, [peer(second, true), peer(image(), true), peer(page), peer(text())], patch))
+      .toEqual([["mask", patch], ["second", patch]]);
+    expect(sharesPath(image(), peer(mask), "maskEffect")).toBe(false);
+    expect(sharesPath(mask, peer(image(), true), "tintRaster")).toBe(false);
+    expect(sharesPath(mask, peer(text()), "style.fill")).toBe(false);
+    expect(sharedPatch(text(), [peer(mask, true)], { style: { fill: "#000000", layer: "white" } }))
+      .toEqual([["name", { style: { fill: "#000000", layer: "white" } }]]);
+    expect(sharedPatch(image(), [peer(mask, true)], { tintRaster: true }))
+      .toEqual([["logo", { tintRaster: true }]]);
+  });
+
+  it("shares mask geometry and canvas actions without sharing its role", () => {
+    const mask = image({ id: "mask", role: "printMask" });
+    const page = image({ id: "page", role: "mask" });
+    const geometry = { x: 25, y: 30, w: 60, h: 45, locked: true };
+    const patch = { ...geometry, fit: "cover" as const };
+    expect(sharedPatch(image(), [peer(mask), peer(page)], patch))
+      .toEqual([["logo", patch], ["mask", geometry]]);
+    expect(sharedPatch(mask, [peer(image())], { enabled: false }))
+      .toEqual([["mask", { enabled: false }], ["logo", { enabled: false }]]);
+  });
+
   it("keeps a cleared field's undefined, so the write can delete it everywhere", () => {
     const other = text({ id: "tagline", width: 80 });
     const entries = sharedPatch(text(), [peer(other)], { width: undefined });
@@ -97,6 +124,15 @@ describe("isMixed", () => {
     const others = [peer(barcode({ style: { ...STYLE, fill: "#000000" } }))];
     expect(isMixed(text(), others, ["style.fill"])).toBe(true);
     expect(isMixed(text(), others, ["style.layer"])).toBe(false);
+  });
+
+  it("compares mask defaults by their effective values and ignores ordinary images", () => {
+    const mask = image({ id: "mask", role: "printMask" });
+    const explicit = image({ id: "second", role: "printMask", maskEffect: "metallic", invertMask: false });
+    expect(isMixed(mask, [peer(explicit)], ["maskEffect", "invertMask"])).toBe(false);
+    expect(isMixed(mask, [peer(image({ maskEffect: "white", invertMask: true }))], ["maskEffect", "invertMask"])).toBe(false);
+    expect(isMixed(mask, [peer({ ...explicit, maskEffect: "white" })], ["maskEffect"])).toBe(true);
+    expect(isMixed(mask, [peer({ ...explicit, invertMask: true })], ["invertMask"])).toBe(true);
   });
 
   it("ignores layers the control does not reach", () => {

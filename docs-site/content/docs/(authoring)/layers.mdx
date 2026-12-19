@@ -20,8 +20,9 @@ The list is for building the label, so it doesn't mark what this label changed f
 
 Right-click a row, or press and hold it on a touch screen, for everything you can do to a layer. It selects the row first, unless the row is already part of the selection, and each action applies to the whole selection.
 
-- **Rename** (one layer only)
-- **Hide** or **Show**, and **Lock** or **Unlock** (not on page art)
+- **Rename** (`⌘R`, one layer only). Enter saves and Escape cancels.
+- **Duplicate** (`⌘D` / `Ctrl+D`) copies one text, image, mask, barcode or QR layer and selects the copy. It starts in the same position. The full-page Background and Metallic mask each have just one slot, so they can't be duplicated.
+- **Hide** or **Show** (`⇧⌘H`), and **Lock** or **Unlock** (`⇧⌘L`, not on page art)
 - **Bring Forward** (`⌥↑`) and **Send Backward** (`⌥↓`)
 - **Reset to Master** puts the layer's position, type and colour back to the master's and keeps what you typed into it. It is greyed out on a layer this label hasn't restyled
 - **Remove** (Delete or Backspace). Undo restores removed layers
@@ -38,7 +39,17 @@ Click a row to select it (inspector opens). The selected row is tinted blue. `�
 One line: the title, then Add layer.
 
 - **Variants.** Switch them on or off for this label in the Master picker above the list. See [Variants](/docs/variants).
-- **Add layer.** Text, Image, Barcode, or QR (also in the menu bar: Layer → Add Text Layer, and the Image, Barcode and QR rows under it). It's saved in the `.label`, not the master. While you're switched to a variant, it goes into that variant instead.
+- **Add layer.** Text, Image, Mask, Barcode, or QR (also in the **Layer** menu). It's saved in the `.label`, not the master. While you're switched to a variant, it goes into that variant instead.
+
+## Mask layers
+
+Choose **Add layer → Mask** to open the Mask view. Drop a transparent PNG, WebP or SVG into the new layer's file field. Drag the shape into place and resize it with the corner handles. This only changes the White Ink plate, not your artwork.
+
+- **Reveal metallic** removes white ink so the stock shows through the colour. **Add white ink** puts ink back, for example under lettering inside a metallic area.
+- Opacity sets the strength. All colours work alike. A file with an opaque background affects its entire rectangle. **Invert mask** swaps transparent and opaque areas inside that rectangle only.
+- Duplicate a mask to reuse its shape. Each copy has its own position, size, effect and file assignment. Drag rows to change the order within the same group of layers. Where shapes overlap, the higher layer applies last.
+
+Press **2** to check the plate (blue is white ink, white is exposed stock), **3** for Rendered or **4** for Can. The combined result prints in the White Ink spot plate and in separate mask exports.
 
 ## Page art
 

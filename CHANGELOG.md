@@ -6,9 +6,21 @@ that section to the new version (see .agents/release-steward.md).
 
 ## [Unreleased]
 
+### Added
+- **Layer shortcuts:** rename a layer with **⌘R**, hide or show the selection with **⇧⌘H**, and lock or unlock it with **⇧⌘L**. Use Ctrl instead of Command on Windows.
+- Press **⌘D** (Ctrl+D on Windows), or choose **Duplicate** from a layer's right-click menu, to make an independently editable copy of text, artwork, a mask, a barcode or a QR code.
+- **Add layer → Mask** places a transparent PNG, WebP or SVG over part of the label. Reveal metallic stock or add white ink without changing the artwork. Move, resize, invert, duplicate and stack masks alongside the full-page Metallic mask.
+
 ### Changed
 - **Rendered and Can** start preparing when you hover or focus either control. Rendered opens without loading the can model. Switch back from Label or Mask within 30 seconds to reuse an unchanged preview.
 - **Rendered and Can** keep your artwork visible while 3D loads, then sharpen the artwork and foil together. Captiva prepares frequently used views while idle and saves up to eight recent previews locally for reuse. Print exports are unchanged.
+- Edit **Style** directly on the label with **T** or a double-click. Type to filter suggestions, pick one with the arrow keys and Enter, or keep your own wording.
+- Suggestions put your most frequent picks first, breaking ties by the most recent pick. This order stays on your device and doesn't change the master.
+- **Layer properties** pairs related settings and hides unused heading scale on plain text. **Position** puts X, Y, Anchor, Rotate and Bind on one line when space allows.
+- Click the **sliders** to rename, hide, lock or remove a layer and edit its settings. Hover for the layer name, or select several layers to see their count.
+- **Rendered** lights the label from the front and slightly below. Tilt the label or turn **Lighting** in the single-can and four-pack previews to see highlights move across metallic details.
+- **Document recovery** now shows each filename and recovery time in a compact, centered dialog. Press Enter to restore, choose Later to keep the copies for next launch, or confirm before discarding them.
+- The Metallic mask row, metallic fill and stroke controls, and white ink toggle share a stacked-plate icon. The larger metallic controls use a solid icon when on and a dimmed one when off, without a gray box.
 
 ### Fixed
 - Detaching or deleting a guide after a label fails to load now reports the failure instead of saying it is still loading. The guide and its layers stay unchanged until loading succeeds.

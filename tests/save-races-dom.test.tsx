@@ -1713,6 +1713,12 @@ const field = (selector: string) => vi.waitFor(() => {
   expect(el).not.toBeNull();
   return el!;
 });
+// The preview is unavailable in this suite, so Edit opens the inspector fallback.
+const openStyleChoice = async () => {
+  await selectLayer("styleLine");
+  await act(async () => document.getElementById("styleLine-content")!.click());
+  return field('input#styleLine-content[role="combobox"]');
+};
 const openFillHex = async () => {
   const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Quick Fill color"]')!;
   await act(async () => {
@@ -1732,8 +1738,7 @@ const savedLabel = (written: Uint8Array[]) => JSON.stringify(unpackLabel(written
 it("⌘S from a ChoiceBox saves what the field shows (#684)", async () => {
   const written = recordingPicker();
   await mount();
-  await selectLayer("styleLine");
-  const box = await field('input[role="combobox"]');
+  const box = await openStyleChoice();
   await typeInto(box, "Hazy IPA");
   await pressSave(box);
   expect(savedLabel(written)).toContain("Hazy IPA");
@@ -1742,8 +1747,7 @@ it("⌘S from a ChoiceBox saves what the field shows (#684)", async () => {
 it("⌘S with a draft on a clean tab saves it, though the command started disabled (#684)", async () => {
   const written = recordingPicker();
   const { onMeta } = await mount();
-  await selectLayer("styleLine");
-  const box = await field('input[role="combobox"]');
+  const box = await openStyleChoice();
   await pressSave(document.body);
   await vi.waitFor(() => expect(onMeta.mock.lastCall?.[0]).toMatchObject({ dirty: false }));
   await typeInto(box, "Hazy IPA");
@@ -1777,8 +1781,7 @@ it("⌘S from a hex box saves a 3-digit colour that only commits on blur (#684)"
 it("⌘S from a hex box keeps an edit made after the box last rendered (#684, #715)", async () => {
   const written = recordingPicker();
   await mount();
-  await selectLayer("styleLine");
-  await typeInto(await field('input[role="combobox"]'), "Hazy IPA");
+  await typeInto(await openStyleChoice(), "Hazy IPA");
   const hex = await openFillHex();
   await typeInto(hex, "#abc");
   await pressSave(hex);
@@ -1789,8 +1792,7 @@ it("⌘S from a hex box keeps an edit made after the box last rendered (#684, #7
 it("⌘S leaves focus in a field with nothing to commit (#684)", async () => {
   recordingPicker();
   await mount();
-  await selectLayer("styleLine");
-  const box = await field('input[role="combobox"]');
+  const box = await openStyleChoice();
   await act(async () => box.focus());
   await pressSave(box);
   expect(document.activeElement).toBe(box);

@@ -85,8 +85,11 @@ export const Position = memo(function Position(props: Ctx & {
       onChange={(v) => set({ y: v })}
     />
   );
-  // Named by the line's direction, as the picker names it: guideX places on
-  // a vertical line, guideY on a horizontal one.
+  const compact = props.floating;
+  const actionSize = compact ? "icon-lg" : "sm";
+  const actionClass = compact ? "size-[30px] touch:size-tap" : "min-w-fit flex-1";
+  const actionLabel = (label: string) => <span className={compact ? "sr-only" : undefined}>{label}</span>;
+  // Name each guide by the direction of its line, as the picker does.
   const xBadge = showX && badge(["guideX", "anchor"], t("Vertical guide"));
   const yBadge = showY && badge(["guideY", "vAnchor"], t("Horizontal guide"));
   // Image layers are the one kind no backend rotates: raster art places as
@@ -97,23 +100,22 @@ export const Position = memo(function Position(props: Ctx & {
     <div className="group/reset flex flex-1 items-center gap-1.5 [&>span:empty]:hidden">
       <BadgeSlot badge={badge(["rotation"], t("Rotation"))} />
       <Toggle
-        size="sm" variant="format" className="min-w-fit flex-1 border border-input"
+        size={compact ? "icon" : "sm"} variant="format" className={cn("border border-input", actionClass)}
         pressed={layer.rotation === 90}
         onPressedChange={(on) => set({ rotation: on ? 90 : 0 })}
         aria-label={t("Rotate 90°")}
         title={t("Rotate 90° counter-clockwise (reads bottom to top)")}
       >
-        <RotateCcw data-icon="inline-start" aria-hidden="true" /> {t("Rotate 90°")}
+        <RotateCcw aria-hidden="true" /> {actionLabel(t("Rotate 90°"))}
       </Toggle>
     </div>
   );
-  // Binding remains a separate action, not another guide or rotation icon.
   const bind = !binding && !props.multi && (
     <DropdownMenu>
       <DropdownMenuTrigger render={
-        <Button variant="outline" size="sm" className="min-w-fit flex-1" aria-label={t("Bind to layer…")}
+        <Button variant="outline" size={actionSize} className={actionClass} aria-label={t("Bind to layer…")} title={t("Bind to layer…")}
           disabled={!props.onBind || others.length === 0}>
-          <Link2 data-icon="inline-start" aria-hidden="true" /> {t("Bind to layer…")}
+          <Link2 aria-hidden="true" /> {actionLabel(t("Bind to layer…"))}
         </Button>
       } />
       <DropdownMenuContent align="start">
@@ -136,23 +138,25 @@ export const Position = memo(function Position(props: Ctx & {
   return (
     <div className="flex flex-col gap-2">
       {!props.floating && <Heading>{t("Position")}</Heading>}
-      {pair(xField, yField)}
-      <div className="group/reset flex flex-wrap items-center gap-1.5 [&>span:empty]:hidden">
-        <Button className="min-w-fit flex-1" disabled={!props.onPickGuide} onClick={props.onPickGuide}>
-          <Anchor data-icon="inline-start" aria-hidden="true" /> {t("Anchor to guide")}
-        </Button>
-        <BadgeSlot badge={<>{!xTarget && xBadge}{!yTarget && yBadge}</>} />
+      <div className={compact ? "flex flex-wrap items-center gap-2" : "contents"}>
+        <div className={compact ? "min-w-0 flex-1 basis-72 touch:basis-full" : "contents"}>
+          {pair(xField, yField)}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="group/reset flex flex-1 items-center gap-1.5 [&>span:empty]:hidden">
+            <Button size={actionSize} className={actionClass} title={t("Anchor to guide")} disabled={!props.onPickGuide} onClick={props.onPickGuide}>
+              <Anchor aria-hidden="true" /> {actionLabel(t("Anchor to guide"))}
+            </Button>
+            <BadgeSlot badge={<>{!xTarget && xBadge}{!yTarget && yBadge}</>} />
+          </div>
+          {rotation}
+          {bind}
+        </div>
       </div>
       {showX && xTarget && <GuideRelationship target={xTarget} unit={props.unit} badge={xBadge}
         offset={layer.x} onResetOffset={props.onResetGuide} onDetach={props.onDetachGuide} />}
       {showY && typeof y === "number" && yTarget && <GuideRelationship target={yTarget} unit={props.unit} badge={yBadge}
         offset={y} onResetOffset={props.onResetGuide} onDetach={props.onDetachGuide} />}
-      {(rotation || bind) && (
-        <div className="flex flex-wrap items-center gap-2 border-t pt-2">
-          {rotation}
-          {bind}
-        </div>
-      )}
       {binding && !props.multi && (
         <>
           <Field label={t("Bound to")} badge={badge(["binding", "y"], t("Binding"))}>
@@ -216,7 +220,7 @@ type TextProps = Ctx & { layer: TextLayer; fontFamily?: string };
 
 /** Typography's rows around CharacterHeight, the one row that follows the
  *  text being typed: it stays out of the memoized halves so they can skip. */
-export function TextGeometry(props: TextProps) {
+export function TextGeometry(props: TextProps & { showHeadingScale: boolean }) {
   const { layer, set } = props;
   const setSize = useCallback((size: number) => set({ size }), [set]);
   return (
@@ -412,7 +416,7 @@ const TextFace = memo(function TextFace(props: TextProps) {
   );
 }, ignoringContentAndPlacement);
 
-const TextSetting = memo(function TextSetting(props: TextProps) {
+const TextSetting = memo(function TextSetting(props: TextProps & { showHeadingScale: boolean }) {
   const { layer, set, badge } = props;
   const { t } = useTranslation();
   const { aligns } = useInspectorOptions();
@@ -423,39 +427,61 @@ const TextSetting = memo(function TextSetting(props: TextProps) {
         <Segmented label={t("Align")} value={layer.align} options={aligns}
           badge={badge(["align"], t("Align"))} onChange={(align) => set({ align })} />
       )}
-      <BlankableField
-        id={`${id}-width`} label={t("Wrap width")} unit={props.unit} key={props.unit} placeholder={t("none")}
-        value={layer.width} min={1} max={2000} {...PT}
-        badge={badge(["width"], t("Wrap width"))}
-        onChange={(width) => set({ width })}
-      />
-      <ScrubField badge={badge(["leading"], t("Leading"))}
-        id={`${id}-leading`} label={t("Line spacing")} unit="×"
-        value={layer.leading ?? 1.2} min={0.5} max={4} step={0.01} dragStep={0.05}
-        onChange={(leading) => set({ leading })}
-      />
-      <ScrubField badge={badge(["headerScale"], t("Header scale"))}
-        id={`${id}-header-scale`} label={t("Heading scale")} unit="×"
-        value={layer.headerScale ?? 1} min={0.5} max={4} step={0.01} dragStep={0.05}
-        onChange={(headerScale) => set({ headerScale })}
-      />
-      {/* Clamped both ends by the field: tracking wide enough to overrun
-          the label reads as a broken line, not a style. */}
-      <ScrubField badge={badge(["style.letterSpacing"], t("Letter Spacing"))}
-        id={`${id}-tracking`} label={t("Letter spacing")} unit="pt"
-        unitTitle={t("Letter spacing is always points")}
-        value={layer.style.letterSpacing ?? 0} min={-2} max={20} step={0.01} dragStep={0.1}
-        onChange={(letterSpacing) => set({ style: { letterSpacing } })}
-      />
-      {/* A display transform, not an edit: the stored text keeps its
-          typed case, which is what lets the QR's {name|slug} still read
-          it. Legacy masters author it one level up, hence uppercaseOf. */}
-      <SwitchRow
-        label={t("Uppercase")} checked={uppercaseOf(layer)}
-        badge={badge(["style.uppercase", "uppercase"], t("Uppercase"))}
-        onChange={(uppercase) => set({ style: { uppercase } })}
-      />
+      <FieldPair>
+        <BlankableField
+          id={`${id}-width`} label={t("Wrap width")} unit={props.unit} key={props.unit} placeholder={t("none")}
+          value={layer.width} min={1} max={2000} {...PT}
+          badge={badge(["width"], t("Wrap width"))}
+          onChange={(width) => set({ width })}
+        />
+        <ScrubField badge={badge(["leading"], t("Leading"))}
+          id={`${id}-leading`} label={t("Line spacing")} unit="×"
+          value={layer.leading ?? 1.2} min={0.5} max={4} step={0.01} dragStep={0.05}
+          onChange={(leading) => set({ leading })}
+        />
+      </FieldPair>
+      <FieldPair>
+        <ScrubField badge={badge(["style.letterSpacing"], t("Letter Spacing"))}
+          id={`${id}-tracking`} label={t("Letter spacing")} unit="pt"
+          unitTitle={t("Letter spacing is always points")}
+          value={layer.style.letterSpacing ?? 0} min={-2} max={20} step={0.01} dragStep={0.1}
+          onChange={(letterSpacing) => set({ style: { letterSpacing } })}
+        />
+        {/* Display only: keep the typed case for references such as {name|slug}. */}
+        <SwitchRow
+          label={t("Uppercase")} checked={uppercaseOf(layer)}
+          badge={badge(["style.uppercase", "uppercase"], t("Uppercase"))}
+          onChange={(uppercase) => set({ style: { uppercase } })}
+        />
+      </FieldPair>
+      {props.showHeadingScale && (
+        <ScrubField badge={badge(["headerScale"], t("Header scale"))}
+          id={`${id}-header-scale`} label={t("Heading scale")} unit="×"
+          value={layer.headerScale ?? 1} min={0.5} max={4} step={0.01} dragStep={0.05}
+          onChange={(headerScale) => set({ headerScale })}
+        />
+      )}
     </>
+  );
+}, ignoringContentAndPlacement);
+
+/** Mask operations stay visible even when the floating properties panel is closed. */
+export const PrintMaskControls = memo(function PrintMaskControls(props: Ctx & { layer: ImageLayer }) {
+  const { layer, set, badge } = props;
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-1.5">
+      <SelectField id={`${layer.id}-mask-effect`} label={t("Effect")} stacked
+        badge={badge(["maskEffect"], t("Effect"))} value={layer.maskEffect ?? "metallic"}
+        items={[
+          { value: "metallic" as const, label: t("Reveal metallic") },
+          { value: "white" as const, label: t("Add white ink") },
+        ]}
+        onChange={(maskEffect) => set({ maskEffect })} />
+      <SwitchRow label={t("Invert mask")} checked={!!layer.invertMask}
+        badge={badge(["invertMask"], t("Invert mask"))}
+        onChange={(invertMask) => set({ invertMask })} />
+    </div>
   );
 }, ignoringContentAndPlacement);
 
@@ -474,22 +500,24 @@ export const ImageGeometry = memo(function ImageGeometry(props: Ctx & { layer: I
   if (page) return null;
   return (
     <div className="space-y-1.5">
-      {!props.floating && <Heading>{t("Image")}</Heading>}
-      <DimensionField badge={badge(["w"], t("Width"))}
-        id={`${id}-w`} label={t("Width")} unit={props.unit} value={layer.w}
-        min={1} max={2000} {...PT}
-        onChange={(w) => set({ w })}
-      />
-      <BlankableField
-        id={`${id}-h`} label={t("Height")} unit={props.unit} key={props.unit} placeholder={t("auto")}
-        value={layer.h} min={1} max={2000} {...PT}
-        badge={badge(["h"], t("Height"))}
-        onChange={(h) => set({ h })}
-      />
-      {!props.floating && fit}
+      {!props.floating && <Heading>{layer.role === "printMask" ? t("Mask") : t("Image")}</Heading>}
+      <FieldPair>
+        <DimensionField badge={badge(["w"], t("Width"))}
+          id={`${id}-w`} label={t("Width")} unit={props.unit} value={layer.w}
+          min={1} max={2000} {...PT}
+          onChange={(w) => set({ w })}
+        />
+        <BlankableField
+          id={`${id}-h`} label={t("Height")} unit={props.unit} key={props.unit} placeholder={t("auto")}
+          value={layer.h} min={1} max={2000} {...PT}
+          badge={badge(["h"], t("Height"))}
+          onChange={(h) => set({ h })}
+        />
+      </FieldPair>
+      {!props.floating && layer.role !== "printMask" && fit}
       {/* Raster only: an SVG already takes the fill, so the switch would do
           nothing there. */}
-      {props.rasterArt && (
+      {props.rasterArt && layer.role !== "printMask" && (
         <SwitchRow
           label={t("Tint raster")} checked={!!layer.tintRaster}
           badge={badge(["tintRaster"], t("Tint raster"))}

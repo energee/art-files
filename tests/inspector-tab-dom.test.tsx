@@ -130,7 +130,7 @@ it("Tab from a choice field closes its list, keeps what was typed and moves on",
   expect(await tab()).toBe(true);
   await expectEditing("name");
   expect(document.querySelectorAll("[data-choice], [data-novel]")).toHaveLength(0);
-  await act(async () => { rowButton("styleLine").click(); });
+  await editLayer("styleLine");
   expect((field("styleLine") as HTMLInputElement).value).toBe("Mild Ale");
 });
 

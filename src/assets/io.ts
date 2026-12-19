@@ -8,6 +8,7 @@ import type { Fill } from "@/types";
 import { bytesPart } from "@/filePickers";
 import { EMBEDDABLE_RASTER, mimeFor, rasterKind, tintRgba } from "@/collab";
 import { svgAspect } from "@/logo";
+import { DESIGN_DPI, PAGE } from "@/layout";
 import { strToU8 } from "fflate";
 import type { LabelAsset, LabelAssets } from "@/labelfile";
 import type { CollabImage } from "@/pdf/build";
@@ -147,6 +148,38 @@ export async function readCustomImage(f: File): Promise<Decoded<CustomFile>> {
   const aspect = bmp.width / bmp.height;
   bmp.close();
   return { image: { kind: rasterKind(f.name), bytes }, name: f.name, aspect };
+}
+
+/** Keep the SVG viewport (including transparent margins), not the cropped
+ *  ink bounds of a recolorable logo. Decode as an isolated image, never
+ *  insert uploaded markup into the document. */
+async function svgMaskCanvas(f: File): Promise<HTMLCanvasElement> {
+  const img = new Image();
+  const url = URL.createObjectURL(new Blob([f], { type: "image/svg+xml" }));
+  try {
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(PAGE.w / img.naturalWidth, PAGE.h / img.naturalHeight) * DESIGN_DPI / 72;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** A single alpha source for the editor, saved files and headless print.
+ *  PNGs keep their original bytes; WebP and SVG are converted once. */
+export async function readPrintMask(f: File): Promise<Decoded<CustomFile>> {
+  if (/\.png$/i.test(f.name)) return readCustomImage(f);
+  const canvas = mimeFor(f.name) === "image/svg+xml" ? await svgMaskCanvas(f) : await decodeToCanvas(f);
+  return {
+    image: { kind: "png", bytes: await canvasToPng(canvas) },
+    name: `${f.name.replace(/\.[^.]+$/, "")}.png`,
+    aspect: canvas.width / canvas.height,
+  };
 }
 
 /** Longest preview-texture edge in px. Sized to the 3D label texture

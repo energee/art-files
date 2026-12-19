@@ -3,6 +3,9 @@
 // the layer's drawn glyphs at label metrics (turned with the text for a
 // rotated layer), with the sidebar's validation error under it. Split out of
 // PreviewCompare.tsx (#433), which owns when a session opens and closes.
+import { useState } from "react";
+import { createPortal } from "react-dom";
+import { useChoiceList } from "./useChoiceList";
 import { strokeSpec, type MeasureFace } from "@/plan";
 import { useTranslation } from "@/i18n";
 import { facesOf } from "@/planLayers";
@@ -32,6 +35,7 @@ export function InPlacePlainField(props: {
   onClose: () => void;
   /** Click-away guard (see PreviewCompare's pointerdown capture effect). */
   fieldRef: React.RefObject<HTMLDivElement | null>;
+  toolbarRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const { t } = useTranslation();
   const { layer, fontCss, box: b, measure, onApply, onClose, fieldRef } = props;
@@ -40,6 +44,13 @@ export function InPlacePlainField(props: {
   const faces = facesOf(layer);
   const size = layer.size;
   const typed = layer.lines[0]?.text ?? "";
+  const label = t("Edit {{name}} text", { name: (layer.title ?? layer.name).toLowerCase() });
+  const [original] = useState(typed);
+  const choices = layer.input ? undefined : layer.choices;
+  const picker = useChoiceList(`${layer.id}-content`, choices, typed, typed !== original, (text) => {
+    if (text !== typed) onApply([{ ...st, text }]);
+    onClose();
+  }, label);
   const ls = st.letterSpacing ?? 0;
   const stroke = strokeSpec(st);
   const edge = stroke?.w ?? 0;
@@ -110,17 +121,21 @@ export function InPlacePlainField(props: {
           autoFocus
           value={typed}
           inputMode={layer.input === "number" ? "decimal" : undefined}
-          aria-label={t("Edit {{name}} text", { name: (layer.title ?? layer.name).toLowerCase() })}
+          aria-label={label}
+          {...(choices?.length ? picker.input : {})}
           aria-invalid={!check.ok || undefined} aria-describedby={check.ok ? undefined : errorId}
           onFocus={(e) => {
             if (layer.input === "number") return e.currentTarget.select();
             const end = e.currentTarget.value.length;
             e.currentTarget.setSelectionRange(end, end);
           }}
-          onChange={(e) => onApply([{ ...st, text: e.target.value }])}
+          onChange={(e) => {
+            picker.reset();
+            onApply([{ ...st, text: e.target.value }]);
+          }}
           onKeyDown={(e) => {
             // WebKit's IME-confirming Enter arrives after compositionend as keyCode 229.
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (e.nativeEvent.isComposing || e.keyCode === 229 || picker.onKeyDown(e)) return;
             if (e.key === "Enter" || e.key === "Escape") {
               e.preventDefault(); e.stopPropagation(); onClose();
             }
@@ -156,6 +171,13 @@ export function InPlacePlainField(props: {
           <span className="whitespace-nowrap">{layer.suffix}</span>
         )}
       </div>
+      {picker.list && createPortal(
+        <div ref={props.toolbarRef} className="fixed z-50 w-60"
+          onPointerDown={(e) => e.stopPropagation()}>
+          {picker.list}
+        </div>,
+        document.body,
+      )}
       {!check.ok && (
         // Outside the rotated row so it reads level; UI face, clear of the ticks.
         <p id={errorId} className={cn("absolute whitespace-nowrap rounded-sm bg-popover px-1 font-sans text-xs font-normal leading-4 tracking-normal normal-case text-destructive-text shadow-sm", chipAt)}>{check.error}</p>

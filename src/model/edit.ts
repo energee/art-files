@@ -24,8 +24,8 @@
 //   editSave     — dirty check, Untitled restore, Save Master review
 export type { Doc } from "./editRecords";
 export {
-  addLabelLayer, addLayer, adoptMaster, clearOverride, isLabelOnly, labelOverriddenPaths, masterAssetIds, masterFontIds, mintLayerId,
-  heldAssetIds, moveLayers, overriddenPaths, overrideBadges, patchLayer, patchLayerIn, referencedAssetIds, referencedFontIds,
+  addLabelLayer, addLayer, adoptMaster, clearOverride, duplicateLayerIn, isLabelOnly, labelOverriddenPaths, masterAssetIds, masterFontIds, mintLayerId,
+  heldAssetIds, moveLayers, moveLayersIn, overriddenPaths, overrideBadges, patchLayer, patchLayerIn, referencedAssetIds, referencedFontIds,
   removeLayer, removeLayerIn, setLayer, setLayerIn, unsetLayerKeys, whereLayerLives,
   type OverrideBadges,
 } from "./editLayers";

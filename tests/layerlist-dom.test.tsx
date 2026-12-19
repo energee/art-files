@@ -54,6 +54,7 @@ function baseProps(over: Partial<LayerListProps> = {}): LayerListProps {
     onSelect: vi.fn(),
     onToggle: vi.fn(),
     onRename: vi.fn(),
+    onDuplicate: vi.fn(),
     onReorder: vi.fn(),
     onAdd: vi.fn(),
     onRemove: vi.fn(),
@@ -96,7 +97,7 @@ async function openMenu(trigger: Element) {
 }
 const menuItem = (text: string) =>
   Array.from(document.querySelectorAll('[role="menuitem"]'))
-    .find((el) => el.textContent?.trim() === text) as HTMLElement;
+    .find((el) => el.textContent?.trim().split(/⌘|⇧|Ctrl\+/)[0] === text) as HTMLElement;
 
 describe("LayerList", () => {
   it("renders every row front to back in one flat list, background and mask last, no Document group", () => {
@@ -217,6 +218,7 @@ describe("LayerList", () => {
       await Promise.resolve();
     });
     expect(menuItem("Rename")).toBeDefined();
+    expect(menuItem("Duplicate")).toBeUndefined();
     expect(menuItem("Lock")).toBeUndefined();
     expect(menuItem("Unlock")).toBeUndefined();
   });
@@ -385,6 +387,13 @@ describe("LayerList", () => {
     expect(item).toBeDefined();
     await act(async () => { item.click(); await Promise.resolve(); });
     expect(props.onAdd).toHaveBeenCalledWith("text");
+  });
+
+  it("Add layer → Mask creates a mask rather than an artwork image", async () => {
+    const props = render(baseProps());
+    await openMenu(byLabel("Add layer"));
+    await act(async () => { menuItem("Mask").click(); await Promise.resolve(); });
+    expect(props.onAdd).toHaveBeenCalledWith("mask");
   });
 
   it("has one Add layer, which targets whatever version the Select names", async () => {
@@ -589,10 +598,19 @@ describe("sidebar UX pass (docs/plans/sidebar-ux.md)", () => {
     await rightClick("wordmark");
     expect(props.onSelect).toHaveBeenCalledWith("wordmark", {});
     expect(menuItems()).toEqual([
-      "Rename", "Hide", "Lock", "Bring Forward⌥↑", "Send Backward⌥↓", "Reset to Master", "Remove⌫",
+      expect.stringMatching(/^Rename(⌘|Ctrl\+)R$/), expect.stringMatching(/^Duplicate(⌘|Ctrl\+)D$/),
+      expect.stringMatching(/^Hide(⇧⌘|Ctrl\+Shift\+)H$/), expect.stringMatching(/^Lock(⇧⌘|Ctrl\+Shift\+)L$/),
+      "Bring Forward⌥↑", "Send Backward⌥↓", "Reset to Master", "Remove⌫",
     ]);
     await pick("Remove");
     expect(props.onRemove).toHaveBeenCalledWith("wordmark");
+  });
+
+  it("duplicates the right-clicked layer rather than the previous selection", async () => {
+    const props = render(baseProps({ selected: ["name"] }));
+    await rightClick("wordmark");
+    await pick("Duplicate");
+    expect(props.onDuplicate).toHaveBeenCalledExactlyOnceWith("wordmark");
   });
 
   it("keeps a mouse's row menu without Select", async () => {
@@ -685,7 +703,8 @@ describe("sidebar UX pass (docs/plans/sidebar-ux.md)", () => {
     const props = render(baseProps({ selected: ["wordmark", "name"] }));
     await rightClick("name");
     expect(props.onSelect).not.toHaveBeenCalled();
-    expect(menuItems()).not.toContain("Rename");
+    expect(menuItem("Rename")).toBeUndefined();
+    expect(menuItems().some((item) => item?.startsWith("Duplicate"))).toBe(false);
   });
 
   // Light theme: muted on primary/20 is 4.29:1, under #440's 4.5:1 floor.
@@ -761,6 +780,7 @@ describe("what re-renders the list (#716)", () => {
     ["variant chip", (row) => ({ ...row, variant: chip })],
     ["variant override", (row) => ({ ...row, variantOverridden: chip })],
     ["label override", (row) => ({ ...row, overridden: true })],
+    ["label ownership", (row) => ({ ...row, labelOnly: true })],
   ])("redraws for the row's %s", (_name, change) => {
     expect(compare(props, editing(change))).toBe(false);
   });
@@ -774,6 +794,52 @@ describe("what re-renders the list (#716)", () => {
 });
 
 describe("ownership vs override", () => {
+  function labelRows(): LayerRow[] {
+    return ["lower-mask", "label-text", "upper-mask"].map((id) => ({
+      labelOnly: true,
+      layer: { id, name: id, kind: "image", role: "printMask", enabled: true,
+        x: 100, y: 100, anchor: "center", w: 60, asset: "", style: { fill: "#000000", layer: "white" } },
+    }));
+  }
+
+  it("label-only masks reorder only among label peers by keyboard", () => {
+    const added = labelRows();
+    const props = render(baseProps({ rows: [...lolevRows().rows, ...added], selected: ["lower-mask"] }));
+    const button = rowFor("lower-mask").querySelector("button")!;
+    keydown(button, "ArrowDown", { altKey: true });
+    expect(props.onReorder).not.toHaveBeenCalled();
+    keydown(button, "ArrowUp", { altKey: true });
+    expect(props.onReorder).toHaveBeenCalledWith("lower-mask", 1);
+    render({ ...props, selected: ["upper-mask"] });
+    keydown(rowFor("upper-mask").querySelector("button")!, "ArrowUp", { altKey: true });
+    expect(props.onReorder).toHaveBeenCalledTimes(1);
+  });
+
+  it("drags label-only masks among label peers, never into the master group", () => {
+    const props = render(baseProps({
+      rows: [...lolevRows().rows, ...labelRows()], selected: ["lower-mask"],
+    }));
+    const source = rowFor("lower-mask").querySelector("button")!;
+    source.setPointerCapture = vi.fn();
+    const target = rowFor("upper-mask");
+    const hit = vi.spyOn(document, "elementFromPoint").mockReturnValue(target);
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue({ top: 20, height: 20 } as DOMRect);
+    const pointer = (type: string, y: number) => act(() => {
+      source.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, clientY: y }));
+    });
+    try {
+      pointer("pointerdown", 100);
+      pointer("pointermove", 21);
+      pointer("pointerup", 21);
+      expect(props.onReorder).toHaveBeenCalledWith("lower-mask", 2);
+      hit.mockReturnValue(rowFor("logo"));
+      pointer("pointerdown", 100);
+      pointer("pointermove", 21);
+      pointer("pointerup", 21);
+      expect(props.onReorder).toHaveBeenCalledTimes(1);
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it("a master layer an enabled variant overrides still reorders among master rows", () => {
     // layerRows sets `variant` on an overridden master layer too; that must
     // not move it into the variant's peer group (ultrareview finding, 2026-09-05).
@@ -860,7 +926,7 @@ describe("on a touch screen", () => {
     expect(byLabel("Lock Brand")).toBeNull();
     finger(nameButton("wordmark"), "touchstart");
     await wait(500);
-    expect(menuItems()).toContain("Lock");
+    expect(menuItem("Lock")).toBeDefined();
     finger(nameButton("wordmark"), "touchend");
     await act(async () => { menuItem("Lock").click(); await Promise.resolve(); });
     expect(props.onToggle).toHaveBeenLastCalledWith("wordmark", "locked", true);
@@ -878,7 +944,7 @@ describe("on a touch screen", () => {
     expect(menuItems()).toEqual([]);
     await wait(1);
     expect(props.onSelect).toHaveBeenCalledWith("wordmark", {});
-    expect(menuItems()).toContain("Rename");
+    expect(menuItem("Rename")).toBeDefined();
   });
 
   // Review Focus 2
@@ -904,7 +970,7 @@ describe("on a touch screen", () => {
     finger(name, "touchend");
     expect(name.setPointerCapture).not.toHaveBeenCalled();
     expect(props.onReorder).not.toHaveBeenCalled();
-    expect(menuItems()).toContain("Rename");
+    expect(menuItem("Rename")).toBeDefined();
   });
 
   it("offers Select first in a row's menu, and in selection mode a tap toggles", async () => {

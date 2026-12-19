@@ -396,6 +396,7 @@ describe("TextEditor", () => {
 // input, rich text underneath) and a barcode tier (input "code", still
 // validated). It always takes typing — the list suggests, it never constrains.
 describe("TextEditor with a vocabulary", () => {
+  afterEach(() => { localStorage.clear(); });
   const STYLES = [
     { value: "Ultra Hopped Ale" },
     { title: "Hazy IPA", value: "Hazy India Pale Ale" },
@@ -490,9 +491,33 @@ describe("TextEditor with a vocabulary", () => {
     expect(onChange).toHaveBeenLastCalledWith([{ ...base, text: "Hazy India Pale Ale" }]);
     act(() => { box.blur(); box.focus(); });
     key(box, "ArrowUp");
+    expect(options().at(-1)?.getAttribute("aria-selected")).toBe("true");
+    key(box, "ArrowDown");
+    expect(options()[0].getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("ranks by picks then recency, keeping filtered matches ranked and untouched values in master order", () => {
+    const choices = [...STYLES, { value: "Amber Ale" }, { value: "Brown Ale" }];
+    renderEditor({ lines: [], choices });
+    const box = openList();
+    const names = () => options().map((o) => o.textContent);
+    const reopen = () => act(() => { box.blur(); box.focus(); });
+    pick(options()[3]);
+    reopen();
+    expect(names()).toEqual(["Brown Ale", "Ultra Hopped Ale", "Hazy IPA", "Amber Ale"]);
     key(box, "ArrowDown");
     key(box, "Enter");
-    expect(onChange).toHaveBeenLastCalledWith([{ ...base, text: "Ultra Hopped Ale" }]);
+    reopen();
+    pick(options()[2]);
+    reopen();
+    expect(names()).toEqual(["Brown Ale", "Hazy IPA", "Ultra Hopped Ale", "Amber Ale"]);
+    pick(options()[1]);
+    reopen();
+    change(box, "ale");
+    expect(names()).toEqual(["Hazy IPA", "Brown Ale", "Ultra Hopped Ale", "Amber Ale"]);
+    key(box, "Escape");
+    reopen();
+    expect(names()).toEqual(["Hazy IPA", "Brown Ale", "Ultra Hopped Ale", "Amber Ale"]);
   });
 
   it("starts ArrowUp at the typed-value option when no choice matches", () => {

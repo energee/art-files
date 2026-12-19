@@ -5,10 +5,12 @@
 // asserts the art actually lands: the variant's three layers as groups —
 // the lead-in type layer, the left slot's vector art, the center slot's
 // raster art — on the art plate and, as white-ink footprints, on the mask.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { initializeCanvas, readPsd } from "ag-psd";
 import { buildPsd, type PsdAssets } from "../src/psd/build";
 import { flatLayers, lolevLayers, lolevPlan, logoSvg, psdAssets, type LolevOpts } from "./fixtures";
+import type { PlacedImage } from "../src/plan";
+import * as L from "../src/layout";
 
 // `any` return: assertions reach into ag-psd fields the published types
 // call optional (text runs, bounds); the walk itself is fixtures.ts's.
@@ -17,7 +19,7 @@ const layer = (children: any[] = [], name: string): any =>
 const groups = (children: any[] = []) => children.map((l: any) => l.name);
 
 const read = (bytes: Uint8Array) =>
-  readPsd(Buffer.from(bytes).buffer as ArrayBuffer,
+  readPsd(bytes,
     { skipCompositeImageData: true, skipLayerImageData: true, skipThumbnail: true });
 
 /** 2x2 opaque red RGBA at natural size — small enough that a passing bounds
@@ -37,6 +39,67 @@ const withCollab: PsdAssets = { ...psdAssets, images: { center: px2x2 } };
 
 const build = async (opts: LolevOpts, mode?: "art" | "mask", a = withCollab) =>
   read(await buildPsd(await lolevPlan(opts), a, mode, { layers: lolevLayers(opts) }));
+
+describe("PSD print-mask images", () => {
+  afterEach(() => L.setOutputDpi(L.DESIGN_DPI));
+
+  it("exports alpha-only knockout and ink variants in layer order without changing shared artwork", async () => {
+    L.setOutputDpi(72);
+    const pixels = {
+      data: new Uint8Array([255, 255, 255, 255, 0, 0, 0, 64, 70, 200, 90, 0]),
+      width: 3, height: 1,
+    };
+    const original = pixels.data.slice();
+    const image: PlacedImage = { kind: "image", id: "art", asset: "shared", x: 10, y: 12, w: 3, h: 1 };
+    const masks = (["metallic", "white"] as const).flatMap((effect) =>
+      [false, true].map((invert) => ({ ...image, id: `${effect}:${invert}`, printMask: { effect, invert } })));
+    const items = [masks[0], image, ...masks.slice(1)];
+    const assets = { ...psdAssets, images: { shared: pixels } };
+    const none = () => { throw new Error("Canvas not initialized"); };
+    initializeCanvas(none, (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }) as ImageData);
+    try {
+      const readPixels = (bytes: Uint8Array) => readPsd(bytes, {
+        skipCompositeImageData: true, skipThumbnail: true, useImageData: true,
+      });
+      const art = readPixels(await buildPsd(items, assets, "art"));
+      expect(groups(art.children)).toEqual(["art"]);
+      expect([...layer(art.children, "art").imageData.data]).toEqual([...original]);
+
+      const mask = readPixels(await buildPsd(items, assets, "mask"));
+      expect(groups(mask.children)).toEqual([
+        "Knockout base", "White ink flood", "metallic:false", "art", "metallic:true", "white:false", "white:true",
+      ]);
+      for (const item of [image, ...masks]) {
+        const raster = layer(mask.children, item.id);
+        expect([raster.left, raster.top, raster.right, raster.bottom])
+          .toEqual([Math.round(10 + L.BLEED_SHIFT), Math.round(12 + L.BLEED_SHIFT), Math.round(10 + L.BLEED_SHIFT) + 3, Math.round(12 + L.BLEED_SHIFT) + 1]);
+        const data = [...raster.imageData.data] as number[];
+        const rgb = item.printMask?.effect === "metallic" ? [255, 255, 255] : [0, 156, 215];
+        const alpha = item.printMask?.invert ? [0, 191, 255] : [255, 64, 0];
+        for (const [i, a] of alpha.entries()) {
+          expect(data[4 * i + 3]).toBe(a);
+          // A fully transparent pixel carries no printable colour.
+          if (a) expect(data.slice(4 * i, 4 * i + 3)).toEqual(rgb);
+        }
+      }
+      expect(pixels.data).toEqual(original);
+    } finally {
+      initializeCanvas(none, none);
+    }
+  });
+
+  it("omits missing masks and never creates an inverted footprint without pixels", async () => {
+    L.setOutputDpi(72);
+    const mask: PlacedImage = {
+      kind: "image", id: "missing", asset: "missing", x: 4, y: 5, w: 3, h: 2,
+      printMask: { effect: "white", invert: true },
+    };
+    expect(groups(read(await buildPsd([mask], psdAssets, "mask")).children))
+      .toEqual(["Knockout base", "White ink flood"]);
+    // Photoshop requires a blank layer even for a document without art.
+    expect(await buildPsd([mask], psdAssets, "art")).toEqual(await buildPsd([], psdAssets, "art"));
+  });
+});
 
 describe("PSD collab art", () => {
   it("art plate: the variant's three groups carry the lead-in and both logos", async () => {

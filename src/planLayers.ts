@@ -24,6 +24,7 @@ import {
 import { markedWords, parseRuns, printableText } from "./description";
 import { strokeLayerOf } from "./strokes";
 import { parseLogo } from "./logo";
+import { t } from "@/i18n";
 import { qrPaths, qrShapes } from "./qr";
 import { upcDigits } from "./upc";
 import {
@@ -249,6 +250,11 @@ function prepareImage(l: ImageLayer, assets: PlanAssets): Prepared | null {
   const placeX = (box: Box, w: number) => box.x + anchorFraction(l.anchor) * (box.w - w);
   const size = { w: maxW, h: maxH };
   if (entry.art?.kind === "svg") {
+    // A hand-edited file may point at vector art. Keep layout usable so
+    // the operator can replace it, but never print the shape as artwork.
+    if (l.role === "printMask") return {
+      size, emit: () => { throw new Error(t("Import the mask as a transparent PNG.")); },
+    };
     const a = parseLogo(entry.art.svg, maxW, maxH);
     return {
       size,
@@ -261,8 +267,10 @@ function prepareImage(l: ImageLayer, assets: PlanAssets): Prepared | null {
   const s = Math.min(maxW / entry.aspect, maxH);
   const w = entry.aspect * s;
   const h = s;
-  const tint = l.tintRaster ? { tint: l.style.fill } : {};
-  return { size, emit: (box) => [{ kind: "image", id, asset: l.asset, x: placeX(box, w), y: box.y, w, h, ...tint }] };
+  const paint = l.role === "printMask"
+    ? { printMask: { effect: l.maskEffect ?? "metallic", invert: !!l.invertMask } }
+    : l.tintRaster ? { tint: l.style.fill } : {};
+  return { size, emit: (box) => [{ kind: "image", id, asset: l.asset, x: placeX(box, w), y: box.y, w, h, ...paint }] };
 }
 
 // --- barcode --------------------------------------------------------------

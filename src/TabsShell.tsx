@@ -14,7 +14,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation, t as translate } from "@/i18n";
 import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { Trash2, X } from "lucide-react";
+import { X } from "lucide-react";
+import { RecoveryDialog } from "@/components/RecoveryDialog";
 import { DocumentEditor, type DocumentMeta, type FileToOpen } from "@/App";
 import { exportFailures, exportsRunning, useAnyExporting } from "@/exportsRunning";
 import { labelFilter, labelTypes, isAbort } from "@/filePickers";
@@ -827,32 +828,10 @@ export default function TabsShell() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {/* A plain bar under the tabs: the label stays usable. Escape only
-          hides it: the snapshots stay for the next launch. */}
-      <Dialog modal={false} disablePointerDismissal open={recoverable.length > 0} onOpenChange={(open) => !open && setRecoverable([])}>
-        <DialogContent bar="plain" container={stripHost} showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>{t("Recover unsaved work?")}</DialogTitle>
-            <DialogDescription>
-              {t("Captiva closed with unsaved changes in {{count}} tab: {{names}}. Restore opens each in a tab; save it to keep it.", { count: recoverable.length, names: recoverable.map((r) => r.name).join(", ") })}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            {/* Discard is the trash icon, named for the tooltip and for a
-                screen reader. Restore keeps its word (no icon says it) and
-                is green, the colour of getting work back, in the same soft
-                fill as Discard's red. */}
-            <Button variant="destructive" size="icon" aria-label={t("Discard")} title={t("Discard")}
-              onClick={() => finishRecovery(false)}>
-              <Trash2 />
-            </Button>
-            <Button className="bg-success-soft text-success-text hover:bg-success/20"
-              onClick={() => finishRecovery(true)}>
-              {t("Restore")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {recoverable.length > 0 && (
+        <RecoveryDialog snapshots={recoverable} onLater={() => setRecoverable([])}
+          onRestore={() => finishRecovery(true)} onDiscard={() => finishRecovery(false)} />
+      )}
       {/* More than one unsaved tab: one question before the per-tab prompts. */}
       <Dialog open={sweepCount > 0} onOpenChange={(open) => !open && cancelClose()}>
         <DialogContent bar="lock" showCloseButton={false}>

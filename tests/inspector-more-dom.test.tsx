@@ -16,7 +16,7 @@ const seen: { ctx?: Ctx } = {};
 vi.mock("../src/components/LayerInspectorSections", () => {
   const capture = (props: Ctx) => { seen.ctx = props; return null; };
   const none = () => null;
-  return { TextGeometry: capture, ImageGeometry: none, BarcodeGeometry: none, QrGeometry: none, Position: none };
+  return { TextGeometry: capture, ImageGeometry: none, BarcodeGeometry: none, QrGeometry: none, Position: none, PrintMaskControls: none };
 });
 
 const { Heading } = await import("../src/components/LayerInspectorControls");
