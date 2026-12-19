@@ -8,7 +8,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { exportBegan, exportEnded } from "@/exportsRunning";
 import { activePrinterProfile, cmykPdf, type RenderSettings } from "@/settings";
-import { loadPrinterProfile } from "@/printerProfiles";
+import { readPrinterProfile } from "@/printerProfiles";
 import { nativeExists, saveThrough, type FileTarget } from "@/files";
 import { baseName, errMsg } from "@/lib/utils";
 import { notify } from "@/notify";
@@ -309,7 +309,7 @@ export function useExport({
   async function pdfInputs(geometry: Geometry, { cmyk, profile }: PdfColors) {
     const art = pageArt(false);
     const [printerProfile, { buildPdfOffThread }, { plan, images, fontFamilies }, fonts] = await Promise.all([
-      profile && loadPrinterProfile(profile),
+      profile && readPrinterProfile(profile),
       import("@/pdf/offThread"), exportPlan(geometry), loadFonts(family),
     ]);
     const assets: PdfJob["assets"] = {

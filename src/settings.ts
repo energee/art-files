@@ -9,6 +9,7 @@
 import { useSyncExternalStore } from "react";
 import { DESIGN_DPI, LABEL_SHORT_IN } from "@/layout";
 import { decimalsOf } from "@/numeric";
+import type { ProfileSelection } from "@/printerProfiles";
 
 /** The Document Settings layer's 3D-view knobs. One saved set, not a library:
  *  they describe how this shop's labels are die-cut and rendered, so there is
@@ -43,7 +44,7 @@ export interface RenderSettings {
   cmykPdf: boolean;
   /** Printer-supplied output profile. Only used when cmykPdf is enabled;
    *  its bytes live in IndexedDB, never in settings or a label file. */
-  printerProfile?: { id: string; name: string };
+  printerProfile?: ProfileSelection;
 }
 
 /** The groups on the Settings page, in order: the sidebar lists them

@@ -157,7 +157,18 @@ it("arrows move the focused guide and do not reach layer shortcuts (#301)", () =
   const event = new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true, cancelable: true });
   act(() => guide.dispatchEvent(event));
   expect(event.defaultPrevented).toBe(true);
-  expect(props.onMoveManual).toHaveBeenCalledWith(7, 110);
+  expect(props.onMoveManual).toHaveBeenCalledWith(7, 110, false);
+});
+
+it("marks a held arrow's repeats and leaves modifier arrows to the app", () => {
+  const props = renderRulers();
+  const guide = container.querySelector<HTMLElement>('[aria-label^="Vertical manual guide"]')!;
+  act(() => guide.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", repeat: true, bubbles: true, cancelable: true })));
+  expect(props.onMoveManual).toHaveBeenLastCalledWith(7, 101, true);
+  const combo = new KeyboardEvent("keydown", { key: "ArrowRight", metaKey: true, bubbles: true, cancelable: true });
+  act(() => guide.dispatchEvent(combo));
+  expect(combo.defaultPrevented).toBe(false);
+  expect(props.onMoveManual).toHaveBeenCalledTimes(1);
 });
 
 // Rulers does not deselect itself: a click on ruler chrome is meant to reach
@@ -495,6 +506,28 @@ describe("Rulers guide picker", () => {
       expect(coordinate("custom-7", "x1")).toBeCloseTo(pointToScreen(100, 0, 800, PAGE.w));
       expect(hit("custom-7").getAttribute("aria-label")).toBe(`Vertical guide at ${lengthLabel(100 - ART.x, "in")}`);
     });
+  });
+
+  // The picker shields the canvas from bare keys and plain wheels, but the
+  // app's ⌘ shortcuts must still reach document, and a ctrl/pinch wheel must
+  // not zoom the whole page in the web build.
+  it("lets modifier shortcuts through and keeps a pinch from zooming the page", () => {
+    renderRulers({ picker: makePicker() });
+    const overlay = container.querySelector<HTMLElement>('[data-slot="guide-picker"]')!;
+    const seen: string[] = [];
+    const spy = (event: KeyboardEvent) => seen.push(`${event.metaKey ? "⌘" : ""}${event.key}`);
+    document.addEventListener("keydown", spy);
+    try {
+      for (const init of [{ key: "s", metaKey: true }, { key: "z", metaKey: true }, { key: "ArrowRight" }, { key: "Delete" }])
+        act(() => { overlay.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true })); });
+    } finally { document.removeEventListener("keydown", spy); }
+    expect(seen).toEqual(["⌘s", "⌘z"]);
+    const pinch = new WheelEvent("wheel", { deltaY: 3, ctrlKey: true, bubbles: true, cancelable: true });
+    Object.defineProperty(pinch, "ctrlKey", { value: true }); // happy-dom drops WheelEvent's modifier init
+    const scroll = new WheelEvent("wheel", { deltaY: 3, bubbles: true, cancelable: true });
+    act(() => { overlay.dispatchEvent(pinch); overlay.dispatchEvent(scroll); });
+    expect(pinch.defaultPrevented).toBe(true);
+    expect(scroll.defaultPrevented).toBe(false);
   });
 
   it("limits the available guides to the requested axis without exposing normal ruler controls", () => {

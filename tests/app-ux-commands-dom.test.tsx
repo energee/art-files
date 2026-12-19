@@ -27,7 +27,11 @@ vi.mock("../src/masters", async (importOriginal) => {
   return { ...real, masterIndex: () => { counts.masterIndex++; return real.masterIndex(); } };
 });
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => false }));
-vi.mock("../src/components/PreviewCompare", () => ({ SNAP_PT: 6, PreviewCompare: () => null }));
+// The stub keeps its props so a test can open an in-place session.
+const preview = vi.hoisted(() => ({ props: null as null | { onEditSession: (id: string | null) => void } }));
+vi.mock("../src/components/PreviewCompare", () => ({
+  SNAP_PT: 6, PreviewCompare: (p: typeof preview.props) => { preview.props = p; return null; },
+}));
 vi.mock("../src/components/CanView", () => ({ CanView: () => null }));
 vi.mock("../src/components/Rulers", () => ({ Rulers: () => null }));
 vi.mock("../src/fonts", () => ({
@@ -146,6 +150,25 @@ it("removes the selected layer with Delete or Backspace, but not while typing", 
   expect(container.querySelector('[data-layer-id="qr"]')).toBeNull();
   // Nothing selected: the key is left alone.
   expect(await press({ key: "Delete" })).toBe(false);
+});
+
+// An in-place session can lose focus to <body> (a press beside its box), but
+// the layer's keys still belong to the session: Backspace is not Remove Layer
+// and the arrows don't nudge the layer being typed into.
+it("leaves Delete and the arrows alone while an in-place session is open", async () => {
+  const { container } = await mount();
+  await act(async () => {
+    (container.querySelector('[data-layer-id="barcode"] [data-slot="sidebar-menu-button"]') as HTMLElement).click();
+  });
+  (document.activeElement as HTMLElement | null)?.blur();
+  expect(await press({ key: "ArrowLeft" })).toBe(true);
+  await act(async () => { preview.props!.onEditSession("barcode"); });
+  expect(await press({ key: "Backspace" })).toBe(false);
+  expect(await press({ key: "ArrowLeft" })).toBe(false);
+  expect(container.querySelector('[data-layer-id="barcode"]')).not.toBeNull();
+  await act(async () => { preview.props!.onEditSession(null); });
+  expect(await press({ key: "Backspace" })).toBe(true);
+  expect(container.querySelector('[data-layer-id="barcode"]')).toBeNull();
 });
 
 it("offers Add … Layer and Remove Layer in the palette", async () => {

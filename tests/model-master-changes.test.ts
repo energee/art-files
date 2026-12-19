@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { applyPromotions, bindingPatch, masterChanges, setValue, showVersion, addLayer, addVariant, removeVariant, renameVariant, setLayerIn, moveLayers, patchLayer, removeLayer, setLabelOverride } from "../src/model/edit";
 import { lolevMaster } from "./fixtures/lolevMaster";
 import { resolveLayers } from "../src/model/resolveLayers";
-import type { LabelFile, Master } from "../src/model/layers";
+import { hAnchorOf, vAnchorOf, type LabelFile, type Layer, type Master } from "../src/model/layers";
 
 const newLabel = (master: Master): LabelFile =>
   ({ formatVersion: 3, masterId: master.id, enabledVariants: [], values: {} });
@@ -297,6 +297,23 @@ describe("promoting an explicit unset", () => {
     const seen = resolveLayers(r.master, ["collab"], {}, r.label.overrides, { keepDisabled: true })
       .layers.find((l) => l.id === "warning") as { width?: number };
     expect(seen.width).toBeUndefined();
+  });
+
+  // A variant-ADDED layer's entry is the whole layer, not a diff: nothing
+  // under it to inherit, so a null there is just a broken value that every
+  // raw read of the entry (rowBoxes over a switched-off version) trips on.
+  it("clears by deletion on a layer the target variant added", () => {
+    const base = patchLayer(lolevMaster(), "collabLeft", { guideX: { line: "left", edge: "left" }, x: 0 });
+    const label = setLabelOverride(collabOn(base), "collabLeft", { guideX: undefined });
+    const r = applyPromotions(base, label, masterChanges(base, base, label, "collab"), "collab");
+    const entry = r.master.variants.find((v) => v.id === "collab")!.layers.collabLeft as Layer;
+    expect(entry).not.toHaveProperty("guideX");
+    expect(hAnchorOf(entry)).toBe(entry.anchor);
+  });
+
+  it("reads a null guide as no guide", () => {
+    expect(hAnchorOf({ guideX: null as never, anchor: "right" })).toBe("right");
+    expect(vAnchorOf({ guideY: null as never, vAnchor: "bottom" })).toBe("bottom");
   });
 
   it("still clears by deletion when the target is the base master", () => {

@@ -1,9 +1,10 @@
 // InPlaceRichField.tsx — the IN-PLACE editing session for a rich text
-// layer, opened by double-clicking it on the preview: TextEditor's rich-lines
+// layer, opened on the preview (a click on the selected layer, a double-click
+// or double-tap, Enter, the inspector's T button or Tab): TextEditor's rich-lines
 // field positioned over the layer's drawn glyphs at label metrics, with its
 // Header/Bold/White-ink pill portaled to <body>. Split out of
 // PreviewCompare.tsx (#433), which owns when a session opens and closes.
-import { useEffect, useLayoutEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Check, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -26,9 +27,10 @@ import type { CanvasAssets } from "@/canvas/draw";
 
 /** An in-place field's painter for a text layer: plain runs in the layer's
  *  base face, bold runs / header lines in its bold face (facesOf — the same
- *  pair planLayers draws with), white-ink lines white, everything else in
- *  the layer's ink. FACE_WEIGHT is the one face→CSS-weight table measure and
- *  draw already share. Lines and runs inherit wrapping from the field. */
+ *  pair planLayers draws with), white-ink lines white (the layer's proofed
+ *  ink while proofing), everything else in the layer's ink. FACE_WEIGHT is
+ *  the one face→CSS-weight table measure and draw already share. Lines and
+ *  runs inherit wrapping from the field. */
 function paintFor(faces: { base: Face; bold: Face }, st: Style, proof?: CanvasAssets["proof"]): LinePaint {
   const plainWeight = String(FACE_WEIGHT[faces.base]);
   const boldWeight = String(FACE_WEIGHT[faces.bold]);
@@ -41,11 +43,10 @@ function paintFor(faces: { base: Face; bold: Face }, st: Style, proof?: CanvasAs
   };
 }
 
-/** Geometry captured at open. Inspector edits have no pointer position. */
+/** Where the session opened. Inspector edits have no pointer position. */
 export interface RichStart {
   point?: { x: number; y: number };
   sheet: HTMLDivElement;
-  box: LayerBox;
 }
 
 /** The IN-PLACE session for a rich text layer: the same rich-lines engine as
@@ -102,6 +103,10 @@ export function InPlaceRichField(props: {
     });
   };
 
+  // The pill moves off text that grows under it, and otherwise holds still:
+  // while typing, and while one of its own controls (Size, Font) is in use.
+  const liveBox = useRef(box);
+  const reposition = useRef(() => {});
   useLayoutEffect(() => {
     const pill = toolbarRef.current!;
     const pane = start.sheet.closest<HTMLElement>('[data-slot="preview-pane"]');
@@ -109,10 +114,11 @@ export function InPlaceRichField(props: {
       const bounds = paneBounds(pane);
       pill.style.maxWidth = `${bounds.right - bounds.left}px`;
       const { width, height } = pill.getBoundingClientRect();
-      const { left, top } = toolbarPosition(start.sheet.getBoundingClientRect(), start.box, bounds, width, height);
+      const { left, top } = toolbarPosition(start.sheet.getBoundingClientRect(), liveBox.current, bounds, width, height);
       pill.style.left = `${left}px`;
       pill.style.top = `${top}px`;
     };
+    reposition.current = position;
     position();
     const observer = new ResizeObserver(position);
     observer.observe(pane ?? start.sheet.parentElement!);
@@ -128,6 +134,19 @@ export function InPlaceRichField(props: {
       window.visualViewport?.removeEventListener("scroll", position);
     };
   }, [start, toolbarRef, props.liveView]);
+  useLayoutEffect(() => {
+    liveBox.current = box;
+    const pill = toolbarRef.current;
+    if (!pill || pill.contains(document.activeElement)) return;
+    const sheet = start.sheet.getBoundingClientRect();
+    const scale = sheet.width / PAGE.w;
+    const textLeft = sheet.left + box.x * scale;
+    const textTop = sheet.top + box.y * scale;
+    const p = pill.getBoundingClientRect();
+    const overlaps = p.left < textLeft + box.w * scale && p.right > textLeft
+      && p.top < textTop + box.h * scale && p.bottom > textTop;
+    if (overlaps) reposition.current();
+  }, [box, toolbarRef, start]);
 
   // The hook has seeded the DOM. Let the browser resolve wrapped rows,
   // inline runs, zoom and rotation rather than measuring the text again.
@@ -222,7 +241,7 @@ export function InPlaceRichField(props: {
         <div
           {...fieldProps}
           onKeyDown={tabOutKey(props.onTabOut)}
-          aria-label={t("Edit {{name}} text", { name: layer.name.toLowerCase() })}
+          aria-label={t("Edit {{name}} text", { name: (layer.title ?? layer.name).toLowerCase() })}
           className="outline-none caret-sky-400"
         />
       </div>
@@ -246,12 +265,9 @@ export function InPlaceRichField(props: {
           <TextToolbarButtons caret={caret} toggle={toggle} toggleHeader={toggleHeader}
             uppercase={uppercaseOf(layer)} onUppercase={props.onUppercase} />
           {props.onEditType && (
+            // Only a commit (Enter, or a picker closing) returns to the text;
+            // Tab moves on through the pill like any toolbar.
             <div className="flex min-w-0 items-center border-l pl-1.5 touch:hidden"
-              onBlur={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget)
-                  && e.relatedTarget instanceof Node && toolbarRef.current?.contains(e.relatedTarget))
-                  restoreSelection();
-              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
                   // Let the number field commit before returning to the text.

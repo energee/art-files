@@ -1,3 +1,6 @@
+// InspectorQuickTools.tsx — the floating inspector toolbar's per-kind quick
+// controls (font, size, align, fit, QR size and style, barcode module width),
+// and QuickField, which hangs a control's reset and mixed marks above it.
 import { memo, type ReactNode } from "react";
 import { Separator } from "@base-ui/react/separator";
 import type { LucideIcon } from "lucide-react";
@@ -12,7 +15,7 @@ import { ScrubField } from "./ScrubField";
 
 /** Keep the toolbar stationary when an override appears. The padding bridges
  * the hover target to its reset; keyboard and touch need no pointer hover. */
-function QuickField({ children, badge }: { children: ReactNode; badge?: ReactNode }) {
+export function QuickField({ children, badge }: { children: ReactNode; badge?: ReactNode }) {
   return (
     <div className="group/reset relative flex min-w-0 items-center">
       {children}
