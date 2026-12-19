@@ -2040,3 +2040,9 @@ no status, no attempts, no delta.
 - delta: Captiva 0.1.128 from main a8bbb639, including the updater and QR destination editor.
 - evidence: fix/qr-destination-editor at 21f99cc9 — 10 QR and semantic colour tests, scoped ESLint, Orca preview and PR checks passed after correcting the slug contrast. release/0.1.128 — 14 release and updater configuration tests passed, plus release checks against origin/main and --release label-lab-v0.1.127.
 - release: 0.1.128 patch release requested; synchronized npm, Cargo and Tauri versions and dated the queued notes.
+
+## 2026-12-19 Illustrator export in the editor (#597, #769)
+- status: tasks 10–15 done on feat/ai-export-runtime; draft pending Illustrator acceptance
+- delta: Added Export Illustrator and As in both export modes and all five languages. Kept the selected path private to the label and tab, including late writes. Missing glyphs and invalid codes offer Show layer. No new filesystem grants.
+- evidence: feat/ai-export-runtime — 512 tests across 28 files, TypeScript, scoped ESLint, Knip, production and docs builds, and release metadata against origin/main passed. Checked the menu and filtered palette. Chrome downloaded label.ai through the production worker: 576 × 360 pt trim, no fonts, White Ink Separation with OP/op true and OPM 1. Dialog tests used mocked Tauri APIs; no packaged desktop or Illustrator acceptance claimed.
+- release: binary-impacting; Illustrator commands under Unreleased → Added, no version bump. Hold release for Illustrator verification.

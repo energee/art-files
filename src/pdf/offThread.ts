@@ -5,7 +5,7 @@
 // of copying (#780); the trade-off is ../offThread.ts's: a worker that dies
 // after a transfer fails the export.
 import { buildOffThread, type BuildWorker } from "../offThread";
-import { buildArtPdf, buildMaskPdf, buildPrintPdf, type Assets } from "./build";
+import { buildAiFile, buildArtPdf, buildMaskPdf, buildPrintPdf, type Assets } from "./build";
 import type { PlacedLayer } from "../planLayers";
 import type { Geometry } from "../layout";
 
@@ -13,12 +13,12 @@ import type { Geometry } from "../layout";
  *  here, where Assets leaves it optional: a worker's layout never saw the
  *  app's Settings, so a job without it would build at the shipped bleed. */
 export interface PdfJob {
-  plate: "print" | "art" | "mask";
+  plate: "print" | "art" | "mask" | "ai";
   items: readonly PlacedLayer[];
   assets: Assets & { geometry: Geometry };
 }
 
-const BUILDERS = { print: buildPrintPdf, art: buildArtPdf, mask: buildMaskPdf };
+const BUILDERS = { print: buildPrintPdf, art: buildArtPdf, mask: buildMaskPdf, ai: buildAiFile };
 
 /** The job's builder, in whichever realm this runs: the worker (see worker.ts)
  *  or, on a fallback, the main thread. The builders apply `assets.geometry`

@@ -8,7 +8,15 @@ import { strokeLayerOf } from "./strokes";
 import * as L from "./layout";
 
 export type Face = "regular" | "semibold" | "bold";
-export type MeasureFace = (text: string, size: number, face: Face, family?: FontFamilyId) => number;
+export type MeasureFace = (text: string, size: number, face: Face, family?: FontFamilyId, layerId?: string) => number;
+
+/** Export measures before drawing. Keep the offending layer for Show layer,
+ *  and the face name in the diagnostic for headless callers. */
+export class MissingGlyphError extends Error {
+  constructor(readonly layerId: string | undefined, readonly characters: string, face: string) {
+    super(`Cannot print ${characters} in ${face}. Replace these characters or choose a font that supports them.`);
+  }
+}
 
 export type StrokeSpec = { fill: Fill; layer: Style["layer"]; w: number };
 

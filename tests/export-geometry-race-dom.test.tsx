@@ -150,6 +150,7 @@ async function exported(run: () => Promise<void>, at = "") {
 
 const PDFS: [string, () => Promise<void>, string[]][] = [
   ["print PDF", () => api.buildFull(), ["fonts", "decode", "embed", "footprint"]],
+  ["Illustrator", () => api.exportAi(), ["fonts", "decode", "embed", "footprint"]],
   ["PDF pair", () => api.buildFull({}, "pair"), ["fonts", "embed", "footprint"]],
   ["art plate", () => api.exportPdfPlate("art"), ["fonts", "embed"]],
   ["mask plate", () => api.exportPdfPlate("mask"), ["fonts", "embed", "footprint"]],
@@ -212,6 +213,19 @@ it("keeps both PDF plates in the starting color mode when Settings changes durin
   const [original] = await exported(() => api.exportPdfPlate("art"));
   expect(await contentStreamText(original)).toMatch(/ rg\b/);
 });
+
+it("keeps the starting CMYK profile and outlined artwork when settings change during an Illustrator export", async () => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  setCmykPdf(true, await savePrinterProfile(printerProfile()));
+  race.move = () => setCmykPdf(false);
+  const success = vi.spyOn(notify, "success");
+  const [ai] = await exported(() => api.exportAi(), "fonts");
+  const stream = await contentStreamText(ai);
+  expect(stream).toMatch(/ k\b/);
+  expect(stream).not.toMatch(/\b(BT|Tf|Tj|rg|RG)\b/);
+  expect((await PDFDocument.load(ai)).catalog.has(PDFName.of("OutputIntents"))).toBe(true);
+  expect(success).not.toHaveBeenCalled();
+}, 30_000);
 
 it("keeps the starting print profile on the art plate only, even if disabled during export", async () => {
   vi.stubGlobal("indexedDB", new IDBFactory());

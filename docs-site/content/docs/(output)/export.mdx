@@ -1,6 +1,6 @@
 ---
 title: Export
-description: The print PDF with its White Ink layer, two-file art and mask export, and PSDs.
+description: Print PDFs, PDF-compatible Illustrator files, PSDs and two-file art and mask exports.
 ---
 
 File → Export, the palette, `⌘E` and `⇧⌘E`:
@@ -11,8 +11,16 @@ File → Export, the palette, `⌘E` and `⇧⌘E`:
 | Export PDF As… | | the same print PDF, somewhere new |
 | Export PSD | `⇧⌘E` | `{name}.psd`: art layers plus a **White Ink** spot channel |
 | Export PSD As… | | the same PSD, somewhere new |
+| Export Illustrator (.ai) | | `{name}.ai`: outlined artwork and **White Ink** in one file |
+| Export Illustrator (.ai) As… | | the same Illustrator file, somewhere new |
 
 With **Settings → Export as** set to **Art + mask**, `⌘E` and `⇧⌘E` save art + mask pairs instead (see [Two-file export](#two-file-export)).
+
+## Illustrator export
+
+**Export Illustrator (.ai)** always writes one PDF-compatible file, even in **Art + mask** mode. Text, barcode digits and keylines become filled paths, not editable type or live strokes. Photos, raster logos, textures and uploaded masks stay embedded images. Keep the `.label` for text edits.
+
+The file uses the print PDF's bleed, colour settings and overprinting **White Ink** spot. Opening it in Preview does not verify that Illustrator will preserve those properties. Illustrator import and re-save have not been verified. Check the separations with your printer before production.
 
 ## White Ink in the print PDF
 
@@ -39,7 +47,9 @@ In the desktop app:
 - The combined PDF already carries the white ink. If an older `{chosen name}-mask.pdf` from a two-file export sits beside it, the **Saved …** toast becomes a warning so only one file goes to the printer. Captiva never deletes the old mask.
 - An export builds the label, **Bleed** and **PSD resolution** as they were when it started. If you edit the label or change either setting while it runs, the file keeps the starting values and no **Saved …** toast appears. Export again to pick up the change.
 
-The one-file PDF, one-file PSD, PDF pair and PSD pair destinations are each remembered separately until the tab closes, quits, opens another label, or the label is saved under a new name (Save Label As…). In a browser each output file has its own save dialog or download. Where there is no save dialog, each file is a download named after the label, and the **Saved …** toast has nothing to show in a folder. A pair is two downloads in a row, and a browser may ask before allowing the second.
+The desktop app remembers separate destinations for Illustrator, one-file PDF, one-file PSD, PDF pair and PSD pair. It forgets them when you close the tab, quit, open another label, save the label for the first time or save it under a different name.
+
+In a browser each output file has its own save dialog or download. Where there is no save dialog, each file is a download named after the label, and the **Saved …** toast has nothing to show in a folder. A pair is two downloads in a row, and a browser may ask before allowing the second.
 
 Exports do not wait for the preview. They rebuild from full-size assets, preserving PDF vectors and uploaded-image resolution. **Settings → PSD resolution** controls only PSD raster resolution (default 600 DPI).
 
@@ -55,7 +65,7 @@ Text with a character its font has no glyph for is refused too: **Cannot print �
 
 ## Two-file export (art + mask) [#two-file-export]
 
-Set **Settings → Export as** to **Art + mask** and the export menu and palette swap the one-file exports for pairs:
+Set **Settings → Export as** to **Art + mask** and the export menu and palette swap the one-file PDF and PSD exports for pairs:
 
 | Action | Keys | Files |
 | --- | --- | --- |

@@ -1,5 +1,5 @@
 // useExport.ts — the editor's full-resolution exports, split out of App.tsx
-// (#416): the print PDF and PSD (White Ink inside) or, with two-file export,
+// (#416): the print PDF, Illustrator file and PSD (White Ink inside) or, with two-file export,
 // the art + mask pairs, built on demand from the same layers the preview draws,
 // the export-in-flight state, the toast that reports each export's result
 // (saved, left half-saved, failed, or saved beside a stale mask — a cancel
@@ -17,7 +17,7 @@ import { t } from "@/i18n";
 import { prepareRasterTints, type RasterTint } from "@/exportRasters";
 import { PAGE_ART_ID, type Layer } from "@/model/layers";
 import { planLayers, type PlacedLayer } from "@/planLayers";
-import type { PlanAssets } from "@/plan";
+import { MissingGlyphError, type PlanAssets } from "@/plan";
 import { importedFamilies, labelFontCss, loadFonts, loadLabelFaces } from "@/fonts";
 import { drawPlate } from "@/canvas/draw";
 import { liveGeometry, PSD_DOC, withGeometry, type Geometry } from "@/layout";
@@ -103,6 +103,7 @@ type ExportInputs = {
    *  command for `format`, so the export gate and the label's current state
    *  are the menu's, not this hook's. */
   exportAgain: (format: "pdf" | "psd") => void;
+  onMissingGlyph?: (id: string, characters: string) => void;
 };
 
 /** Where an export writes. `labelPath` is the tab's bound .label (desktop
@@ -110,14 +111,20 @@ type ExportInputs = {
  *  (Export … As…) opens the dialog even when a file is remembered. */
 type ExportRequest = { labelPath?: string | null; ask?: boolean };
 type PdfColors = { cmyk: boolean; profile?: RenderSettings["printerProfile"] };
+const FORMATS = {
+  pdf: { type: "application/pdf", key: "printPdf" },
+  psd: { type: "image/vnd.adobe.photoshop", key: "printPsd" },
+  ai: { type: "application/illustrator", key: "printAi" },
+} as const;
+type ExportFormat = keyof typeof FORMATS;
 
 export function useExport({
-  drawLayers, family, liveImages, planAssets, pageArt, title, exportBase, exportAgain,
+  drawLayers, family, liveImages, planAssets, pageArt, title, exportBase, exportAgain, onMissingGlyph,
 }: ExportInputs) {
   // The export in flight, if any: it blurs the preview under a note naming
   // the files being built (#401), and blocks a second export.
   /** What is building, for the overlay: one file ("pdf") or a pair ("pdfs"). */
-  const [exporting, setExporting] = useState<"pdf" | "psd" | "pdfs" | "psds" | null>(null);
+  const [exporting, setExporting] = useState<ExportFormat | "pdfs" | "psds" | null>(null);
   // Each export run reports under its own toast id (runToastId), and a new run
   // dismisses only the previous run's. Sonner keeps a dismissed id for ~250 ms
   // and folds a toast shown under it into the dying one (useOwnedToast.ts makes
@@ -139,19 +146,19 @@ export function useExport({
   const exportStale = () => { exportFresh.current = false; };
   /** Snapshot live settings before the first await, even for Export again
    *  from a hidden tab whose render props are frozen (#688, #691). */
-  function startRun(format: "pdf" | "psd", maskOnly = false) {
+  function startRun(format: ExportFormat, maskOnly = false) {
     notify.dismiss(runToastId(toastBase, exportRun.current));
     exportFresh.current = true;
     exportRun.current++;
     const geometry = liveGeometry();
     const colors: PdfColors = {
-      cmyk: format === "pdf" && cmykPdf,
-      profile: format === "pdf" && !maskOnly ? activePrinterProfile : undefined,
+      cmyk: format !== "psd" && cmykPdf,
+      profile: format !== "psd" && !maskOnly ? activePrinterProfile : undefined,
     };
     const isCurrent = () => {
       const live = liveGeometry();
-      return exportFresh.current && live.bleedIn === geometry.bleedIn && live.dpi === geometry.dpi
-        && (format !== "pdf" || (colors.cmyk === cmykPdf
+      return !closed.current && exportFresh.current && live.bleedIn === geometry.bleedIn && live.dpi === geometry.dpi
+        && (format === "psd" || (colors.cmyk === cmykPdf
           && (maskOnly || colors.profile?.id === activePrinterProfile?.id)));
     };
     return { toastId: runToastId(toastBase, exportRun.current), geometry, colors, isCurrent };
@@ -179,15 +186,25 @@ export function useExport({
     printPdf?: string;
     psd?: string;
     printPsd?: string;
+    printAi?: string;
   }>({});
-  const forgetExportPaths = () => { exportPaths.current = {}; };
+  function forgetExportPaths() {
+    exportStale();
+    exportPaths.current = {};
+  }
+  // Capture the object before building. A late dialog or write may finish
+  // after an Open or Save As, but can only update the old label's object.
+  function destinations(label: string | null = null) {
+    if (exportPaths.current.label !== label) exportPaths.current = { label };
+    return exportPaths.current;
+  }
 
   /** Save one exported file through the platform's save dialog. Tauri uses
    *  the OS dialog; supported browsers use File System Access; Safari/Firefox
    *  keep the plain-download fallback. A `target` writes there with no
    *  dialog. */
-  async function saveVia(bytes: Uint8Array, name: string, type: string, target?: FileTarget) {
-    const extension = name.slice(name.lastIndexOf(".") + 1);
+  async function saveVia(bytes: Uint8Array, name: string, extension: ExportFormat, target?: FileTarget) {
+    const { type } = FORMATS[extension];
     const description = t("{{format}} file", { format: extension.toUpperCase() });
     return await saveThrough(bytes, {
       name, type, target, filter: { name: description, extensions: [extension] },
@@ -232,13 +249,14 @@ export function useExport({
 
   const exportRunning = useRef(false);
   async function exportPair(
-    extension: "pdf" | "psd", type: string, { labelPath, ask }: ExportRequest,
+    extension: "pdf" | "psd", { labelPath, ask }: ExportRequest,
     build: (geometry: Geometry, colors: PdfColors) => Promise<[art: Uint8Array, mask: Uint8Array]>,
   ) {
     if (exportRunning.current) return;
     exportRunning.current = true;
     setExporting(`${extension}s`);
     const { toastId, geometry, colors, isCurrent } = startRun(extension);
+    const paths = destinations(labelPath);
     // What the dialog suggests when no destination is remembered. It is also
     // the file an error is blamed on until the first save starts (a failed build).
     const defaultName = labelPath != null ? withSuffix(labelPath, `.${extension}`) : `${exportBase}.${extension}`;
@@ -254,8 +272,7 @@ export function useExport({
       // to the .label path it was chosen under: once that changes (Save
       // Label As, a first save) it is dropped, so ⌘E can never rewrite the
       // previous beer's PDFs.
-      if (exportPaths.current.label !== (labelPath ?? null)) exportPaths.current = { label: labelPath ?? null };
-      const remembered = exportPaths.current[extension];
+      const remembered = paths[extension];
       const artTarget = ask ? undefined : remembered;
       const artName = remembered ?? defaultName;
       // On desktop the mask is written beside the art file, as
@@ -267,7 +284,7 @@ export function useExport({
       for (const [index, bytes] of pair.entries()) {
         pending = index ? maskPath ?? `${exportBase}-mask.${extension}` : artName;
         const target = index ? maskPath : artTarget;
-        const result = await saveVia(bytes, pending, type, target ? { path: target } : undefined);
+        const result = await saveVia(bytes, pending, extension, target ? { path: target } : undefined);
         if (!result) {
           // A cancel is the user's own choice, so it says nothing, unless it
           // leaves a pair half saved: that warns and offers to redo the pair.
@@ -283,7 +300,7 @@ export function useExport({
         const path = pathOf(result.target);
         if (!index && path) {
           artPath = path;
-          exportPaths.current[extension] = path;
+          paths[extension] = path;
           maskPath = maskBeside(path, extension);
         }
       }
@@ -328,12 +345,12 @@ export function useExport({
     return { art, assets, build };
   }
 
-  /** One file through one dialog: the print PDF or PSD (art with White Ink
+  /** One file through one dialog: the print PDF, AI or PSD (art with White Ink
    *  inside), or a single legacy PDF plate; `mode` names the file and `build`
    *  makes it. Only the print files remember a destination; individual
    *  plates always ask. */
   async function exportSingle(
-    format: "pdf" | "psd", mode: "print" | "art" | "mask", request: ExportRequest,
+    format: ExportFormat, mode: "print" | "art" | "mask", request: ExportRequest,
     build: (geometry: Geometry, colors: PdfColors) => Promise<Uint8Array>,
   ) {
     if (exportRunning.current) return;
@@ -341,31 +358,31 @@ export function useExport({
     setExporting(format);
     const { toastId, geometry, colors, isCurrent } = startRun(format, mode === "mask");
     const labelPath = request.labelPath ?? null;
-    let remembered: string | undefined;
-    const key = format === "pdf" ? "printPdf" : "printPsd";
-    if (mode === "print") {
-      if (exportPaths.current.label !== labelPath) exportPaths.current = { label: labelPath };
-      remembered = exportPaths.current[key];
-    }
+    const { key } = FORMATS[format];
+    const paths = mode === "print" ? destinations(labelPath) : undefined;
+    const remembered = paths?.[key];
     const suffix = `${mode === "mask" ? "-mask" : ""}.${format}`;
-    const type = format === "pdf" ? "application/pdf" : "image/vnd.adobe.photoshop";
     const name = remembered ?? (labelPath != null ? withSuffix(labelPath, suffix) : `${exportBase}${suffix}`);
     exportBegan(); // a quit waits for it, even once this tab is closed (#765)
     let failed = false;
     try {
       const target = !request.ask && remembered ? { path: remembered } : undefined;
-      const result = await saveVia(await build(geometry, colors), name, type, target);
+      const result = await saveVia(await build(geometry, colors), name, format, target);
       if (!result) return; // a cancel is the user's own choice: nothing to report
       const path = pathOf(result.target);
       if (isCurrent()) notify.success(t("Saved {{files}}", { files: baseName(result.name) }), {
         id: toastId, action: revealAction(path),
       });
-      if (mode === "print" && path) {
-        exportPaths.current[key] = path;
+      if (paths && path) {
+        paths[key] = path;
         if (format === "pdf") void warnIfStaleMask(path, result.name);
       }
     } catch (error) {
       failed = true;
+      if (format === "ai" && error instanceof MissingGlyphError && error.layerId && onMissingGlyph) {
+        if (isCurrent()) onMissingGlyph(error.layerId, error.characters);
+        return;
+      }
       notify.error(t("Couldn't save {{file}}", { file: baseName(name) }), { id: toastId, description: errMsg(error) });
     } finally {
       exportRunning.current = false;
@@ -393,9 +410,10 @@ export function useExport({
     });
   }
 
-  /** Build one combined print PDF by default; the retained pair is explicit. */
-  async function buildFull(request: ExportRequest = {}, kind: "print" | "pair" = "print") {
-    if (kind === "print") return exportSingle("pdf", "print", request, async (geometry, colors) => {
+  /** Illustrator outlines the same combined artwork that the print PDF draws. */
+  function exportCombined(format: "pdf" | "ai", request: ExportRequest) {
+    const plate = format === "ai" ? "ai" : "print";
+    return exportSingle(format, "print", request, async (geometry, colors) => {
       const { art, assets, build } = await pdfInputs(geometry, colors);
       if (art.maskPng) {
         const pixels = await rasterPixelsNatural(art.maskPng);
@@ -406,11 +424,20 @@ export function useExport({
         };
         // Only this job reads the mask pixels, so they move to the worker
         // rather than copy (#780). The pair below must copy: two jobs share it.
-        return build("print", [pixels.data.buffer as ArrayBuffer]);
+        return build(plate, [pixels.data.buffer as ArrayBuffer]);
       }
-      return build("print");
+      return build(plate);
     });
-    await exportPair("pdf", "application/pdf", request, async (geometry, colors) => {
+  }
+
+  function exportAi(request: ExportRequest = {}) {
+    return exportCombined("ai", request);
+  }
+
+  /** Build one combined print PDF by default; the retained pair is explicit. */
+  async function buildFull(request: ExportRequest = {}, kind: "print" | "pair" = "print") {
+    if (kind === "print") return exportCombined("pdf", request);
+    await exportPair("pdf", request, async (geometry, colors) => {
       const { build } = await pdfInputs(geometry, colors);
       return await Promise.all([build("art"), build("mask")]);
     });
@@ -465,7 +492,7 @@ export function useExport({
    *  (see buildFull). */
   async function exportPsd(request: ExportRequest = {}, kind: "print" | "pair" = "print") {
     if (kind === "print") return exportSingle("psd", "print", request, printPsd);
-    await exportPair("psd", "image/vnd.adobe.photoshop", request, async (geometry) => {
+    await exportPair("psd", request, async (geometry) => {
       const { plates, build } = await psdInputs(geometry); // no canvas: ag-psd's black previews
       return await Promise.all([build("art", { composite: plates?.art }), build("mask", { composite: plates?.mask })]);
     });
@@ -473,6 +500,6 @@ export function useExport({
 
   return {
     exporting, exportStale, forgetExportPaths,
-    buildFull, exportPdfPlate, exportPsd,
+    buildFull, exportPdfPlate, exportPsd, exportAi,
   };
 }

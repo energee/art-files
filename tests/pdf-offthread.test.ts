@@ -43,7 +43,7 @@ const job = async (plate: PdfJob["plate"], geometry = SHIPPED): Promise<PdfJob> 
   },
 });
 
-it.each(["print", "art", "mask"] as const)("a worker's %s PDF is the main thread's, byte for byte", async (plate) => {
+it.each(["print", "art", "mask", "ai"] as const)("a worker's %s output is the main thread's, byte for byte", async (plate) => {
   const j = await job(plate);
   const main = await runPdfJob(j);
   const off = await buildPdfOffThread(j, () => fakeWorker());

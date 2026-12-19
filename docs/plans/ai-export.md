@@ -1,7 +1,8 @@
 # Illustrator (.ai) export: outlined vectors, embedded rasters, White Ink
 
-Issue #597. The format proof uses the outlined builder. Illustrator acceptance
-(Task 1) is still open; the application does not yet offer this export.
+Issue #597. The draft exposes the outlined builder in the editor for testing.
+Illustrator acceptance (Task 1) is still open and blocks release. Opening the
+proof in Preview does not verify Illustrator import or round-tripping.
 
 ## What the print PDF draws today (src/pdf/build.ts, recorded at e45372b1)
 
@@ -278,10 +279,11 @@ task's gate is `npx tsc --noEmit` plus `npx vitest run <its test>`.
    build: the wasm compiles and `dilate` returns; without
    `'wasm-unsafe-eval'` it fails with a CSP CompileError. In that build the
    wasm (8.2 MB) and CanvasKit's JS (121 kB) are their own lazy files.
-10. **Export lifecycle.** In `src/useExport.ts`:
+10. **Done. Export lifecycle.** In `src/useExport.ts`:
     - widen `exportSingle`'s format to `"pdf" | "psd" | "ai"`;
     - add `printAi` to the destination memory, independent of PDF and PSD;
-    - add `exportAi(request)` with a lazy `import("@/pdf/build")`.
+    - add `exportAi(request)` through the print PDF's lazy imports and
+      module worker. Only the AI job outlines the artwork.
 
     Test: `tests/use-export-dom.test.tsx`.
     - The suggested name is `<label stem>.ai`, or the export base.
@@ -291,26 +293,26 @@ task's gate is `npx tsc --noEmit` plus `npx vitest run <its test>`.
     - The busy state is released after success, failure and cancel.
     - Repeated clicks start one job.
     Depends on: 4.
-11. **Destination memory across tabs and saves.** Save As, a first save,
+11. **Done. Destination memory across tabs and saves.** Save As, a first save,
     opening another label, or closing a tab must not leave an AI destination
     that overwrites another label's file.
     Test: `tests/save-races-dom.test.tsx`. Cover names with spaces and
     non-ASCII. Depends on: 10.
-12. **Native save filter and fs scope.** Add `.ai` to the export dialog's
-    filters (`src/files.ts`). Add `.ai` to the write scope only if re-saving
-    to a remembered path needs it, and broaden nothing else.
+12. **Done. Native save filter and fs scope.** `useExport` supplies the `.ai`
+    filter and `application/illustrator` to `saveThrough`. Tauri's dialog
+    grants the selected path for the session, so no new global scope is needed.
     Test: `tests/files.test.ts`, `tests/tauri-capabilities.test.ts`.
     Depends on: 10.
-13. **Commands, menu and palette.** Add **Export Illustrator (.ai)** and
+13. **Done. Commands, menu and palette.** Add **Export Illustrator (.ai)** and
     **Export Illustrator (.ai) As…** to the `App.tsx` command list, the
-    `AppMenu.tsx` Export submenu and `CommandMenu.tsx`. Use no shortcut and
+    `AppMenu.tsx` Export submenu and the palette it feeds. Use no shortcut and
     the existing `guardExport` blocked-label gate.
     Test: `tests/appmenu.test.ts`, `tests/app-ux-commands-dom.test.tsx`.
     Depends on: 10.
-14. **Locales.** Add both labels to all five `src/locales/*.ts` files, with no
+14. **Done. Locales.** Add both labels to all five `src/locales/*.ts` files, with no
     em dashes.
     Test: `tests/i18n.test.ts`. Depends on: 13.
-15. **Blocked labels and stale jobs.** Missing glyphs and invalid codes reuse
+15. **Done. Blocked labels and stale jobs.** Missing glyphs and invalid codes reuse
     the blocked-label toast. One coherent snapshot is taken per job, and an
     edit during the build follows the stale-result path.
     Test: `tests/export-blocked-toast-dom.test.tsx`. Depends on: 10.

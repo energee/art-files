@@ -171,6 +171,7 @@ function stubWorkers() {
 
 it.each([
   ["print PDF", () => api.buildFull(), 1],
+  ["Illustrator file", () => api.exportAi(), 1],
   ["PDF pair", () => api.buildFull({}, "pair"), 2],
   ["art plate", () => api.exportPdfPlate("art"), 1],
   ["mask plate", () => api.exportPdfPlate("mask"), 1],

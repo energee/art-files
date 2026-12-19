@@ -59,6 +59,13 @@ describe("desktop master-file access", () => {
     expect(scopedPaths("fs:allow-exists")).not.toContain("**/*-mask.[pP][sS][dD]");
   });
 
+  it("keeps single-file exports including Illustrator scoped to the user's save dialog", () => {
+    expect(caps.permissions).toContain("dialog:allow-save");
+    expect(scopedPaths("fs:allow-write-file").sort()).toEqual([
+      ...documentReads(), "**/*-mask.[pP][dD][fF]", "**/*-mask.[pP][sS][dD]",
+    ].sort());
+  });
+
   // #390: the atomic save writes a temp .label/.master beside the target,
   // renames it over the original and removes it on failure.
   it("can rename and remove the atomic-save temp wherever it can read", () => {

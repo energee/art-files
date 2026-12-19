@@ -47,7 +47,7 @@ import fontkit, { type Font, type TypeFeatures } from "@pdf-lib/fontkit";
 import type { FontFamilyId } from "../fontCatalog";
 import type { Fill } from "../types";
 import { bridgeOffsets } from "../strokes";
-import { digitStartX, type Face, type MeasureFace, type Mode, type PlacedBarcode, type PlacedImage, type PlacedText } from "../plan";
+import { digitStartX, MissingGlyphError, type Face, type MeasureFace, type Mode, type PlacedBarcode, type PlacedImage, type PlacedText } from "../plan";
 import { pageDrawsOn, type PlacedLayer, type PlacedPage } from "../planLayers";
 import * as L from "../layout";
 import { describeCodepoints, VARIATION_SELECTOR } from "../textheight";
@@ -503,7 +503,7 @@ export async function pdfMeasureFace(
   // when an export is about to stop.
   const faceName = (font: PDFFont) => openFont(bytesOf.get(font)!).fullName ?? font.name;
   if (!embedded[fallback]) throw new Error(`Missing measure font family: ${fallback}`);
-  return (text, size, face, family) => {
+  return (text, size, face, family, layerId) => {
     const selected = embedded[family ?? fallback];
     if (!selected) throw new Error(`Missing measure font family: ${family}`);
     const font = selected[face];
@@ -512,7 +512,7 @@ export async function pdfMeasureFace(
     // glyph by fontkit, so they are never missing.
     const missing = [...new Set([...text].filter((ch) =>
       !VARIATION_SELECTOR.test(ch) && !supported.has(ch.codePointAt(0)!)).map((ch) => ch.codePointAt(0)!))];
-    if (missing.length) throw new Error(`Cannot print ${describeCodepoints(missing)} in ${faceName(font)}. Replace these characters or choose a font that supports them.`);
+    if (missing.length) throw new MissingGlyphError(layerId, describeCodepoints(missing), faceName(font));
     return font.widthOfTextAtSize(text, size);
   };
 }
