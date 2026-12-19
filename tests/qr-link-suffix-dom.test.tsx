@@ -1,6 +1,4 @@
-// qr-link-suffix-dom.test.tsx — the QR inspector's "followed by" picker must
-// show the chosen option's LABEL ("nothing", a layer's name), never the raw
-// select value ("none", a layer id) (#222).
+// Exercise QR destination edits through the real inspector and layer resolver.
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -22,7 +20,16 @@ import { DocumentEditor } from "../src/App";
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
-const trigger = () => document.querySelector<HTMLElement>('[aria-label="Link suffix"]')!;
+const trigger = () => document.getElementById("qr-content-src")!;
+const input = () => document.getElementById("qr-content") as HTMLInputElement;
+const preview = () => document.querySelector<HTMLAnchorElement>('a[target="_blank"]');
+const mode = (label: string) => act(async () => {
+  [...document.querySelectorAll("button")].find((b) => b.textContent === label)!.click();
+});
+const type = (value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input(), value);
+  input().dispatchEvent(new Event("input", { bubbles: true }));
+});
 // The displayed value alone, without the trigger's chevron.
 const shown = () => trigger().querySelector('[data-slot="select-value"]')!.textContent;
 
@@ -54,10 +61,34 @@ it("names the feeding text layer by its layer name, not its id", () => {
   expect(shown()).toBe("Name");
 });
 
-it("shows 'nothing' — the option's label — once the suffix is cleared", async () => {
+it("distinguishes a placeholder from a filled source and previews the resolved destination", async () => {
+  expect(document.body.textContent).toContain("Name is empty.");
+  expect(preview()?.href).toBe("https://lolev.beer/beer/name");
   await act(async () => { trigger().click(); });
-  const nothing = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
-    .find((o) => o.textContent === "nothing")!;
-  await act(async () => { nothing.click(); });
-  expect(shown()).toBe("nothing");
+  const brand = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    .find((o) => o.textContent === "Brand")!;
+  await act(async () => { brand.click(); });
+  expect(shown()).toBe("Brand");
+  expect(preview()?.href).toBe("https://lolev.beer/beer/lolev-beer");
+  expect(document.body.textContent).toContain("Updates automatically when Brand changes.");
+  await mode("Fixed URL");
+  expect(trigger()).toBeNull();
+  expect(preview()).toBeNull();
+  expect(input().value).toBe("https://lolev.beer/beer/");
+  await type("https://example.com/shop");
+  expect(input().value).toBe("https://example.com/shop");
+  await mode("Generate from field");
+  expect(shown()).toBe("Brand");
+  expect(preview()?.href).toBe("https://example.com/shop/lolev-beer");
+});
+
+it("joins paths once, leaves query values intact and never links non-web payloads", async () => {
+  await type("https://example.com/products");
+  expect(preview()?.href).toBe("https://example.com/products/name");
+  await type("https://example.com/products/");
+  expect(preview()?.href).toBe("https://example.com/products/name");
+  await type("https://example.com/?beer=");
+  expect(preview()?.href).toBe("https://example.com/?beer=name");
+  await type("file:///tmp/");
+  expect(preview()).toBeNull();
 });

@@ -1996,3 +1996,11 @@ no status, no attempts, no delta.
 - delta: Keep latest.json on Pages, but link downloads to the exact GitHub release that supplied the signatures.
 - evidence: fix/versioned-updater-urls on 69a519f3 — generated feeds for 0.1.126 and 0.1.127 matched all eight published archive URLs, SHA-256 digests and signature files. 22 targeted tests and the release check against origin/main passed.
 - release: feed generation only; no binary or version change. Already cached offers require a fresh check.
+
+## 2026-12-19 QR destination editor
+- finding: [UX/med] QR link editing did not distinguish fixed destinations from generated links or explain placeholder values.
+- status: done
+- attempts: 1/3
+- delta: Added explicit modes, base and source controls, empty-field feedback and a clickable resolved preview. Only web URLs can open externally. No change to QR encoding or existing templates.
+- evidence: fix/qr-destination-editor on eebef38f — 271 tests in nine files, TypeScript, scoped ESLint, offline locked Cargo check and release metadata against origin/main passed. Orca verified a new QR, mode switch, path joining and keyboard source selection. Native external browser launch not exercised.
+- release: binary-impacting; Changed under Unreleased, no version bump.

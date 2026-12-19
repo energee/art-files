@@ -123,9 +123,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
+import { QrDestination } from "@/components/QrDestination";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { baseName, cn, errMsg } from "@/lib/utils";
@@ -2646,60 +2644,12 @@ export const DocumentEditor = memo(function DocumentEditor({
     // expansion would bake today's beer name into the master. `value` is the
     // template verbatim whenever there are no refs to expand.
     const template = layer.format ?? layer.value;
-    // The error line and the expansion preview are the same in both boxes
-    // below — one node, so a change to either reaches the QR field too.
-    const foot = (
-      <>
-        {errors[layer.id] && <p className="text-xs text-destructive-text">{errors[layer.id]}</p>}
-        {layer.format !== undefined && (
-          <p className="truncate font-mono text-[11px] text-muted-foreground" title={layer.value}>
-            → {layer.value}
-          </p>
-        )}
-      </>
-    );
-    // A QR is a link, not a format string: the literal prefix is the URL and
-    // the one trailing ref is ALWAYS slugified, so the only choice left is
-    // which text layer feeds it. Anything parseLink rejects (a hand-written
-    // multi-ref template) falls through to the raw box below.
+    // Leave hand-written templates (multiple refs, custom transforms) editable verbatim.
     const link = layer.kind === "qr" ? parseLink(template) : undefined;
-    if (link) {
-      // Every text layer can feed the link: its id is the ref, its name is
-      // what the picker shows. Handed to the Select as `items` too, so the
-      // trigger shows an option's label rather than its raw value (#222).
-      const sources = [{ value: "none", label: t("nothing") }, ...rows.flatMap((r) =>
-        r.layer.kind === "text" ? [{ value: r.layer.id, label: r.layer.name }] : [])];
-      const src = link.id ?? "";
-      // The link box types as one session keyed by its id; a suffix pick is
-      // a discrete choice and gets a step of its own (false).
-      const write = (prefix: string, ref: string, coalesce: Coalesce) =>
-        setContent(layer, formatLink(prefix, ref), coalesce);
-      return (
-        <div className="space-y-1">
-          <Label htmlFor={id} className="text-xs text-muted-foreground">{t("Link")}</Label>
-          <Input id={id} className="h-7 font-mono text-xs" value={link.prefix}
-            placeholder="https://example.com/beer/"
-            aria-invalid={errors[layer.id] ? true : undefined}
-            onChange={(e) => write(e.target.value, src, id)} />
-          <div className="flex items-center gap-1.5">
-            <span className="text-[11px] text-muted-foreground">{t("followed by")}</span>
-            <Select items={sources} value={src || "none"} onValueChange={(v) => write(link.prefix, v === "none" ? "" : (v ?? ""), false)}>
-              {/* Tab from the link box reaches this picker; Tab from here moves on. */}
-              <SelectTrigger id={`${id}-src`} size="sm" aria-label={t("Link suffix")}
-                onKeyDown={tabOutKey(() => tabToLayer(layer.id))}
-                className="h-6 w-32 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {sources.map((s) => (
-                  <SelectItem key={s.value} value={s.value} className="text-xs">{s.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          {foot}
-        </div>
-      );
+    if (link && formatLink(link.prefix, link.id ?? "") === template) {
+      return <QrDestination key={id} id={id} link={link} value={layer.value} rows={rows} error={errors[layer.id]}
+        onChange={(next, typing) => setContent(layer, next, typing ? id : false)}
+        onTabOut={() => tabToLayer(layer.id)} />;
     }
     return (
       <div className="space-y-1" onKeyDown={tabOutKey(() => tabToLayer(layer.id))}>
@@ -2719,7 +2669,12 @@ export const DocumentEditor = memo(function DocumentEditor({
             aria-invalid={errors[layer.id] ? true : undefined}
             onChange={(e) => setContent(layer, e.target.value, id)} />
         )}
-        {foot}
+        {errors[layer.id] && <p className="text-xs text-destructive-text">{errors[layer.id]}</p>}
+        {layer.format !== undefined && (
+          <p className="truncate font-mono text-[11px] text-muted-foreground" title={layer.value}>
+            → {layer.value}
+          </p>
+        )}
       </div>
     );
   }

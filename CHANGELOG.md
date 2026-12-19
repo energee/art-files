@@ -4,6 +4,11 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Changed
+- **QR destination** now separates fixed links from links generated from a text field. Check the generated URL, see when a field is empty, and open the link before printing.
+
 ## [0.1.127] - 2026-12-19
 
 ### Added
