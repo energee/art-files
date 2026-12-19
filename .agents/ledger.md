@@ -1996,3 +1996,11 @@ no status, no attempts, no delta.
 - delta: Keep latest.json on Pages, but link downloads to the exact GitHub release that supplied the signatures.
 - evidence: fix/versioned-updater-urls on 69a519f3 — generated feeds for 0.1.126 and 0.1.127 matched all eight published archive URLs, SHA-256 digests and signature files. 22 targeted tests and the release check against origin/main passed.
 - release: feed generation only; no binary or version change. Already cached offers require a fresh check.
+
+## 2026-12-19 in-app updater recovery
+- finding: [correctness/med] DesktopUpdater kept missing download URLs for retries and hid pending actions among preview controls.
+- status: done
+- attempts: 1/3
+- delta: Drop expired offers on download HTTP 404/410. Retry and manual checks revalidate the feed, show the replacement version and wait for confirmation. Moved update actions and progress to the top right.
+- evidence: fix/refresh-expired-update — 103 tests in nine files, TypeScript, scoped ESLint and release check against origin/main passed. Orca with simulated Tauri IPC showed the header at 1024px and exercised 404 → Try again → new offer → Install → Restart to finish. No native installer run.
+- release: binary-impacting; Changed and Fixed under Unreleased, no version bump.

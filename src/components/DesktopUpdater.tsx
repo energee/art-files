@@ -1,7 +1,7 @@
 // DesktopUpdater.tsx — checks signed Tauri releases, installs one in place
-// with progress in the status bar, and relaunches when the operator chooses
+// with progress in the header, and relaunches when the operator chooses
 // (Windows' installer closes the app itself, so it relaunches during install).
-// The status bar shows only what can be acted on or is under way: checking,
+// The header shows only what can be acted on or is under way:
 // an available update, the download, a restart to finish, a failed install.
 // "Up to date" answers a manual check in the update bar (a non-modal dialog
 // laid out as a bar under the tabs) and nowhere else.
@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
-import { cn, errMsg, shortDate } from "@/lib/utils";
+import { errMsg, shortDate } from "@/lib/utils";
 
 export const AUTO_CHECK_DELAY_MS = 2_000;
 // ponytail: quiet re-checks are focus-driven, not a timer — zero network while idle;
@@ -47,7 +47,7 @@ type Status =
   | { kind: "installed"; version: string }
   /** `installed` = a failed restart: the update is still on disk, so
    *  dismissing the error returns to the installed state, not idle.
-   *  `install` = a failed install, which stays in the status bar with a
+   *  `install` = a failed install, which stays in the header with a
    *  retry; a failed check just closes back to idle. */
   | { kind: "error"; message: string; installed?: string; install?: true };
 
@@ -57,7 +57,7 @@ async function checkForUpdate(): Promise<CheckResult> {
     // half-configured updater while keeping its UI testable in `tauri dev`.
     if (!await invoke<boolean>("updater_enabled")) return { kind: "disabled" };
     const { check } = await import("@tauri-apps/plugin-updater");
-    const update = await check({ timeout: 15_000 });
+    const update = await check({ timeout: 15_000, headers: { "Cache-Control": "no-cache" } });
     return update ? { kind: "available", update } : { kind: "current" };
   } catch (error) {
     return { kind: "error", message: errMsg(error) };
@@ -224,8 +224,7 @@ export function DesktopUpdater(props: {
     }
   };
 
-  /** Install the fetched update — from the dialog's Install, or Try again
-   *  after a failed install, which keeps the update for exactly this. */
+  /** Retry the held installer unless its download link has expired. */
   const install = async () => {
     const update = updateRef.current;
     if (!update || status.kind === "downloading") return;
@@ -237,14 +236,14 @@ export function DesktopUpdater(props: {
       if (event.event === "Progress") downloaded += event.data.chunkLength;
       if (event.event === "Finished" && total !== undefined) downloaded = total;
       // Chunk events arrive many times a second; re-render only when the
-      // status-bar percentage actually changes.
+      // percentage actually changes.
       const pct = downloadPct(downloaded, total) ?? -1;
       if (event.event === "Progress" && pct === shownPct) return;
       shownPct = pct;
       setStatus({ kind: "downloading", version: update.version, downloaded, total });
     };
     setStatus({ kind: "downloading", version: update.version, downloaded: 0 });
-    setOpen(false); // progress shows in the status bar; the dialog returns only on error
+    setOpen(false); // progress moves to the header
     try {
       if (INSTALL_EXITS_APP) {
         if (downloadedRef.current !== update) {
@@ -253,7 +252,7 @@ export function DesktopUpdater(props: {
         }
         // The installer closes Captiva. Editing stays available during
         // the download, so the unsaved tabs are walked only now; a cancel
-        // leaves the downloaded update to install from the status bar.
+        // leaves the downloaded update available from the header.
         if (!await (props.beforeRestart?.() ?? true)) {
           setStatus({ kind: "available", version: update.version, currentVersion: update.currentVersion, body: update.body });
           return;
@@ -266,15 +265,23 @@ export function DesktopUpdater(props: {
       setStatus({ kind: "installed", version: update.version });
       props.onInstalled?.();
     } catch (error) {
-      // The update stays held: Try again installs it again with one click.
-      setStatus({ kind: "error", message: t("Could not install the update: {{error}}", { error: errMsg(error) }), install: true });
+      const message = errMsg(error);
+      // Tauri reports HTTP failures as text. Release a missing download so
+      // both Try again and Check for Updates fetch a new signed offer.
+      const expired = /Download request failed with status:\s*(404|410)\b/i.test(message);
+      if (expired) dropUpdate();
+      setStatus({
+        kind: "error", install: true,
+        message: expired ? t("This download has expired. Try again to check for a new link.")
+          : t("Could not install the update: {{error}}", { error: message }),
+      });
       setOpen(true);
     }
   };
 
   /** Restart Now: walk the unsaved tabs (the dialog steps aside for it),
    *  then relaunch. A cancelled walk leaves "Restart to finish" in the
-   *  status bar; a failed relaunch reopens the dialog with the error. */
+   *  header; a failed relaunch reopens the dialog with the error. */
   const restart = async (version: string) => {
     setOpen(false);
     if (!await (props.beforeRestart?.() ?? true)) return;
@@ -287,7 +294,7 @@ export function DesktopUpdater(props: {
   };
 
   const pct = status.kind === "downloading" ? downloadPct(status.downloaded, status.total) : undefined;
-  // The two clickable status-bar states share one button; only icon and label differ.
+  // One header action follows the update through installation and restart.
   const barAction = status.kind === "available" ? { Icon: Download, label: t("Update available"), version: status.version }
     : status.kind === "installed" ? { Icon: RotateCw, label: t("Restart to finish"), version: status.version }
     : status.kind === "error" ? { Icon: Download, label: t("Update failed. Try again"), version: undefined }
@@ -302,11 +309,7 @@ export function DesktopUpdater(props: {
       {desktop && props.statusHost && barAction && createPortal(
         <span role="status">
           <Button
-            variant="ghost" size="sm"
-            className={cn(
-              "h-6 gap-1.5 px-2 text-xs",
-              status.kind === "installed" ? "text-success-text" : "text-info-text",
-            )}
+            variant={status.kind === "error" ? "destructive" : "default"} size="xs"
             onClick={() => setOpen(true)}>
             <barAction.Icon data-icon="inline-start" aria-hidden="true" />
             {barAction.label}{barAction.version && ` · ${barAction.version}`}
@@ -337,7 +340,7 @@ export function DesktopUpdater(props: {
           <DialogDescription className={status.kind === "error" ? "text-destructive-text" : undefined}>
             {status.kind === "available" && t("{{currentVersion}} → {{version}}{{releasedOn}}", { currentVersion: status.currentVersion, version: status.version, releasedOn })}
             {status.kind === "installed" && t("Captiva {{version}} is ready. Restart when you're ready to use it.", { version: status.version })}
-            {status.kind === "downloading" && t("Downloading your update. Follow along in the status bar.")}
+            {status.kind === "downloading" && t("Downloading your update. Progress appears at the top right.")}
             {status.kind === "checking" && (
               <span className="flex items-center gap-2">
                 <span className="size-3 animate-spin rounded-full border border-muted-foreground/40 border-t-foreground" aria-hidden />
@@ -381,7 +384,7 @@ export function DesktopUpdater(props: {
           <DialogFooter>
             <Button onClick={dismiss}>{t("Close")}</Button>
             {status.kind === "error" && !status.installed && <Button onClick={() => {
-              if (status.install) { void install(); return; }
+              if (status.install && updateRef.current) { void install(); return; }
               setStatus({ kind: "checking" });
               void performCheck().then((result) => present(result, true));
             }}>{t("Try again")}</Button>}
