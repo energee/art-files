@@ -275,6 +275,16 @@ Four margin-guide edges (2026-09-05): `guideX: "left" | "right"` uses numeric
 `x` as signed offset, independent of `guideY`; `none` restores absolute x.
 The inspector exposes horizontal bindings and detaches without moving the layer.
 
+Independent guide lines and edges (2026-12-17, #857): `guideX` and `guideY`
+also take an object, `{ line, edge }`, attaching any edge of the layer to any
+line. `line` is a built-in guide name (`left`/`center`/`right` for `guideX`,
+`top`/`middle`/`bottom` for `guideY`) or a custom line `{ id, point }` in model
+points (no preview bleed shift); `edge` is one of the same three names. A legacy
+string names both line and edge, so `"left"` and `{ line: "left", edge: "left" }`
+place identically. An attachment is one value: merges, overrides and resets
+replace it whole, never a partial line or edge. A custom line travels with the
+layers that use it; layers sharing an id are one guide.
+
 
 ### Follow-up: four-side layer bindings (2026-09-05)
 

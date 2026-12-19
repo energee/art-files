@@ -9,18 +9,25 @@
 // and App wiring are real.
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
+import type { ComponentProps } from "react";
+import type { Rulers } from "../src/components/Rulers";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_RENDER } from "../src/settings";
+import { BLEED_SHIFT } from "../src/layout";
+import { layerBoxes } from "../src/planLayers";
+import { layerTarget } from "../src/model/guideAnchor";
 import { mountToaster, shown, toastTitles, unmountToaster } from "./real-timer-toaster";
 import type { Command } from "../src/components/CommandMenu";
 
 type PreviewProps = import("react").ComponentProps<typeof import("../src/components/PreviewCompare").PreviewCompare>;
+type RulersProps = ComponentProps<typeof Rulers>;
 type PickerProps = import("react").ComponentProps<typeof import("../src/components/MasterPicker").MasterPicker>;
 type InspectorProps = import("react").ComponentProps<typeof import("../src/components/LayerInspector").LayerInspector>;
 type DropProps = { label: string; fileName?: string; onFile: (f: File) => unknown };
 const held = vi.hoisted(() => ({
   preview: null as PreviewProps | null,
+  rulers: null as RulersProps | null,
   picker: null as PickerProps | null,
   inspector: null as InspectorProps | null,
   well: null as DropProps | null,
@@ -59,7 +66,9 @@ vi.mock("../src/components/FileDrop", () => ({
   FileDrop: (p: DropProps) => { if (p.label === "Image") held.well = p; return null; },
 }));
 vi.mock("../src/components/CanView", () => ({ CanView: () => null }));
-vi.mock("../src/components/Rulers", () => ({ Rulers: () => null }));
+vi.mock("../src/components/Rulers", () => ({
+  Rulers: (p: RulersProps) => { held.rulers = p; return null; },
+}));
 vi.mock("../src/components/AppMenu", () => ({
   AppMenu: (p: { actions: Command[] }) => { held.actions = p.actions; return null; },
 }));
@@ -131,7 +140,7 @@ async function rename(name: string) {
 }
 
 beforeEach(async () => {
-  held.preview = null; held.picker = null; held.inspector = null; held.well = null; held.decode = null; held.faces = null;
+  held.preview = null; held.rulers = null; held.picker = null; held.inspector = null; held.well = null; held.decode = null; held.faces = null;
   onMeta.mockClear();
   await mountToaster();
   container = document.body.appendChild(document.createElement("div"));
@@ -327,6 +336,83 @@ it("Delete Variant waits for the render source after a tab switch, and says so (
   await vi.waitFor(() => expect(held.preview!.canvasRender).toBeTruthy(), { timeout: 30_000 });
   await removeVersion();
   expect(held.picker!.master.variants.some((v) => v.id === "collab")).toBe(false);
+}, 60_000);
+
+async function sharedGuide() {
+  await act(async () => held.rulers!.onAddManual("x", 220));
+  const guide = held.rulers!.manual[0];
+  await act(async () => held.preview!.onPick("name", {}));
+  await act(async () => held.preview!.onPick("volume", { toggle: true }));
+  await act(async () => held.inspector!.onPickGuide!());
+  await act(async () => held.rulers!.picker!.onChoose({
+    axis: "x", line: { id: guide.id, point: guide.point - BLEED_SHIFT }, edge: "right",
+  }));
+  return guide;
+}
+
+function guideBoxes() {
+  const { layers, canvasRender } = held.preview!;
+  return layerBoxes(layers, canvasRender!.m, canvasRender!.planAssets);
+}
+
+const guideAction = (action: "detach" | "delete", id: number) => act(async () => {
+  if (action === "detach") held.inspector!.onDetachGuide!("x");
+  else held.rulers!.onRemoveManual(id);
+});
+
+it.each(["detach", "delete"] as const)("guide %s reports a load failure without changing the guide or its owners", async (action) => {
+  const guide = await sharedGuide();
+  const owners = ["name", "volume"].map(layerOf);
+  const before = guideBoxes();
+  held.faces = Promise.reject(new Error("no font"));
+  held.faces.catch(() => {});
+  await act(async () => root.render(editor(false)));
+  await act(async () => root.render(editor(true)));
+  await shown("no font");
+  expect(held.preview!.canvasRender).toBeNull();
+  await guideAction(action, guide.id);
+  await shown("Cannot change guides because the label could not load. Fix the loading error and try again.");
+  expect(toastTitles()).not.toContain("Still loading.");
+  expect(held.rulers!.manual).toEqual([guide]);
+  expect(["name", "volume"].map(layerOf)).toEqual(owners);
+  // Once the source can load again, the same action succeeds in place.
+  held.faces = null;
+  await act(async () => root.render(editor(false)));
+  await act(async () => root.render(editor(true)));
+  await vi.waitFor(() => expect(held.preview!.canvasRender).toBeTruthy(), { timeout: 30_000 });
+  await guideAction(action, guide.id);
+  expect(held.rulers!.manual).toEqual(action === "detach" ? [guide] : []);
+  const after = guideBoxes();
+  for (const id of ["name", "volume"]) {
+    expect(layerTarget(layerOf(id), "x")).toBeUndefined();
+    expect(after.get(id)!.x).toBeCloseTo(before.get(id)!.x, 1);
+    expect(after.get(id)!.y).toBeCloseTo(before.get(id)!.y, 1);
+  }
+}, 60_000);
+
+it.each(["detach", "delete"] as const)("guide %s still waits while loading and can be retried without moving its owners", async (action) => {
+  const guide = await sharedGuide();
+  const owners = ["name", "volume"].map(layerOf);
+  const before = guideBoxes();
+  const faces = gate();
+  held.faces = faces.opened;
+  await act(async () => root.render(editor(false)));
+  await act(async () => root.render(editor(true)));
+  expect(held.preview!.canvasRender).toBeNull();
+  await guideAction(action, guide.id);
+  await shown("Still loading.");
+  expect(held.rulers!.manual).toEqual([guide]);
+  expect(["name", "volume"].map(layerOf)).toEqual(owners);
+  faces.open();
+  await vi.waitFor(() => expect(held.preview!.canvasRender).toBeTruthy(), { timeout: 30_000 });
+  await guideAction(action, guide.id);
+  expect(held.rulers!.manual).toEqual(action === "detach" ? [guide] : []);
+  const after = guideBoxes();
+  for (const id of ["name", "volume"]) {
+    expect(layerTarget(layerOf(id), "x")).toBeUndefined();
+    expect(after.get(id)!.x).toBeCloseTo(before.get(id)!.x, 1);
+    expect(after.get(id)!.y).toBeCloseTo(before.get(id)!.y, 1);
+  }
 }, 60_000);
 
 it("a failed render source refuses a bound layer's Remove out loud, and removes the rest", async () => {

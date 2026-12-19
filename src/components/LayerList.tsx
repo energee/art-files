@@ -139,6 +139,10 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
   const { layer } = row;
   const { id, name } = layer;
   const hovered = useRowHovered(p.hover, id);
+  // A row that unmounts under the pointer (⌘, opens Settings) never sees
+  // pointerleave, so it lets go of the hover itself.
+  const { hover } = p;
+  useEffect(() => () => { if (hover?.get() === id) hover.set(null); }, [hover, id]);
   const Icon = layerIcon(layer);
   // Dimmed end to end when the layer isn't drawing: its own power is off, or
   // the variant that adds it is off.
@@ -371,7 +375,7 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
                     itemRef.current?.querySelector<HTMLElement>(NAME_BUTTON)?.focus();
                     p.onToggle(id, "locked", !locked);
                   }}
-                  aria-label={t("{{name}}: locked", { name })}
+                  aria-label={t("Lock {{name}}", { name })}
                   aria-pressed={locked}
                   title={locked
                     ? `${t("Unlock on canvas.")} ${t("Locked on canvas: drag, resize and nudge are off. Typed values still apply.")}`

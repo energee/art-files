@@ -13,6 +13,13 @@ type Result = { ok: boolean; error?: string };
 const ok: Result = { ok: true };
 const err = (error: string): Result => ({ ok: false, error });
 
+/** Parse a plain decimal for numeric checks, never for storing or printing it.
+ *  Period and comma are decimal separators, not grouping separators. */
+export function parseNumberInput(text: string): number {
+  const trimmed = text.trim();
+  return /^-?\d+([.,]\d+)?$/.test(trimmed) ? Number(trimmed.replace(",", ".")) : NaN;
+}
+
 export function validateField(decl: FieldDecl, value: FieldValue): Result {
   switch (decl.kind) {
     case "text":
@@ -24,9 +31,8 @@ export function validateField(decl: FieldDecl, value: FieldValue): Result {
       if (typeof value === "boolean") return err(t("Expected a number."));
       const text = String(value).trim();
       if (!text) return ok;
-      const n = Number(text);
-      if (typeof value === "string" ? !/^-?\d+(\.\d+)?$/.test(text) : !Number.isFinite(n))
-        return err(t("Expected a number."));
+      const n = typeof value === "number" ? value : parseNumberInput(text);
+      if (!Number.isFinite(n)) return err(t("Expected a number."));
       if (decl.min !== undefined && n < decl.min) return err(t("Must be at least {{min}}.", { min: decl.min }));
       if (decl.max !== undefined && n > decl.max) return err(t("Must be at most {{max}}.", { max: decl.max }));
       return ok;

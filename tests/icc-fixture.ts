@@ -1,3 +1,4 @@
+// icc-fixture.ts — the CMYK printer profile the colour tests share.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

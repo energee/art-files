@@ -357,7 +357,13 @@ export interface Ctx {
   floating?: boolean;
   unit: LengthUnit;
   set: (patch: Patch) => void;
+  /** A Fill/Stroke HEX/CMYK format switch: each selected layer converts its
+   *  own colour. Absent, the switch writes the shown colour through `set`. */
+  setFormat?: (key: "fill" | "stroke", mode: "hex" | "cmyk") => void;
   badge: (paths: readonly string[], label: string) => ReactNode;
+  /** The mixed mark alone, for a toolbar control whose reset stays in its
+   *  picker. Absent or null with one layer selected. */
+  mixed?: (paths: readonly string[], label: string) => ReactNode;
   /** Which sections show their More rows: saved in view prefs, one setting
    *  per section for every layer. */
   more: { typography: boolean; position: boolean };

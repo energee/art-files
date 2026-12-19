@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+// colorfield-modes-dom.test.tsx — ColorField's HEX and CMYK entry: format
+// switches, percentage drafts, paste, picker and focus.
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -192,4 +194,44 @@ it("preserves saved CMYK exactly, recovers no ink, and follows external resets",
   type(byLabel("Fill color") as HTMLInputElement, "invalid");
   field.reset("#112233");
   expect((byLabel("Fill color") as HTMLInputElement).value).toBe("#112233");
+});
+
+it.each([true, false])("keeps focus in the field when a typed cmyk(...) switches to CMYK in compact=%s", async (compact) => {
+  const field = mount("#336699", compact);
+  if (compact) await open();
+  const input = byLabel("Fill color") as HTMLInputElement;
+  act(() => input.focus());
+  type(input, "cmyk(0,0,0,100");
+  expect(document.activeElement).toBe(input);
+  type(input, "cmyk(0,0,0,100)");
+  expect(field.value()).toBe("cmyk(0,0,0,100)");
+  expect(document.activeElement).toBe(channel("cyan"));
+});
+
+it("does not take focus when a CMYK value arrives from outside", () => {
+  const field = mount("#336699", false);
+  field.reset("cmyk(10,20,30,40)");
+  expect(document.activeElement).toBe(document.body);
+});
+
+// Review #855/#858 (ColorField.tsx:76): inputMode="decimal" gives comma
+// locales a "," key, so a percentage typed with it must be accepted.
+it("accepts a decimal comma in a percentage", async () => {
+  const field = mount("cmyk(10,20,30,40)");
+  await open();
+  type(channel("cyan"), "12,5");
+  expect(channel("cyan").getAttribute("aria-invalid")).toBeNull();
+  expect(parseFill(field.value()).cmyk?.[0]).toBe(12.5);
+});
+
+// Review #858 (ColorField.tsx:67): an invalid draft must not come back when
+// the colour it was typed over returns.
+it("drops an invalid percentage draft once the value changes", async () => {
+  const field = mount("cmyk(10,20,30,40)");
+  await open();
+  type(channel("cyan"), "abc");
+  act(() => channel("cyan").blur());
+  field.reset("cmyk(50,20,30,40)");
+  field.reset("cmyk(10,20,30,40)");
+  expect(channel("cyan").value).toBe("10");
 });

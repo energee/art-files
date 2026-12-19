@@ -1666,3 +1666,119 @@ no status, no attempts, no delta.
 - evidence: perf/preview-shaders on 4f63cacf. Native WKWebView compared the last change against double-sided artwork across 30 matte/foil views (flat through full bend, rear, seam, single can and pack). One fewer program each; draw calls 3 → 2, 4 → 3 and 16 → 12 respectively. Front-on flat matched exactly. All channel deltas over 8/255 were within two pixels of reference edges. No GL errors. Driver cache not reset; no first-ever latency claim.
 - verification: 236 tests across 28 suites, build, lint, Knip, can bake check, native studio/foil parity and release check against origin/main passed. Orca showed Starter in Rendered, Can and four-pack after returning via Mask.
 - release: binary-impacting; Changed under Unreleased, no version bump.
+## 2026-12-17 review-color-findings
+- finding: [correctness/high] src/printerGamut.ts:112, src/pdf/cmyk.ts:28, src/components/ColorField.tsx:211, :225 — review of #858/#860: neutral HEX vectors flagged out of gamut; CMYK PDF ignored embedded iCCP/APP2 profiles and APP14 transform 0; a HEX/CMYK switch on a multi-selection wrote the shown layer's colour to every peer and turned strokes on; a typed cmyk(...) dropped focus to <body>.
+- status: done
+- attempts: 1/3
+- delta: one isNeutral predicate (layout.ts) shared by PDF, proof and gamut; embedded RGB profiles become the export transform's input; formatPatch (model/multiEdit.ts) converts each layer's own colour; the typed switch focuses the cyan field.
+- attempted-in: .agents/worktrees/fix-color @ fix/review-color
+- evidence: red-then-green tests in tests/printer-gamut.test.ts, tests/pdf-cmyk.test.ts (embedded source profiles), tests/app-v3-dom.test.tsx, tests/multi-edit.test.ts, tests/colorfield-modes-dom.test.tsx; tsc, full npm test, lint, knip 6.38.0 and check-release origin/main passed.
+- release: binary-impacting; four Fixed bullets under Unreleased, no version bump.
+
+## 2026-12-17 review-color-cutlist
+- finding: [correctness/med] src/icc.ts:17, src/useSoftProof.ts:51, :84, :91, :117, src/pdf/build.ts:569, src/pdf/cmyk.ts:23, src/profileGamut.ts:9, src/printerProfiles.ts:51, src/components/ColorField.tsx:67, :76, :158, src/components/PickerGamut.tsx:69, src/components/PrinterProfileField.tsx:104, src/App.tsx:3003 — #858/#860 cut-list items plus a security review of embedded profile parsing.
+- status: done
+- attempts: 1/3
+- delta: each fixed behind a red-then-green test (tests/icc.test.ts, pdf-cmyk.test.ts, pdf-cmyk-large.test.ts, printer-gamut.test.ts, profile-gamut.test.ts, soft-proof-preview-dom.test.tsx, colorfield-dom.test.tsx, colorfield-modes-dom.test.tsx, picker-gamut-dom.test.tsx, printer-profile-ui-dom.test.tsx). Docs, README, module headers and German wording updated. Deferred with reasons in PR #864: CMYK JPEG re-encoding (needs a CMYK DCT encoder), gamut LUT off the main thread, BPC in the gamut map (measured: BPC true still flags darks), useSoftProof:108, printerGamut:113/:122, eyedropper sampling the overlay, raster-tint awareness in the picker, unprofiled ink limit (cmyk.ts:43), and the plausible useExport:323, PrinterProfileField:50 and printerProfiles:29 items.
+- attempted-in: .agents/worktrees/fix-color @ fix/review-color
+- evidence: tsc, full npm test, lint, knip 6.38.0 and check-release origin/main passed on the final commit. The Collab ON mask golden was re-baselined with a 0 px 600 DPI raster diff (tests/goldens/collab-on-mask-unused-art.diff.png).
+- release: binary-impacting; bullets under Unreleased Fixed, no version bump.
+
+## 2026-12-17 review-color-decisions
+- finding: [perf/med] src/pdf/cmyk.ts:41, [UX/med] src/useSoftProof.ts:108 — user decisions on PR #864 deferrals: CMYK PDFs stored JPEG art as Flate samples (~8x Original); a gamut-map failure also turned off a working Proof colors.
+- status: done
+- attempts: 1/3
+- delta: src/pdf/cmykJpeg.ts, a dependency-free baseline CMYK JPEG encoder (Adobe APP14 YCCK, inverted, /Decode [1 0 1 0 1 0 1 0]) at the source's quality and chroma sampling; PNGs keep Flate. GamutUnavailable in useSoftProof turns off only the warning with its own message in five locales.
+- attempted-in: .agents/worktrees/fix-color @ fix/review-color
+- evidence: red-then-green tests/soft-proof-preview-dom.test.tsx (gamut-only failure) and tests/pdf-cmyk.test.ts (image stream 8.2x before; after 1.25x profiled, ~1.6x unprofiled on a noisy 4:2:0 fixture; mean ink error < 4 vs the Flate output via Ghostscript's decoder). Existing JPEG sample tests moved to a Ghostscript oracle with a 4-level tolerance.
+- release: binary-impacting; two Fixed bullets under Unreleased, no version bump.
+
+## 2026-12-17 review-color-hold
+- finding: [process] Gamut warning (#860) is on hold while the user reconsiders the feature.
+- status: done
+- attempts: 1/3
+- delta: reverted the stripes commit (cf367439, by 311cefd9). Trimmed the useSoftProof.ts:108 fix to its Proof-colors part: a gamut-map failure turns off only the warning, with no toast and no new locale string.
+- attempted-in: .agents/worktrees/fix-color @ fix/review-color
+- evidence: tests/soft-proof-preview-dom.test.tsx "keeps Proof colors when only the gamut check fails" still asserts warning off, proof on, and no "Showing original colors" error.
+- release: binary-impacting; Fixed bullet reworded, no version bump.
+
+## 2026-12-17 remove-gamut-warning
+- finding: [product] user decision: remove the Gamut warning feature (#858 picker gamut row, #860 preview highlight) entirely, while it is still unreleased.
+- status: done
+- attempts: 1/3
+- delta: deleted src/printerGamut.ts, src/profileGamut.ts, src/components/PickerGamut.tsx and their tests (printer-gamut, profile-gamut, picker-gamut-dom). useSoftProof is Proof colors only (no Mode union, warning state, busy or GamutUnavailable). Removed the toolbar toggle, PickerProfile provider, picker row, --gamut-mask CSS, SoftProof.warningOnly, eight locale keys in all five locales, docs (export, inspector), README text and the gamut-only Unreleased CHANGELOG bullets. inkOf is back to main's. Kept isNeutral, profile parsing, transforms and every CMYK export path.
+- attempted-in: .agents/worktrees/fix-color @ fix/review-color
+- evidence: grep for gamut/warningOnly/PickerGamut/Out of gamut/toggleWarning/removed keys over src, tests, scripts, docs-site, README, .agents/conventions.md and learnings.md returns nothing; tsc, lint, knip 6.38.0, check-release and full npm test pass.
+- release: binary-impacting; removed unreleased bullets rather than adding a Removed one, no version bump.
+## 2026-12-17 compact-layer-properties
+- finding: [UX/low] src/components/LayerInspector.tsx — showing one layer's name made the sliders button wider than Position.
+- status: done
+- attempts: 1/3
+- delta: show the name in the tooltip, accessible label and properties panel. Keep the count on the button for multiple layers.
+- evidence: energee/edit-label-text-in — 114 tests across inspector escape, uppercase, app v3 and phone shell passed. Scoped ESLint, isolated Vite build and check-release origin/main passed. Orca verified matching 30px Position and sliders buttons, the Style title and editable name.
+- release: binary-impacting; revised the Unreleased inspector note without a version bump.
+
+## 2026-12-17 review-inplace-fixes
+- finding: [correctness/important] #855 in-place editing and floating inspector review (draft-final [2] [4] [8] [9] [11] [12] plus the #855/#858/#859 cutlist items for these files): hidden toolbar status, undefined rich start, focus dropped to body before Backspace, undo lost in a retained rich session, Tab trapped in the pill, lock named "locked", pill stuck at the opening box, no-op font marking the session edited, pre-17 WebKit range copy, number step precision, IME Enter, CSSOM-rounded pane size, stale row hover, aria-pressed on disclosures, multi pill size, stale comments and headers.
+- status: done
+- attempts: 1/3
+- delta: each behaviour fix has a red-then-green test in tests/layerinspector-dom, inplace-editor-dom, app-ux-commands-dom, layerlist-dom or floating-inspector-dom. Not reproduced, left unchanged: InPlaceRichField:101 picker restore race (happy-dom). Not attempted: FloatingInspectorGrip:82 inert pointerleave; App.tsx:239 inert tab-out was checked by hand in Chrome (Tab from Description landed in ABV's editor). Follow-up: in-place edits now key their history step per session (App inPlaceStep), so typing after an undo mid-session is its own step (tests/app-v3-dom). Left for a decision: InPlacePlainField decimal comma (an existing test pins "5,8" kept as typed) and LayerInspector:250 single-layer name on touch (#859 chose icon-only).
+- attempted-in: .agents/worktrees/fix-inplace @ fix/review-inplace
+- evidence: fix/review-inplace — npm test (one load timeout in gesture-boxes, passes alone; CI test job green), tsc --noEmit, npm run lint, knip 6.38.0 and check-release origin/main (see PR). Vite dev server at 1500×950: barcode at 0.5pt shows the warning under a 340px toolbar that keeps its place; Tab from pill Size reaches Layer properties then Finish editing; multi-select sliders and Position both 30px with 16px icons; ≠ marks above the swatches for Barcode + Name; ABV 150 shows "Must be at most 20." under the toolbar.
+- release: binary-impacting; queued Fixed bullets under Unreleased, no version bump.
+## 2026-12-17 review-guides-857
+- finding: [correctness/high] scripts/generate-lib.ts:389, src/model/layers.ts:49, src/components/LayerInspectorSections.tsx:144, src/model/editGestures.ts:26, src/components/Rulers.tsx:428, src/components/GuidePicker.tsx:172, src/useGuideAnchors.ts:33 — #857 review findings 3, 5, 6 (guide reset half), 7, 10, 13, 14, plus the #857 cutlist items (guideAnchor.ts:35, useGuideAnchors.ts:92, inspector.mdx:11, LayerInspectorSections.tsx:87 PRE, and the #857 nits).
+- status: done
+- attempts: 1/3
+- delta: each finding reproduced red first (generate, model-master-changes, model-edit, model-guide-anchor, gesture-boxes-dom, rulers-dom, mastersave-review-dom tests), then fixed; 2881 tests green.
+- attempted-in: .agents/worktrees/fix-guides @ fix/review-guides
+- evidence: fix/review-guides — npx tsc --noEmit clean; npm test 243 files / 2881 tests passed; npm run lint clean; npx knip@6.38.0 clean; node scripts/check-release.mjs origin/main passed.
+- status-detail: done except the deferrals below.
+- ruling: not changed, with reasons in the PR: layers.ts:111 (an out-of-repo vendored renderer, not reproducible here); LayerInspector.tsx:292 (clearOverride is still the variant reset for every other control, but #857 deliberately took the badges off Show and Lock, pinned by layerinspector-dom's #name-actions test, so a variant's Show/Lock override has no inspector reset; a design call for the user); useGuideAnchors.ts:83 (reproduced: a dragged guide saves pointer noise; rounding in model space needs two exact page-space assertions in gesture-boxes-dom changed, because BLEED_SHIFT is off the 0.01pt grid); useGuideAnchors.ts:102 (needs a new five-locale failure message); ScrubField.tsx:174 (touch layout, needs on-device measurement first); the guideX "Horizontal guide" badge naming (a copy decision for the user). Known gap: undoing a guide move leaves the tab's free copy at the moved point.
+- release: binary-impacting; Fixed bullets queued under Unreleased, no version bump.
+
+## 2026-12-17 review-guides-857-decisions
+- finding: [UX/med] src/components/LayerInspector.tsx, src/model/editLabel.ts, src/useGuideAnchors.ts — the user's rulings on three #866 deferrals: the guide ≠ match keeps layers in place, toggling Show/Lock back to the master clears a variant's override, dragged guides snap to output pixels.
+- status: done
+- attempts: 1/3
+- delta: match re-anchors via attachInPlacePatch (replaces the offset copy); patchLayers clears an enabled variant's enabled/locked override that lands on the master's value; add/move store guide points on 72/OUTPUT_DPI pt. Each reproduced red first (gesture-boxes-dom, model-edit).
+- attempted-in: .agents/worktrees/fix-guides @ fix/review-guides
+- evidence: see the validation line in PR #866 for this revision.
+- ruling: the guideX badge wording still waits on the user.
+- release: binary-impacting; Fixed bullets under Unreleased, no version bump.
+
+## 2026-12-17 review-guides-857-badge-names
+- finding: [UX/low] src/components/LayerInspectorSections.tsx:88, src/components/LayerInspector.tsx:74 — guideX (a vertical line) was labelled "Horizontal guide" and guideY "Vertical guide" in the reset badge and mixed mark, the reverse of the picker's "Vertical guide at …".
+- status: done
+- attempts: 1/3
+- delta: swapped the two labels in both places (the locale keys already exist in all five locales, unchanged); guideX/guideY doc comments in layers.ts name the line direction. Red first: layerinspector-dom "names guideX the vertical guide and guideY the horizontal guide"; four existing assertions updated to the approved wording.
+- attempted-in: .agents/worktrees/fix-guides @ fix/review-guides
+- evidence: npx tsc --noEmit clean; npm test 243 files / 2892 tests passed; npm run lint clean; npx knip@6.38.0 clean; node scripts/check-release.mjs origin/main passed.
+- ruling: user approved item 7 (name guides by line direction everywhere).
+- release: binary-impacting; Fixed bullet under Unreleased, no version bump.
+
+## 2026-12-17 guide-load-error
+- finding: [fail-fast/med] src/App.tsx:770, src/useGuideAnchors.ts:118 — guide detach and delete report "Still loading." after render-source assembly has already failed.
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/guide-load-error @ fix/guide-load-error
+- delta: shared missing-box feedback now reports a useful failure in all five locales while retaining pending-load feedback. Both actions leave shared guides and owners unchanged while unavailable, and succeed in place after recovery. Added the recovery instruction to the guide documentation.
+- evidence: RED before implementation: `npx vitest run tests/gesture-races-dom.test.tsx -t 'guide (detach|delete)'` exited 1, with 2 failed, 2 passed, 14 skipped; failed detach and delete both expected "Cannot change guides because the label could not load. Fix the loading error and try again." but that message was absent (local://56.log).
+- evidence: GREEN after implementation: `npx vitest run tests/gesture-races-dom.test.tsx -t 'guide (detach|delete)' --reporter=verbose` exited 0, with 4 passed, 14 skipped in 4.06s (local://57.log). Covers failed and pending detach/delete, untouched owners/guides, and successful retry without movement. Real-timer harness emitted React act warnings; no full checks or browser verification run by this worker.
+- release: binary-impacting; Fixed bullet queued under Unreleased, version unchanged; release steward and broader verification owned by Main.
+- evidence: fix/guide-load-error — npx tsc --noEmit, npm test (2939 passed), npm run lint, npx knip@6.38.0 and node scripts/check-release.mjs origin/main passed. Orca with unavailable fonts: both Detach X and Delete on the ruler showed the failure message, leaving ABV attached to the same 0.335 in guide.
+## 2026-12-17 decimal-comma-number-input
+- finding: [correctness/med] src/model/fields.ts, src/components/InPlacePlainField.tsx — on-label number input kept `5,8` as raw text but rejected it during validation and print resolution, and arrow steps could not parse it.
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/decimal-comma @ fix/decimal-comma
+- delta: share plain-decimal parsing for validation and stepping; comma input keeps its stored and printed spelling, arrow steps keep its separator and precision, and fractional limits remain numeric. Period input and the existing raw-text regression remain. Mixed or invalid decimal spellings are rejected without being normalized by an arrow step. Updated the operator guide's number-input sentence.
+- evidence: RED before implementation: `npx vitest run tests/model-fields.test.ts tests/inplace-editor-dom.test.tsx tests/plan-layers.test.ts --testNamePattern='comma|decimal|typed number'` exited 1, 3 files failed / 13 tests failed (2.54s command time). `5,8` had aria-invalid=true, stepping returned no edit instead of `6,8`, and print resolution returned `{ abv: "Expected a number." }`.
+- evidence: GREEN: `npx vitest run tests/model-fields.test.ts tests/inplace-editor-dom.test.tsx tests/plan-layers.test.ts tests/model-resolve-layers.test.ts tests/text-editor-dom.test.ts` exited 0, 5 files / 211 tests passed (2.69s command time). The run emitted happy-dom localhost:3000 ECONNREFUSED diagnostics; no tests failed. No full-suite, build, lint or browser checks run here; the main agent owns those checks.
+- release: binary-impacting; concise Fixed bullet queued under Unreleased, no version bump or release operation.
+- evidence: fix/decimal-comma — npx tsc --noEmit, npm test (2962 passed), npm run lint, npx knip@6.38.0 and node scripts/check-release.mjs origin/main passed. Orca: 5,8 stepped up to 6,8 and back, 20,1 blocked export, and iPhone 15 emulation accepted 5,80. npm run generate plus pdftotext confirmed 5,8 in the print PDF.
+## 2026-12-17 release-0.1.126
+- status: done
+- delta: prepared Captiva 0.1.126 from d8b79afd, with the queued notes and synchronized desktop and npm versions. The two later review follow-ups are not part of this snapshot.
+- evidence: release/0.1.126 — npx tsc --noEmit, npm test (2935 passed), npm run lint, npx knip@6.38.0 and both release checks (origin/main and --release label-lab-v0.1.125) passed.
+- release: binary-impacting; publication requires separate merge approval.
