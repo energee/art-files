@@ -28,12 +28,13 @@ type Ctx = (CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D) & Ctx2
 /** Whether the engine's 2D context implements letterSpacing (Safari/WKWebView
  *  gained it in 17.4). Older engines silently IGNORE the assignment, so
  *  tracked text would paint narrower than the plan placed it — drawText
- *  falls back to per-glyph advances there instead. Detected once; in Node
- *  (vitest hands in fake contexts, nothing rasterizes) the normal path is
- *  fine and `document` doesn't exist, so absence of DOM means "supported". */
-const CANVAS_LETTER_SPACING =
-  typeof document === "undefined"
-  || "letterSpacing" in (document.createElement("canvas").getContext("2d") ?? {});
+ *  falls back to per-glyph advances there instead. Probe the actual canvas
+ *  implementation: workers may support a different subset than the DOM.
+ *  In Node's recording tests neither canvas exists and nothing rasterizes. */
+const CANVAS_LETTER_SPACING = typeof document !== "undefined"
+  ? "letterSpacing" in (document.createElement("canvas").getContext("2d") ?? {})
+  : typeof OffscreenCanvas === "undefined"
+    || "letterSpacing" in (new OffscreenCanvas(1, 1).getContext("2d") ?? {});
 
 export interface CanvasAssets {
   /** Decoded bitmaps by asset id — the id every `image` and `page` item
@@ -126,13 +127,15 @@ const ink = (mode: Mode, fill: Fill, layer: Style["layer"], proof?: CanvasAssets
  *  bitmap per plate (the art tint, the mask's blue), so painting both plates
  *  redraws neither. Cache the resolved display color so a proof/profile
  *  switch invalidates the art tint even when its document fill is unchanged. */
-const tintCaches: Record<Mode, WeakMap<ImageBitmap, { color: string; canvas: HTMLCanvasElement }>> =
+type TintCanvas = HTMLCanvasElement | OffscreenCanvas;
+const tintCaches: Record<Mode, WeakMap<ImageBitmap, { color: string; canvas: TintCanvas }>> =
   { art: new WeakMap(), mask: new WeakMap() };
-function tinted(bmp: ImageBitmap, color: string, mode: Mode): HTMLCanvasElement {
+function tinted(bmp: ImageBitmap, color: string, mode: Mode): TintCanvas {
   const tintCache = tintCaches[mode];
   const hit = tintCache.get(bmp);
   if (hit?.color === color) return hit.canvas;
-  const canvas = hit?.canvas ?? document.createElement("canvas");
+  const canvas = hit?.canvas ?? (typeof document === "undefined"
+    ? new OffscreenCanvas(bmp.width, bmp.height) : document.createElement("canvas"));
   canvas.width = bmp.width;
   canvas.height = bmp.height;
   const c = canvas.getContext("2d")!;

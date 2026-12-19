@@ -1,7 +1,5 @@
 import * as THREE from "three";
-// Opaque .bin: a .gz suffix lets static servers decode our payload as HTTP
-// Content-Encoding before it reaches the application's decompressor.
-import studioUrl from "./assets/studio.pmrem.bin?url";
+import { readStudioBytes } from "./previewAssets";
 
 // Three's authored per-face mip container also supports uncompressed RGBA.
 // Use it so upload and PMREM shaders agree that the mip list includes level zero.
@@ -12,10 +10,7 @@ class StudioCubeTexture extends THREE.CubeTexture {
 
 /** Load fresh texture ownership, sharing neither a promise nor a GPU resource. */
 export async function loadStudioEnvironment(): Promise<THREE.CubeTexture> {
-  const response = await fetch(studioUrl);
-  if (!response.ok) throw new Error(`Failed to load studio environment: ${response.status}`);
-  const decompressed = response.body!.pipeThrough(new DecompressionStream("gzip"));
-  const bytes = new Uint8Array(await new Response(decompressed).arrayBuffer());
+  const bytes = new Uint8Array(await readStudioBytes());
   const header = new DataView(bytes.buffer, bytes.byteOffset, 16);
   if (header.getBigUint64(0, true) !== 0x00324d45524d5043n) throw new Error("Invalid studio environment format"); // CPMREM2\0
   const size = header.getUint32(8, true);
