@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// canscene-assets.test.ts — every 2D to 3D entry builds a new CanScene, so the
+// canscene-assets.test.ts — tab switches and idle eviction rebuild CanScene, so the
 // parsed can and HDRI are kept at module level and shared (#733). Each test
 // re-imports the module so its cache starts empty. The renderer and the loaders
 // are faked; the can and texture objects are real.
@@ -17,39 +17,31 @@ vi.mock("three", async (importOriginal) => {
   }
   return { ...actual, WebGLRenderer };
 });
-vi.mock("three/addons/loaders/GLTFLoader.js", async () => {
-  const { BoxGeometry, Group, Mesh } = await import("three");
+vi.mock("../src/three/canModel", async () => {
+  const { BoxGeometry } = await import("three");
   return {
-    GLTFLoader: class {
-      load(_url: string, done: (gltf: { scene: THREE.Group }) => void, _p: unknown, fail: (e: Error) => void) {
-        loads.can++;
-        if (loads.failNext) { fail(new Error("offline")); return; }
-        const scene = new Group();
-        scene.add(new Mesh(new BoxGeometry(1, 2, 1)));
-        done({ scene });
-      }
+    async loadCanGeometry() {
+      loads.can++;
+      if (loads.failNext) throw new Error("offline");
+      return new BoxGeometry(1, 2, 1);
     },
   };
 });
-vi.mock("three/addons/loaders/HDRLoader.js", async () => {
-  const { DataTexture } = await import("three");
+vi.mock("../src/three/studioEnvironment", async () => {
+  const { CubeTexture } = await import("three");
   return {
-    HDRLoader: class {
-      load(_url: string, done: (texture: THREE.DataTexture) => void, _p: unknown, fail: (e: Error) => void) {
-        loads.hdr++;
-        if (loads.failNext) { fail(new Error("offline")); return; }
-        done(new DataTexture(new Uint8Array(4), 1, 1));
-      }
+    async loadStudioEnvironment() {
+      loads.hdr++;
+      if (loads.failNext) throw new Error("offline");
+      return new CubeTexture();
     },
   };
 });
 
 type Internals = {
-  canModel: THREE.Object3D | null;
-  canMaterial: THREE.Material;
+  canModel: THREE.Mesh | null;
   scene: THREE.Scene;
 };
-const meshOf = (model: THREE.Object3D) => model.children[0] as THREE.Mesh;
 
 async function freshModule() {
   vi.resetModules();
@@ -74,6 +66,35 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as never);
 });
 
+it("shares speculative asset loads with an immediately opened preview", async () => {
+  const enter = await freshModule();
+  const { preloadCanAssets } = await import("../src/three/canScene");
+  const pending = preloadCanAssets("can");
+  const { scene } = await enter();
+  await pending;
+  expect(loads).toMatchObject({ can: 1, hdr: 1 });
+  scene.dispose();
+});
+
+it("leaves the model unloaded through Rendered intent and entry, then shares one load across quick switches", async () => {
+  vi.resetModules();
+  const { CanScene, preloadCanAssets } = await import("../src/three/canScene");
+  await preloadCanAssets("flat");
+  const scene = new CanScene(document.createElement("div"), "flat");
+  const internals = scene as unknown as Internals;
+  await vi.waitFor(() => expect(internals.scene.environment).not.toBeNull());
+  expect(loads).toMatchObject({ can: 0, hdr: 1 });
+  scene.setMode("can");
+  scene.setMode("pack");
+  scene.setMode("flat");
+  await vi.waitFor(() => expect(internals.canModel).not.toBeNull());
+  expect(loads.can).toBe(1);
+  const visible: THREE.Object3D[] = [];
+  internals.scene.traverseVisible(o => visible.push(o));
+  expect(visible).not.toContain(internals.canModel);
+  scene.dispose();
+});
+
 it("parses the can and the HDRI once across scenes", async () => {
   const enter = await freshModule();
   for (let entry = 0; entry < 3; entry++) (await enter()).scene.dispose();
@@ -90,8 +111,8 @@ it("gives each scene its own model over the shared geometry", async () => {
   const second = await enter();
   const again = second.internals.canModel!;
   expect(again).not.toBe(model);
-  expect(meshOf(again).geometry).toBe(meshOf(model).geometry);
-  expect(meshOf(again).material).toBe(second.internals.canMaterial);
+  expect(again.geometry).toBe(model.geometry);
+  expect(again.material).not.toBe(model.material);
   // Sized from the pristine model, not from one a scene already scaled.
   expect(again.scale.x).toBe(scale);
   second.scene.dispose();

@@ -1,5 +1,5 @@
 // canscene-dispose.test.ts — CanScene.dispose() releases its WebGL context at
-// once. CanView mounts a new scene on every 2D↔3D or tab switch, and
+// once. A tab switch or idle eviction ends the scene's lifetime, and
 // renderer.dispose() alone leaves the context alive until GC, so rapid
 // switching hit Chrome's "Too many active WebGL contexts" (issue #125).
 // The renderer, controls, and loaders are faked; happy-dom has no WebGL.
@@ -25,8 +25,8 @@ vi.mock("three/addons/controls/OrbitControls.js", () => ({
     addEventListener() {} listenToKeyEvents() {} update() {} dispose() {}
   },
 }));
-vi.mock("three/addons/loaders/GLTFLoader.js", () => ({ GLTFLoader: class { load() {} } }));
-vi.mock("three/addons/loaders/RGBELoader.js", () => ({ RGBELoader: class { load() {} } }));
+vi.mock("../src/three/canModel", () => ({ loadCanGeometry: () => new Promise(() => {}) }));
+vi.mock("../src/three/studioEnvironment", () => ({ loadStudioEnvironment: () => new Promise(() => {}) }));
 import { CanScene } from "../src/three/canScene";
 
 it("disposes the renderer, then forces its WebGL context lost", () => {

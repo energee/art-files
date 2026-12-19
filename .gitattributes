@@ -1,0 +1,7 @@
+# Production preview manifests hash these checkout bytes, including line endings.
+/scripts/inputs/can/Can.gltf text eol=lf
+/scripts/bake-can-model.mjs text eol=lf
+/scripts/can-model.mjs text eol=lf
+/scripts/bake-studio-environment-client.mjs text eol=lf
+/scripts/inputs/studio.hdr binary
+*.bin binary

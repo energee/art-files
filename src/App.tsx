@@ -88,6 +88,9 @@ import { usePreviewToastAnchor } from "@/toastAnchor";
 import { overlayTitlebar } from "@/titlebar";
 import { useFileBaseline, useProjectSave, useSaveTurns } from "@/useProjectSave";
 import { useOwnedToast } from "@/useOwnedToast";
+import { useAdaptivePreviewPreparation } from "@/useAdaptivePreviewPreparation";
+import { useOpeningFrame } from "@/useOpeningFrame";
+import { startPreviewAssets } from "@/three/previewAssets";
 // setBleed is aliased so the call site reads as what it writes: the
 // document's actual geometry (layout.ts), not a view option.
 import {
@@ -133,21 +136,58 @@ import { importedFamilies, importedFontBundle, loadLabelFaces, registerImportedF
 import { fontFamilyOf, usedFontFamilies, type FontFamilyId } from "@/fontCatalog";
 import type { PlanAssets } from "@/plan";
 
-// three.js is the largest thing in the bundle and most sessions never leave
-// the 2D view, so the 3D can view (and three.js with it) loads on first use —
-// the same split pdf/build and psd/build already get via import(). A chunk
-// that fails to load (a stale dev chunk, a broken install) reports through
-// the view's own onRenderError instead of unmounting the editor — there is
-// no error boundary above it.
-type CanViewProps = ComponentPropsWithRef<typeof import("@/components/CanView").CanView>;
-const CanView = lazy<ComponentType<CanViewProps>>(() => import("@/components/CanView").then(
-  (m) => ({ default: m.CanView }),
-  (err: unknown) => ({
-    default: function CanViewLoadFailed({ onRenderError }: CanViewProps) {
-      useEffect(() => onRenderError(translate("The 3D view failed to load: {{error}}", { error: errMsg(err) })), [onRenderError]);
-      return null;
-    },
-  })));
+// Resolve the chunk directly: a Suspense retry can leave the pane empty
+// for several frames after the module has arrived.
+type CanViewComponent = typeof import("@/components/CanView").CanView;
+type CanViewProps = ComponentPropsWithRef<CanViewComponent>;
+const loadCanView = () => import("@/components/CanView");
+
+function useCanView(active: boolean, mode: CanViewProps["mode"], ready: boolean, onError: (message: string) => void) {
+  const visible = mode !== null;
+  const [View, setView] = useState<CanViewComponent | null>(null);
+  const [intent, setIntent] = useState<CanViewProps["mode"]>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const generation = useRef(0);
+  const cancel = useStableCallback(() => {
+    generation.current++;
+    window.clearTimeout(timer.current);
+    setIntent(null);
+  });
+  useEffect(() => {
+    if (!active || visible || !ready) cancel();
+    return cancel;
+  }, [active, visible, ready, cancel]);
+
+  // Start local reads immediately. Only sustained intent (or learned idle
+  // preparation) merits GPU work. Bound speculation even with held focus.
+  const prepare = useStableCallback((mode: NonNullable<CanViewProps["mode"]>) => {
+    if (!active || visible || !ready || document.visibilityState !== "visible" || !document.hasFocus()) return;
+    cancel();
+    const ticket = generation.current;
+    startPreviewAssets(mode);
+    void loadCanView().then(m => {
+      if (ticket === generation.current) return m.preloadCanAssets(mode);
+    }).catch(error => console.warn("Could not preload 3D preview:", error));
+    timer.current = window.setTimeout(() => {
+      if (ticket !== generation.current) return;
+      setIntent(mode);
+      timer.current = window.setTimeout(cancel, 3000);
+    }, 120);
+  });
+  useEffect(() => {
+    if ((!visible && !intent) || View) return;
+    if (mode) startPreviewAssets(mode);
+    let cancelled = false;
+    void loadCanView().then(
+      m => { if (!cancelled) setView(() => m.CanView); },
+      (error: unknown) => {
+        if (!cancelled && visible) onError(translate("The 3D view failed to load: {{error}}", { error: errMsg(error) }));
+      },
+    );
+    return () => { cancelled = true; };
+  }, [visible, mode, intent, View, onError]);
+  return { CanView: View, intent, prepare, cancel };
+}
 
 // The Settings page and the Save Master review are opened rarely, so their modules
 // (and the checkbox only the review uses) load on first open, not with the
@@ -381,6 +421,7 @@ export const DocumentEditor = memo(function DocumentEditor({
   const openChain = useRef<Promise<void>>(Promise.resolve());
   /** A finished fileToOpen attempt, until the effect below reports it. */
   const [openSettled, setOpenSettled] = useState<{ seq: number; cancelled: boolean } | null>(null);
+  const [bootReady, setBootReady] = useState(false);
   // The master as of the last open/save — the baseline the "unsaved master
   // edits" dot (Save Master) compares against, itemised by masterChanges.
   const pristineMaster = useRef(doc.master);
@@ -1271,6 +1312,24 @@ export const DocumentEditor = memo(function DocumentEditor({
   });
   const proofProfile = render.cmykPdf ? render.printerProfile : undefined;
   const proof = useSoftProof(originalSource, active, proofProfile);
+  const preparationReady = bootReady && previewReady && !!proof.canvasSource
+    && !fileToOpen && !blocked && !assetsFailed && !renderError && !exportBusy
+    && !editSession && !transforming && !panning && !settingsOpen && !covered
+    && !missingMaster && !pendingSave;
+  const { CanView, intent, prepare, cancel: cancelPreparation } =
+    useCanView(active, active && viewMode !== "2d" ? canSceneMode : null, preparationReady, setRenderError);
+  const opening = useOpeningFrame(active && viewMode !== "2d", active ? proof.canvasSource : null, drawLayers, render.bleedIn);
+  const preparationRevision = useMemo(() => ({ doc, source: proof.canvasSource, render }),
+    [doc, proof.canvasSource, render]);
+  const stopIdlePreparation = useAdaptivePreviewPreparation({
+    active, ready: preparationReady,
+    mode: viewMode === "2d" ? null : canSceneMode,
+    revision: preparationRevision, prepare, cancel: cancelPreparation,
+  });
+  const prepareView = (mode: NonNullable<CanViewProps["mode"]>) => {
+    stopIdlePreparation();
+    prepare(mode);
+  };
 
   /** The in-flight canvas drag or resize; null until its first move. `key` is
    *  its history session, fresh per gesture: the moves fold into one undo step,
@@ -2048,6 +2107,8 @@ export const DocumentEditor = memo(function DocumentEditor({
         setDirty(true);
       } catch (err) {
         if (!claimed()) reportLoadError(t("Could not restore master: {{error}}", { error: errMsg(err) }));
+      } finally {
+        if (!cancelled) setBootReady(true);
       }
     });
     return () => { cancelled = true; };
@@ -2337,6 +2398,7 @@ export const DocumentEditor = memo(function DocumentEditor({
       } catch (err) {
         reportOpenError(err);
       } finally {
+        setBootReady(true);
         setOpenSettled({ seq: mySeq, cancelled: openCancelled.current });
       }
     });
@@ -2918,6 +2980,7 @@ export const DocumentEditor = memo(function DocumentEditor({
                 ...(showRulers && { paddingTop: RULER_SIZE, paddingLeft: RULER_SIZE }),
               }}>
             <PreviewCompare ref={previewRef} unit={unit} hover={layerHover}
+              painted={opening.frame}
               canvasRender={active && viewMode === "2d" ? proof.canvasSource : null}
               bleedIn={render.bleedIn}
               layers={previewLayers}
@@ -2948,16 +3011,17 @@ export const DocumentEditor = memo(function DocumentEditor({
               zoom={zoom}
               onRenderError={setRenderError} />
             </div>
-            {active && viewMode !== "2d" && (
-              <Suspense fallback={null}>
-              <CanView ref={canView}
+            {active && !twoD && !renderError && <div ref={opening.cover} aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center empty:hidden" />}
+            {active && CanView && (
+              <CanView ref={canView} opening={opening.frame} onFirstFrame={opening.dismiss}
                 initialView={carried.current}
                 onZoom={onCameraChange}
                 layers={drawLayers} source={proof.canvasSource} bleedIn={render.bleedIn}
-                mode={canSceneMode} cornerRadiusPct={render.cornerRadius}
+                mode={twoD ? null : canSceneMode} prepare={twoD ? intent : null}
+                cornerRadiusPct={render.cornerRadius}
                 edgeSoftnessPct={render.edgeSoftness} curvePct={curvePct} lightDeg={lightDeg} exporting={!!exporting}
                 onRenderError={setRenderError} />
-              </Suspense>
             )}
             </div>
             {viewMode === "2d" && (
@@ -3032,14 +3096,21 @@ export const DocumentEditor = memo(function DocumentEditor({
             <div role="group" aria-label={t("View mode")} aria-keyshortcuts="1 2 3 4"
               aria-describedby={view === "compare" ? compareId : undefined}
               className="flex shrink-0 overflow-hidden rounded border border-border">
-              {VIEWS.map((v) => (
-                <button key={v.id} type="button" aria-pressed={view === v.state}
-                  title={t("{{name}} view ({{shortcut}})", { name: byId(v.id).label, shortcut: byId(v.id).key })}
-                  onClick={() => byId(v.id).run()}
-                  className={segmentClass(view === v.state)}>
-                  {byId(v.id).label}
-                </button>
-              ))}
+              {VIEWS.map((v) => {
+                const warm = twoD && (v.state === "rendered" || v.state === "can")
+                  ? () => prepareView(v.state === "rendered" ? "flat" : canSceneMode) : undefined;
+                const command = byId(v.id);
+                return (
+                  <button key={v.id} type="button" aria-pressed={view === v.state}
+                    title={t("{{name}} view ({{shortcut}})", { name: command.label, shortcut: command.key })}
+                    onPointerEnter={warm} onFocus={warm}
+                    onPointerLeave={warm && cancelPreparation} onBlur={warm && cancelPreparation}
+                    onClick={() => command.run()}
+                    className={segmentClass(view === v.state)}>
+                    {command.label}
+                  </button>
+                );
+              })}
             </div>
             {view === "compare" && <span id={compareId} className="ml-2 shrink-0 text-xs text-muted-foreground">{t("Compare")}</span>}
             {proofProfile && view !== "mask" && <>
