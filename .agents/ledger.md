@@ -2012,6 +2012,15 @@ no status, no attempts, no delta.
 - evidence: fix/versioned-updater-urls on 69a519f3 — generated feeds for 0.1.126 and 0.1.127 matched all eight published archive URLs, SHA-256 digests and signature files. 22 targeted tests and the release check against origin/main passed.
 - release: feed generation only; no binary or version change. Already cached offers require a fresh check.
 
+## 2026-12-19 QR destination editor
+- finding: [UX/med] QR link editing did not distinguish fixed destinations from generated links or explain placeholder values.
+- status: done
+- attempts: 1/3
+- delta: Added explicit modes, base and source controls, empty-field feedback and a clickable resolved preview. Only web URLs can open externally. No change to QR encoding or existing templates.
+- evidence: fix/qr-destination-editor on eebef38f — 271 tests in nine files, TypeScript, scoped ESLint, offline locked Cargo check and release metadata against origin/main passed. Orca verified a new QR, mode switch, path joining and keyboard source selection. Native external browser launch not exercised.
+- verification: fix/qr-destination-editor stacked on #879 at 7b26d5f0 — 323 tests across 16 files, TypeScript, scoped ESLint and release metadata against origin/fix/refresh-expired-update passed.
+- review: fix/qr-destination-editor after 4e918206 — preserved literal path separators, removed the URL.canParse dependency and named encoded placeholders. 107 tests across six files, TypeScript and scoped ESLint passed. Orca confirmed `beer-style` and the placeholder notice. Older WebKit simulated by removing URL.canParse in the DOM test.
+- release: binary-impacting; Changed under Unreleased, no version bump.
 ## 2026-12-19 in-app updater recovery
 - finding: [correctness/med] DesktopUpdater kept missing download URLs for retries and hid pending actions among preview controls.
 - status: done
@@ -2026,3 +2035,8 @@ no status, no attempts, no delta.
 - delta: Preserve even-odd keylines, bridge folded interiors, and compare builder output with print on RGB, process plates and White Ink. Added raster PPI and decoded sample checks, shipped and synthetic fixtures, and a code matrix.
 - evidence: feat/ai-export-runtime on 83cdc22a — 192 tests across 17 files, production build, scoped ESLint and release metadata passed. All 168 backed linear and dots QR combinations decoded. Extra halo-only controls: 16 of 36 unreadable on both outputs (all linear symbols on dark, UPC-A on texture). No Illustrator resave verified.
 - release: binary-impacting; existing Illustrator preparation note under Unreleased, no version bump or app command.
+## 2026-12-19 release-0.1.128
+- status: done
+- delta: Captiva 0.1.128 from main a8bbb639, including the updater and QR destination editor.
+- evidence: fix/qr-destination-editor at 21f99cc9 — 10 QR and semantic colour tests, scoped ESLint, Orca preview and PR checks passed after correcting the slug contrast. release/0.1.128 — 14 release and updater configuration tests passed, plus release checks against origin/main and --release label-lab-v0.1.127.
+- release: 0.1.128 patch release requested; synchronized npm, Cargo and Tauri versions and dated the queued notes.

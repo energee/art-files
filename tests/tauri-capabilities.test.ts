@@ -100,14 +100,12 @@ describe("desktop master-file access", () => {
     expect(caps.permissions).toContain("dialog:allow-message");
   });
 
-  // The "Show in Finder" toast action reveals an export in its folder. The
-  // opener plugin can also open arbitrary paths and URLs, so grant nothing but
-  // the reveal; `opener:default` would add open-url.
-  it("grants only reveal-item-in-dir from the opener plugin", () => {
-    const opener = caps.permissions
-      .map((p) => (typeof p === "string" ? p : p.identifier))
-      .filter((id) => id.startsWith("opener:"));
-    expect(opener).toEqual(["opener:allow-reveal-item-in-dir"]);
+  it("allows revealing exports and opening only web URLs, not arbitrary paths or schemes", () => {
+    const opener = caps.permissions.filter((p) => (typeof p === "string" ? p : p.identifier).startsWith("opener:"));
+    expect(opener).toEqual([
+      "opener:allow-reveal-item-in-dir",
+      { identifier: "opener:allow-open-url", allow: [{ url: "https://*" }, { url: "http://*" }] },
+    ]);
   });
 });
 
