@@ -2912,6 +2912,7 @@ export const DocumentEditor = memo(function DocumentEditor({
               </Button>
             </div>
           )}
+          {active && <div ref={updateStatusHost} inert={covered} className="ml-auto flex shrink-0 items-center empty:hidden" />}
         </header>
       {/* The slot under the menubar for the workspace tab strip and the
           updater's plain bar. The strip is hidden, not
@@ -3178,7 +3179,6 @@ export const DocumentEditor = memo(function DocumentEditor({
                 <span className="w-8 tabular-nums">{curvePct}%</span>
               </label>
             )}
-            {active && <div ref={updateStatusHost} className="ml-auto shrink-0 pl-3" />}
           </div>
         </section>
         {/* One selection-driven Sheet: floating on desktop, docked on phones. Open
