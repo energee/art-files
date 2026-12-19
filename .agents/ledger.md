@@ -1824,3 +1824,11 @@ no status, no attempts, no delta.
 - delta: Integrated perf/preview-shaders through 105a2142 and kept idle preparation and progressive detail under Unreleased.
 - evidence: perf/preview-idle — 139 targeted tests across 17 files passed (can-model rerun with the worktree-local Three.js dependency), plus TypeScript, scoped ESLint and release check against origin/perf/preview-shaders.
 - release: binary-impacting PR; preserved the released notes and version.
+
+## 2026-12-19 preview-plates integration
+- finding: [integration/high] PR #863 conflicted with the updated #862 release history.
+- status: done
+- attempts: 1/3
+- delta: Integrated perf/preview-idle through 8631134f and kept the combined artwork, foil and local preview cache note under Unreleased.
+- evidence: perf/preview-plates — 244 tests across 23 files, TypeScript, scoped ESLint and release check against origin/perf/preview-idle passed.
+- release: binary-impacting PR; preserved the published 0.1.126 notes and version.
