@@ -32,6 +32,7 @@ vi.mock("../src/components/AppMenu", () => ({
   },
 }));
 vi.mock("../src/fonts", () => ({
+  importedFamilies: () => new Map(), registerImportedFonts: async () => {}, importedFontBundle: () => undefined,
   loadLabelFaces: async () => (text: string, size: number) => text.length * size * 0.55,
   labelFontCss: () => "sans-serif",
 }));
@@ -87,6 +88,7 @@ it("one choice, from the menu or the ruler corner, moves the rulers, readout and
   // The inspector's length fields follow the same unit.
   const row = container.querySelector('[data-layer-id="barcode"] [data-slot="sidebar-menu-button"]') as HTMLElement;
   await act(async () => { row.click(); });
+  await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Position"]')!.click(); });
   expect(xUnit()).toBe("mm");
   await act(async () => { probe.rulers!.onUnitChange("px"); });
   expect(xUnit()).toBe("px");

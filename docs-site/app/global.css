@@ -2,7 +2,7 @@
 @import 'fumadocs-ui/css/neutral.css';
 @import 'fumadocs-ui/css/preset.css';
 
-/* The app's accent (--primary in src/index.css), so the guide reads as Label Lab. */
+/* The app's accent (--primary in src/index.css), so the guide reads as Captiva. */
 :root {
   --color-fd-primary: #2563eb;
   --color-fd-primary-foreground: #ffffff;

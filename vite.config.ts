@@ -3,16 +3,25 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
+import { verifyCanModel } from "./scripts/can-model.mjs";
+import { verifyStudioEnvironment } from "./scripts/studio-environment.mjs";
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), {
+    name: "verify-preview-assets",
+    apply: "build",
+    buildStart() {
+      verifyCanModel();
+      verifyStudioEnvironment();
+    },
+  }],
   // Pinned to tauri.conf.json's devUrl port. strictPort makes a busy 5173 an
   // error instead of a silent hop to 5174, which would leave the Tauri window
   // loading whatever other Vite app holds 5173. `vitest run` opens no server,
   // and an explicit `--port` flag still overrides this for a browser-only copy.
   server: { port: 5173, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
-  // Both workers are module workers ({ type: "module" }); ES output lets the
-  // PSD worker leave i18n's on-demand catalogs in chunks it never fetches
+  // Every worker is a module worker ({ type: "module" }); ES output lets the
+  // export workers leave i18n's on-demand catalogs in chunks they never fetch
   // (the worker realm always runs in English), where the default iife format
   // inlines every dynamic import.
   worker: { format: "es" },

@@ -34,17 +34,16 @@
 // and throws "Buffer not supported on this platform" in the browser.
 import { writePsdUint8Array, type BezierPath, type BooleanOperation, type Layer, type Psd } from "ag-psd";
 import type { Fill } from "../types";
-import { FONT_FAMILIES, type FontFamilyId } from "../fontCatalog";
+import { fontFamily, type FontFamily, type FontFamilyId, type ImportedFontId } from "../fontCatalog";
 import type { Font } from "@pdf-lib/fontkit";
 import { openFont } from "../fontkit";
 import { glyphPaths } from "../pdf/outline";
 import * as L from "../layout";
-import type { Face, PlacedBarcode, PlacedPaths, PlacedText } from "../plan";
-import type { CollabImage } from "../pdf/build";
+import type { Face, PlacedBarcode, PlacedImage, PlacedPaths, PlacedText } from "../plan";
 import { digitStartX, strokeSpec } from "../plan";
 import { pageDrawsOn, type PlacedLayer, type PlacedPage } from "../planLayers";
 import { facesOf } from "../planLayers";
-import { PAGE_ART_ID, type Layer as AppLayer, type TextLayer } from "../model/layers";
+import type { Layer as AppLayer, TextLayer } from "../model/layers";
 import { qrShapes, type QrShapes } from "../qr";
 import { strokeLayerOf } from "../strokes";
 import { addWhiteInkChannel } from "./spotChannel";
@@ -58,6 +57,10 @@ export interface PsdAssets {
   /** The typeface the type layers name (PostScript names from
    *  fontCatalog.ts) — the master's fontFamily. Absent = "poppins". */
   fontFamily?: FontFamilyId;
+  /** The imported families (fonts.ts importedFamilies()), so a type layer in
+   *  an imported font names its PostScript names. Absent, or an id missing
+   *  here, names Poppins. A Map survives the worker's structured clone. */
+  importedFamilies?: ReadonlyMap<ImportedFontId, FontFamily>;
   /** Decoded RGBA by asset id — the id every `image` and `page` item
    *  carries in `asset`. Raster art resamples to its placed box (see
    *  resizeRGBA), since a layer's box can differ from its asset's native
@@ -66,27 +69,6 @@ export interface PsdAssets {
    *  page roles, an empty background / the white-ink flood). An SVG-sourced
    *  image carries no entry — planLayers already turned it into paths. */
   images?: Record<string, Rgba | null | undefined>;
-}
-
-/** PsdAssets.images from the export's art bytes: every raster image asset
- *  (SVGs are skipped — planLayers already made them paths) plus the page
- *  texture and mask under their PAGE_ART_ID keys. `decode` must return
- *  NATURAL-size pixels: pageLayer and rasterItemLayer resample into the placed
- *  rect themselves, so pixels pre-fit to PSD_DOC would be fit twice and
- *  stretch any texture whose aspect differs from the page (#88). */
-export async function psdImages(
-  images: Record<string, CollabImage>,
-  page: { texture?: Uint8Array; mask?: Uint8Array },
-  decode: (bytes: Uint8Array) => Promise<Rgba>,
-): Promise<Record<string, Rgba>> {
-  const sources: [string, Uint8Array | undefined][] = [
-    ...Object.entries(images).map(([id, img]): [string, Uint8Array | undefined] =>
-      [id, img.kind === "svg" ? undefined : img.bytes]),
-    [PAGE_ART_ID.background, page.texture],
-    [PAGE_ART_ID.mask, page.mask],
-  ];
-  return Object.fromEntries(await Promise.all(sources.flatMap(([id, bytes]) =>
-    bytes ? [decode(bytes).then((px) => [id, px] as const)] : [])));
 }
 
 export interface PsdOpts {
@@ -137,7 +119,7 @@ const px = (n: number) => (n / 72) * L.OUTPUT_DPI;
  *  Identity at the shipped bleed, where BLEED_SHIFT is 0. */
 const pos = (n: number) => px(n + L.BLEED_SHIFT);
 /** Document size in pixels. Page rasters are NOT pre-fit to it — hand them
- *  over at natural size; pageLayer cover-fits them (see psdImages). */
+ *  over at natural size; pageLayer cover-fits them (see assets/io.ts bitmapPixels). */
 const PSD_DOC = L.PSD_DOC;
 
 const color255 = (fill: Fill) => {
@@ -464,7 +446,10 @@ function typeLayer(
         style: {
           font: { name: ps[r.face] },
           fillColor: color255(paint(mode, r.fill, r.layer)),
-          ...(r.size !== size ? { fontSize: px(r.size) } : {}),
+          ...(r.size !== size ? {
+            fontSize: px(r.size),
+            ...(r.tracking ? { tracking: Math.round((r.tracking / r.size) * 1000) } : {}),
+          } : {}),
         },
       }))))
     : undefined;
@@ -567,7 +552,7 @@ function buildLayers(
     const children: Layer[] = [];
     const texts = its.filter((r): r is PlacedText => r.kind === "text");
     if (texts.length) {
-      const ps = FONT_FAMILIES[texts[0].fontFamily ?? assets.fontFamily ?? "poppins"].ps;
+      const ps = fontFamily(texts[0].fontFamily ?? assets.fontFamily ?? "poppins", assets.importedFamilies).ps;
       if (layer?.kind === "text" && layer.align === "justify") {
         // Photoshop point text cannot reproduce variable word gaps. Keep the
         // planned runs as editable type layers so export placement is exact.
@@ -605,6 +590,7 @@ function buildLayers(
             r.stroke?.w,
           ));
         } else if (r.kind === "image") {
+          if (r.printMask && mode === "art") continue;
           // Missing pixels is a no-op on EITHER plate — checked BEFORE the
           // mask branch in rasterItemLayer, matching the PDF and canvas
           // backends: painting the footprint anyway would lay solid white
@@ -650,20 +636,22 @@ function barcodeLayer(name: string, bc: PlacedBarcode, fk: Font, mode: PsdMode):
   );
 }
 
-/** A planned raster image as one PSD layer — the ONE spelling of the
- *  raster-art rules: the natural-size pixels resampled to the placed box;
- *  mask mode recolors them white-ink blue, keeping their alpha, regardless
- *  of the layer's own fill/layer assignment (raster art prints on white ink
- *  under its opaque pixels only — the same rule pdf/build.ts applies, #668). */
+/** A placed raster resampled to its fitted box. Ordinary art prints on white
+ *  ink through its alpha. Print masks instead add ink or knock it out,
+ *  optionally inverting alpha within this box only; neither uses source RGB. */
 function rasterItemLayer(
-  name: string, item: { x: number; y: number; w: number; h: number }, pixels: Rgba, mode: PsdMode,
+  name: string, item: PlacedImage, pixels: Rgba, mode: PsdMode,
 ): Layer {
   const left = Math.round(pos(item.x));
   const top = Math.round(pos(item.y));
   const w = Math.max(1, Math.round(px(item.w)));
   const h = Math.max(1, Math.round(px(item.h)));
   const data = resizeRGBA(pixels, w, h);
-  if (mode === "mask") tintRgba(data, MASK_BLUE);
+  if (mode === "mask") {
+    if (item.printMask?.invert)
+      for (let i = 3; i < data.length; i += 4) data[i] = 255 - data[i];
+    tintRgba(data, item.printMask?.effect === "metallic" ? L.WHITE_HEX : MASK_BLUE);
+  }
   return {
     name, left, top, right: left + w, bottom: top + h,
     imageData: { data, width: w, height: h },

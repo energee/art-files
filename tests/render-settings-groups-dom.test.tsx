@@ -9,7 +9,7 @@ import { expect, it } from "vitest";
 import { RenderSettings } from "../src/components/RenderSettings";
 import { DEFAULT_RENDER, loadRenderSettings, saveRenderSettings } from "../src/settings";
 
-it("lets the operator enable and disable two-file exports", async () => {
+it("switches PDF colors independently of one-file and two-file exports", async () => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -21,12 +21,24 @@ it("lets the operator enable and disable two-file exports", async () => {
   }
   try {
     await act(async () => { root.render(createElement(Settings)); });
-    const toggle = container.querySelector<HTMLButtonElement>('[aria-label="Two-file export (art + mask)"]')!;
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    await act(async () => { toggle.click(); });
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    // "Export as" names both outcomes: One file | Art + mask.
+    const group = container.querySelector('[aria-labelledby="export-as"]')!;
+    const [one, pair] = [...group.querySelectorAll<HTMLButtonElement>("button")];
+    expect([one.textContent, pair.textContent]).toEqual(["One file", "Art + mask"]);
+    expect(one.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => { pair.click(); });
+    expect(pair.getAttribute("aria-pressed")).toBe("true");
     expect(current.twoFilePdfExport).toBe(true);
-    await act(async () => { toggle.click(); });
+    const [original, cmyk] = container.querySelectorAll<HTMLButtonElement>('[aria-labelledby="pdf-colors"] button');
+    await act(async () => { cmyk.click(); });
+    expect(cmyk.getAttribute("aria-pressed")).toBe("true");
+    expect(current).toMatchObject({ cmykPdf: true, twoFilePdfExport: true });
+    await act(async () => { one.click(); });
+    expect(current).toMatchObject({ cmykPdf: true, twoFilePdfExport: false });
+    await act(async () => { original.click(); });
+    expect(current.cmykPdf).toBe(false);
+    // Pressing the chosen side again keeps it: one of the two is always on.
+    await act(async () => { one.click(); });
     expect(current.twoFilePdfExport).toBe(false);
   } finally {
     await act(async () => { root.unmount(); });
@@ -34,10 +46,14 @@ it("lets the operator enable and disable two-file exports", async () => {
   }
 });
 
-it("defaults the two-file setting off and persists it independently of numeric knobs", () => {
-  localStorage.removeItem("labellab.render");
-  expect(loadRenderSettings().twoFilePdfExport).toBe(false);
-  saveRenderSettings({ ...DEFAULT_RENDER, twoFilePdfExport: true });
-  expect(loadRenderSettings().twoFilePdfExport).toBe(true);
-  localStorage.removeItem("labellab.render");
+it("keeps legacy exports unchanged until CMYK is explicitly enabled", () => {
+  try {
+    localStorage.setItem("labellab.render", JSON.stringify({ twoFilePdfExport: true }));
+    const legacy = loadRenderSettings();
+    expect(legacy).toMatchObject({ twoFilePdfExport: true, cmykPdf: false });
+    saveRenderSettings({ ...legacy, cmykPdf: true });
+    expect(loadRenderSettings()).toMatchObject({ twoFilePdfExport: true, cmykPdf: true });
+  } finally {
+    localStorage.removeItem("labellab.render");
+  }
 });

@@ -63,7 +63,7 @@ function applyValue(l: Layer, v: LayerValue): Result {
   if (!layer) {
     return { error: l.kind === "text" ? "Expected text." : l.kind === "image" ? "Expected an image." : "Expected a code value." };
   }
-  if (layer.kind === "text") {
+  if (layer.kind === "text" && layer.enabled !== false) {
     const r = validateLayerInput(layer, plainText(layer.lines));
     if (!r.ok) return { error: r.error! };
   }
@@ -108,15 +108,25 @@ function refText(l: TextLayer): string {
   return uppercaseOf(l) ? t.toUpperCase() : t;
 }
 
+/** A matching placeholder follows the layer name. Derive it on the same
+ *  merge for label overrides and master promotions, so a label rename never
+ *  edits the master. Distinct examples (ABV's "#") and absent hints stay put. */
+export function mergeLayer(base: DeepPartial<Layer>, patch: DeepPartial<Layer>): DeepPartial<Layer> {
+  const merged = deepMerge(base, patch);
+  if (patch.name && !("placeholder" in patch) && base.kind === "text" && base.name
+    && base.placeholder === base.name && merged.kind === "text") merged.placeholder = patch.name;
+  return merged;
+}
+
 /** A diff onto a layer: deepMerge, then honour `null` as "unset this key".
  *  A label override spells a cleared optional field (wrap width back to none,
  *  image height back to auto) as null, because deepMerge skips `undefined`
  *  and JSON cannot store it — see setLabelOverride. Variant diffs never carry
  *  null today, so this is a no-op for them. */
-export function applyDiff<T extends object>(base: T, p: DeepPartial<T>): T {
-  const merged = deepMerge(base, p) as Record<string, unknown>;
-  stripNulls(merged, p as Record<string, unknown>);
-  return merged as T;
+export function applyDiff(base: Layer, p: DeepPartial<Layer>): Layer {
+  const merged = mergeLayer(base, p);
+  stripNulls(merged, p);
+  return merged as Layer;
 }
 
 /** Delete every key the diff set to null, recursing only where the diff does

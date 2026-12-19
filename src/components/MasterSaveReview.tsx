@@ -17,9 +17,12 @@
 //
 // Presentational: it reports which promote rows were ticked and lets the
 // caller do the writing (edit.ts's applyPromotions).
+import type { TFunction } from "i18next";
 import { useMemo, useState } from "react";
 import { useTranslation } from "@/i18n";
 import type { MasterChange } from "@/model/edit";
+import { guideValueTarget } from "@/model/guideAnchor";
+import { guideRelationshipText, type LengthUnit } from "@/rulers";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
@@ -36,10 +39,16 @@ const rowId = (c: MasterChange) =>
   [c.kind, c.layerId, c.path, c.source].filter((s) => s !== undefined).join("-");
 
 /** An unset value reads as an em dash, not "undefined" — `null` is
- *  setLabelOverride's wire spelling of "unset this key". */
-const val = (v: unknown) =>
-  v === undefined || v === null ? "—"
+ *  setLabelOverride's wire spelling of "unset this key". A guide attachment
+ *  reads as the inspector's guide row, not JSON with a custom line's id. */
+function val(v: unknown, path: string | undefined, unit: LengthUnit, t: TFunction): string {
+  if (path === "guideX" || path === "guideY") {
+    const target = guideValueTarget(path, v);
+    return target ? guideRelationshipText(target, unit, t) : "—";
+  }
+  return v === undefined || v === null ? "—"
     : typeof v === "object" ? JSON.stringify(v) : String(v);
+}
 
 /** What one entry of a list is called: a Choice by its title, else its value,
  *  a text line by its text, a plain string as itself. */
@@ -80,7 +89,7 @@ function listText(from: readonly unknown[], to: readonly unknown[]): string {
  *  model's. Structural rows are a sentence; a property or promote row is a
  *  path and a before/after, set in mono because that is literally what they
  *  are — a key path and its values. */
-function rowText(c: MasterChange, t: (key: string, options?: Record<string, unknown>) => string): React.ReactNode {
+function rowText(c: MasterChange, unit: LengthUnit, t: TFunction): React.ReactNode {
   switch (c.kind) {
     case "added": return t("Added to the master");
     case "removed": return t("Removed from the master");
@@ -96,9 +105,9 @@ function rowText(c: MasterChange, t: (key: string, options?: Record<string, unkn
           </span>
         ) : (
           <>
-            <span className="font-mono text-[11.5px] tabular-nums">{val(c.from)}</span>
+            <span className="font-mono text-[11.5px] tabular-nums">{val(c.from, c.path, unit, t)}</span>
             <span className="px-0.5 text-muted-foreground"> → </span>
-            <span className="font-mono text-[11.5px] tabular-nums">{val(c.to)}</span>
+            <span className="font-mono text-[11.5px] tabular-nums">{val(c.to, c.path, unit, t)}</span>
           </>
         )}
       </>
@@ -116,6 +125,8 @@ export function MasterSaveReview(props: {
    *  version you switched to (Task 12). */
   target?: string;
   as?: boolean;
+  /** The app's length unit, for a custom guide's position. Absent = points. */
+  unit?: LengthUnit;
   onCancel: () => void;
   /** The ticked `promote` rows, in the order they were listed. */
   onConfirm: (promote: MasterChange[]) => void;
@@ -166,7 +177,7 @@ export function MasterSaveReview(props: {
               : t("Save these changes to the master. Selected overrides go into the {{target}} version.", { target: props.target })}
         </DialogDescription>
         {promotable.length > 1 && (
-          <label className="flex items-center gap-2 text-sm">
+          <label className="flex items-center gap-2 text-sm touch:min-h-tap">
             <Checkbox
               data-row="all"
               checked={allTicked}
@@ -181,14 +192,14 @@ export function MasterSaveReview(props: {
               {g.rows.map((c) => {
                 const row = rowId(c);
                 return c.kind === "promote" ? (
-                  <label key={row} className="mt-1 flex items-center gap-2">
+                  <label key={row} className="mt-1 flex items-center gap-2 touch:min-h-tap">
                     <Checkbox data-row={row} checked={ticked.has(row)} onCheckedChange={() => toggle(row)} />
-                    <span className="text-attention-text">{rowText(c, t)}</span>
+                    <span className="text-attention-text">{rowText(c, props.unit ?? "pt", t)}</span>
                   </label>
                 ) : (
                   <p key={row} data-row={row}
                     className={cn("mt-1", c.kind === "removed" ? "text-destructive-text" : "text-muted-foreground")}>
-                    {rowText(c, t)}
+                    {rowText(c, props.unit ?? "pt", t)}
                   </p>
                 );
               })}

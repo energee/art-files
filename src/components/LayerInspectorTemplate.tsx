@@ -2,14 +2,17 @@
 // the fill contract a text layer declares (placeholder, input, range,
 // symbology, suffix) and the fill vocabulary (field label and choices) a text
 // or barcode layer offers. Every key here routes to the master (edit.ts's
-// patchLayers). Split out of LayerInspector.tsx (#433).
+// patchLayers). Split out of LayerInspector.tsx (#433). Memoized like the
+// sections in LayerInspectorSections.tsx (#715).
+import { memo, useState } from "react";
 import { useTranslation } from "@/i18n";
 import { X } from "lucide-react";
 import type { Choice, Layer, Symbology, TextLayer } from "@/model/layers";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-  BlankableField, InputRow, Row, SelectField, useInspectorOptions, useRequiredText, type Ctx,
+  BlankableField, InputRow, Row, SelectField, ignoringContentAndPlacement, useInspectorOptions,
+  useRequiredText, type Ctx,
 } from "./LayerInspectorControls";
 
 /** Authoring the fill vocabulary: the caption a filler sees, and the list they
@@ -21,7 +24,7 @@ import {
  *  review, and a per-item patch would have neither. Not text-only: a barcode
  *  carries a `value` rather than an `input`, and its tier list is the same
  *  thing, so this renders for both. */
-export function Vocabulary(props: Ctx & { layer: Layer }) {
+export const Vocabulary = memo(function Vocabulary(props: Ctx & { layer: Layer }) {
   const { layer, set, badge } = props;
   const { t } = useTranslation();
   const id = layer.id;
@@ -74,7 +77,7 @@ export function Vocabulary(props: Ctx & { layer: Layer }) {
       </Row>
     </>
   );
-}
+}, ignoringContentAndPlacement);
 
 /** One row of the vocabulary editor. Its value is required — see
  *  useRequiredText — while the title is free to be blank. */
@@ -107,7 +110,33 @@ function ChoiceRow(props: {
   );
 }
 
-export function FillContract(props: Ctx & { layer: TextLayer }) {
+/** Matching placeholder and name share the header. Keep the custom input
+ *  mounted through blur even if a partial edit matches the name. */
+function Placeholder({ layer, set, badge }: Ctx & { layer: TextLayer }) {
+  const { t } = useTranslation();
+  const [editing, setEditing] = useState(false);
+  const id = `${layer.id}-placeholder`;
+  return (
+    <Row badge={badge(["placeholder"], t("Placeholder"))}>
+      {editing || (layer.placeholder && layer.placeholder !== layer.name) ? (
+        <div className="space-y-1">
+          <Label htmlFor={id} className="text-xs text-muted-foreground">{t("Placeholder")}</Label>
+          <Input id={id} className="h-6 text-xs" value={layer.placeholder ?? ""} autoFocus={editing}
+            onFocus={(e) => { if (editing) e.target.select(); setEditing(true); }}
+            onBlur={() => setEditing(false)}
+            onChange={(e) => set({ placeholder: e.target.value || undefined })} />
+        </div>
+      ) : (
+        <button type="button" className="rounded-sm px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent"
+          onClick={() => setEditing(true)}>
+          {t("Customize placeholder")}
+        </button>
+      )}
+    </Row>
+  );
+}
+
+export const FillContract = memo(function FillContract(props: Ctx & { layer: TextLayer }) {
   const { layer, set, badge } = props;
   const { t } = useTranslation();
   const { inputs, symbologies } = useInspectorOptions();
@@ -115,9 +144,6 @@ export function FillContract(props: Ctx & { layer: TextLayer }) {
   const numeric = layer.input === "number";
   return (
     <div className="space-y-1.5">
-      <Row badge={badge(["placeholder"], t("Placeholder"))}>
-        <InputRow id={`${id}-placeholder`} label={t("Placeholder")} value={layer.placeholder ?? ""} onChange={(v) => set({ placeholder: v || undefined })} />
-      </Row>
       <SelectField id={`${id}-input`} label={t("Input")} ariaLabel={t("Input")} badge={badge(["input"], t("Input"))}
         items={inputs} value={layer.input ?? "text"} onChange={(v) => set({ input: v === "text" ? undefined : v as TextLayer["input"] })} />
       {numeric && (
@@ -134,6 +160,7 @@ export function FillContract(props: Ctx & { layer: TextLayer }) {
         <SelectField id={`${id}-fill-symbology`} label={t("Symbology")} ariaLabel={t("Symbology")} badge={badge(["symbology"], t("Symbology"))}
           items={symbologies} value={layer.symbology ?? "upc-a"} onChange={(v) => set({ symbology: v as Symbology })} />
       )}
+      <Placeholder key={id} {...props} />
       <Vocabulary {...props} />
       {layer.input !== undefined && (
         <Row badge={badge(["suffix"], t("Suffix"))}>
@@ -142,4 +169,4 @@ export function FillContract(props: Ctx & { layer: TextLayer }) {
       )}
     </div>
   );
-}
+}, ignoringContentAndPlacement);

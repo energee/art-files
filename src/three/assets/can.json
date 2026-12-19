@@ -1,0 +1,41 @@
+{
+  "three": "0.187.0",
+  "inputs": {
+    "scripts/inputs/can/Can.gltf": "74b424391cfbfaf8409f5b20fa651de75da0f6a5dc51e5f5642fd872370c1c58",
+    "scripts/inputs/can/buffer.bin": "894d189cf1169a554773dea88bf110e938fa61b98d98d000d2d6bdbef86993f0",
+    "scripts/bake-can-model.mjs": "9073c8a429648b868fd9dbef4f078f6c05cb62b7b9568b8d16329acbe2623fe5",
+    "scripts/can-model.mjs": "0e54f828da039010e7356de654711d8a9672d5976e4c47cf3505161d382e2f99",
+    "node_modules/three/build/three.core.js": "613e370f76638fdef83926642bf256dc9615684922de1ce1f63a8583e5d78578"
+  },
+  "radius": 0.02540275172195996,
+  "height": 0.12,
+  "scale": 0.7679972548672331,
+  "position": [
+    0,
+    -0.06000081847455232,
+    -0.000010571442010754445
+  ],
+  "bounds": {
+    "min": [
+      -0.03307661786675453,
+      0.0000010657258826540783,
+      -0.03305596858263016
+    ],
+    "max": [
+      0.03307661786675453,
+      0.15625162422657013,
+      0.03308349847793579
+    ]
+  },
+  "sphere": {
+    "center": [
+      0,
+      0.07812634497622639,
+      0.000013764947652816772
+    ],
+    "radius": 0.08250303974483959
+  },
+  "vertices": 28753,
+  "indices": 123888,
+  "sha256": "e6ca4515510c974436db70487acbcd4839459c224477d486f7ecd98bbc8c94b3"
+}

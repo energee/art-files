@@ -1,38 +1,46 @@
 // InPlaceRichField.tsx — the IN-PLACE editing session for a rich text
-// layer, opened by double-clicking it on the preview: TextEditor's rich-lines
+// layer, opened on the preview (a click on the selected layer, a double-click
+// or double-tap, Enter, the inspector's T button or Tab): TextEditor's rich-lines
 // field positioned over the layer's drawn glyphs at label metrics, with its
 // Header/Bold/White-ink pill portaled to <body>. Split out of
 // PreviewCompare.tsx (#433), which owns when a session opens and closes.
 import { useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
+import { Check, SlidersHorizontal } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n";
 import { facesOf } from "@/planLayers";
 import type { LayerBox } from "@/hittestLayers";
-import type { Face } from "@/plan";
+import { strokeSpec, type Face } from "@/plan";
 import type { TextLayer, TextLine } from "@/model/layers";
 import { uppercaseOf } from "@/model/layers";
 import { FONT_ASC, FONT_DESC, PAGE } from "@/layout";
 import type { Style } from "@/types";
 import { FACE_WEIGHT } from "@/fonts";
-import { TextToolbarButtons, useTextField, type LinePaint } from "./TextEditor";
-import { corner, cqh, inkOf } from "./previewOverlay";
+import { tabOutKey, TextToolbarButtons, useTextField, type LinePaint } from "./TextEditor";
+import { corner, cqh, inkOf, textStroke } from "./previewOverlay";
+import { QuickTypeFields } from "./InspectorQuickTools";
+import type { Patch } from "./LayerInspectorControls";
+import type { CanvasAssets } from "@/canvas/draw";
 
 /** An in-place field's painter for a text layer: plain runs in the layer's
  *  base face, bold runs / header lines in its bold face (facesOf — the same
- *  pair planLayers draws with), white-ink lines white, everything else in
- *  the layer's ink. FACE_WEIGHT is the one face→CSS-weight table measure and
- *  draw already share. whitespace-pre because the renderer wraps only by an
- *  explicit `width`, so the editor must not wrap on its own. */
-function paintFor(faces: { base: Face; bold: Face }, st: Style): LinePaint {
+ *  pair planLayers draws with), white-ink lines white (the layer's proofed
+ *  ink while proofing), everything else in the layer's ink. FACE_WEIGHT is
+ *  the one face→CSS-weight table measure and draw already share. Lines and
+ *  runs inherit wrapping from the field. */
+function paintFor(faces: { base: Face; bold: Face }, st: Style, proof?: CanvasAssets["proof"]): LinePaint {
   const plainWeight = String(FACE_WEIGHT[faces.base]);
   const boldWeight = String(FACE_WEIGHT[faces.bold]);
-  const ink = inkOf(st);
+  const ink = inkOf(st, proof);
+  const white = proof ? ink : "#FFFFFF";
   return (el, l) => {
-    el.className = "whitespace-pre outline-none";
+    el.className = "outline-none";
     el.style.fontWeight = l.bold || l.header ? boldWeight : plainWeight;
-    el.style.color = l.white ? "#FFFFFF" : ink;
+    el.style.color = l.white ? white : ink;
   };
 }
+
 
 /** The IN-PLACE session for a rich text layer: the same rich-lines engine as
  *  the sidebar field (useTextField), but the contenteditable sits over the
@@ -45,10 +53,13 @@ function paintFor(faces: { base: Face; bold: Face }, st: Style): LinePaint {
 export function InPlaceRichField(props: {
   layer: TextLayer;
   fontCss: string;
+  proof?: CanvasAssets["proof"];
+  fontFamily?: string;
+  onEditType?: (patch: Patch) => void;
   /** The layer's drawn box, label-space points, BLEED_SHIFT applied. */
   box: LayerBox;
-  /** Pill position, viewport px, captured once at open. */
-  toolbarPos: { left: number; top: number };
+  point?: { x: number; y: number };
+  onTabOut: () => boolean;
   onApply: (lines: TextLine[]) => void;
   onUppercase: (uppercase: boolean) => void;
   /** Ends the session, keeping what was typed: Escape (Enter is a new line). */
@@ -57,37 +68,55 @@ export function InPlaceRichField(props: {
    *  as "inside the session" (see PreviewCompare's pointerdown capture effect). */
   fieldRef: React.RefObject<HTMLDivElement | null>;
   toolbarRef: React.RefObject<HTMLDivElement | null>;
+  onOpenProperties?: () => void;
 }) {
   const { t } = useTranslation();
-  const { layer, fontCss, box, toolbarPos, onApply, onClose, fieldRef, toolbarRef } = props;
+  const { layer, fontCss, box, point, onApply, onClose, fieldRef, toolbarRef } = props;
   const size = layer.size;
   const leading = (layer.leading ?? 1.2) * size;
   const faces = facesOf(layer);
   const rotated = layer.rotation === 90;
-  // Rebuilt only when the layer's faces or ink change — the field seeds
+  // Rebuilt only when the layer's faces, ink or proof change — the field seeds
   // from it, and every reseed repaints every line and run through it.
   const paint = useMemo(
-    () => paintFor(faces, layer.style),
+    () => paintFor(faces, layer.style, props.proof),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [faces.base, faces.bold, layer.style.fill, layer.style.layer],
+    [faces.base, faces.bold, layer.style.fill, layer.style.layer, props.proof],
   );
-  const { rootRef, caret, toggle, toggleHeader, fieldProps } = useTextField({
+  const { rootRef, caret, toggle, toggleHeader, fieldProps, rememberSelection, restoreSelection } = useTextField({
     lines: layer.lines, onChange: onApply, base: layer.style,
-    uppercase: uppercaseOf(layer), paint,
+    uppercase: uppercaseOf(layer), paint, retainSelection: true,
   });
+  const restoreAfterPicker = () => {
+    requestAnimationFrame(() => {
+      // Clicking straight from the font popup to size gives that field focus.
+      if (rootRef.current?.isConnected && !toolbarRef.current?.contains(document.activeElement)) restoreSelection();
+    });
+  };
 
-  // Focus with the caret at the end once on open — the hook's seed effect
-  // registered first, so the line-divs exist by the time this runs.
+  // The hook has seeded the DOM. Let the browser resolve wrapped rows,
+  // inline runs, zoom and rotation rather than measuring the text again.
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    root.focus();
+    root.focus({ preventScroll: true });
     const sel = window.getSelection();
-    if (sel) {
-      sel.selectAllChildren(root);
-      sel.collapseToEnd();
+    if (!sel) return;
+    const pos = point && document.caretPositionFromPoint?.(point.x, point.y);
+    if (pos && root.contains(pos.offsetNode)) {
+      sel.collapse(pos.offsetNode, pos.offset);
+      return;
     }
-  }, [rootRef]);
+    // Older WebKit exposes the same hit as a Range.
+    const range = point && document.caretRangeFromPoint?.(point.x, point.y);
+    if (range && root.contains(range.startContainer)) {
+      sel.collapse(range.startContainer, range.startOffset);
+      return;
+    }
+    // Keep the caret inside a line so formatting works before the first key.
+    sel.selectAllChildren(root.lastElementChild!);
+    sel.collapseToEnd();
+  }, [rootRef, point]);
 
   // CSS positions the first BASELINE where the canvas drew it: the box's
   // leading edge is FONT_ASC beyond the baseline (see planLayers), while a
@@ -102,19 +131,23 @@ export function InPlaceRichField(props: {
   // to the sheet's left edge for a right-aligned one. A declared wrap width
   // is the field's width instead. The rotated column reads bottom-to-top
   // from its own start, up to the sheet's top edge.
-  const ax = box.x + (layer.align === "center" ? box.w / 2 : box.w);
-  const align = layer.align === "justify" ? "left" : layer.align;
+  const { align, width } = layer;
+  const ax = box.x + (align === "center" ? box.w / 2 : box.w);
+  const tracking = layer.style.letterSpacing ?? 0;
+  // Measure wrap width in the same units as the type, including the
+  // trailing gap CSS adds after the last glyph but the planner excludes.
+  const wrapWidth = width === undefined ? undefined : cqh(width + tracking);
   let place: React.CSSProperties;
   if (rotated) {
     const bottom = box.y + box.h;
     place = {
       ...corner(box.x + cross, bottom),
-      width: cqh(layer.width ?? bottom),
+      width: wrapWidth ?? cqh(bottom),
       transformOrigin: "0 0",
       transform: "rotate(-90deg)",
     };
-  } else if (layer.width !== undefined) {
-    place = { ...corner(box.x, box.y + cross), width: `${(layer.width / PAGE.w) * 100}%` };
+  } else if (wrapWidth) {
+    place = { ...corner(box.x, box.y + cross), width: wrapWidth };
   } else if (align === "center") {
     const half = Math.min(ax, PAGE.w - ax);
     place = { ...corner(ax - half, box.y + cross), width: `${((2 * half) / PAGE.w) * 100}%` };
@@ -135,29 +168,75 @@ export function InPlaceRichField(props: {
           fontFamily: fontCss,
           // Unkerned, like the canvas under it and the PDF (#86, #144).
           fontKerning: "none",
-          letterSpacing: cqh(layer.style.letterSpacing ?? 0),
+          letterSpacing: cqh(tracking),
+          ...textStroke(strokeSpec(layer.style), props.proof),
           textAlign: align,
+          // Soft wraps never split a stored paragraph into new TextLines.
+          whiteSpace: wrapWidth ? "pre-wrap" : "pre",
         }}
         // The wrapper's click/dblclick handlers hit-test the canvas;
         // interacting with the editor must not re-select or reopen.
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+            e.preventDefault(); e.stopPropagation(); onClose();
+          }
+        }}
       >
         <div
           {...fieldProps}
-          aria-label={t("Edit {{name}} text", { name: layer.name.toLowerCase() })}
+          onKeyDown={tabOutKey(props.onTabOut)}
+          aria-label={t("Edit {{name}} text", { name: (layer.title ?? layer.name).toLowerCase() })}
           className="outline-none caret-sky-400"
         />
       </div>
       {createPortal(
         <div
           ref={toolbarRef}
-          className="fixed z-50 flex items-center gap-1 rounded-lg border border-border bg-background p-1 shadow-md"
-          style={toolbarPos}
+          // Portal events still bubble through the sheet's React handlers.
+          onPointerDown={(e) => { rememberSelection(); e.stopPropagation(); }}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            // A portaled picker owns its first Escape; the next Escape ends
+            // the text session. Its dismissal also restores the text caret.
+            if (e.key !== "Escape" || e.nativeEvent.isComposing || e.defaultPrevented
+              || toolbarRef.current?.querySelector('[aria-expanded="true"]')
+              || (e.target instanceof Element && e.target.closest('[data-slot="inline-font-list"]'))) return;
+            e.preventDefault(); e.stopPropagation(); onClose();
+          }}
+          className="fixed z-50 flex flex-wrap items-center gap-1 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg"
         >
           <TextToolbarButtons caret={caret} toggle={toggle} toggleHeader={toggleHeader}
             uppercase={uppercaseOf(layer)} onUppercase={props.onUppercase} />
+          {props.onEditType && (
+            // Only a commit (Enter, or a picker closing) returns to the text;
+            // Tab moves on through the pill like any toolbar.
+            <div className="flex min-w-0 items-center border-l pl-1.5 touch:hidden"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
+                  // Let the number field commit before returning to the text.
+                  requestAnimationFrame(() => { if (rootRef.current?.isConnected) restoreSelection(); });
+                }
+              }}>
+              <QuickTypeFields layer={layer} set={props.onEditType} fontFamily={props.fontFamily}
+                inlineEditor onPickerClose={restoreAfterPicker} />
+            </div>
+          )}
+          <div className="flex items-center gap-1 border-l pl-1.5">
+            {props.onOpenProperties && (
+              <Button variant="ghost" size="icon-lg" title={t("Layer properties")} aria-label={t("Layer properties")}
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => { onClose(); props.onOpenProperties?.(); }}>
+                <SlidersHorizontal />
+              </Button>
+            )}
+            <Button variant="ghost" size="icon-lg" title={t("Finish editing")} aria-label={t("Finish editing")}
+              onPointerDown={(e) => e.preventDefault()} onClick={onClose}>
+              <Check />
+            </Button>
+          </div>
         </div>,
         document.body,
       )}

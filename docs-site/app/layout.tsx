@@ -2,18 +2,20 @@ import { RootProvider } from 'fumadocs-ui/provider/next';
 import './global.css';
 import { Inter } from 'next/font/google';
 import type { Metadata } from 'next';
+import { siteUrl } from '@/lib/shared';
 
 const inter = Inter({
   subsets: ['latin'],
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: {
-    default: 'Label Lab',
-    template: '%s | Label Lab',
+    default: 'Captiva',
+    template: '%s | Captiva',
   },
   description:
-    'How to use Label Lab: fill a master, check the preview, export the print PDF.',
+    'How to use Captiva: fill a master, check the preview, export the print PDF.',
 };
 
 export default function Layout({ children }: LayoutProps<'/'>) {

@@ -3,7 +3,7 @@
 // order. Deterministic fake metrics throughout (0.5pt per char per size
 // unit; semibold 10% and bold 20% wider), so every expected number here is
 // arithmetic, not a font fact.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   planLayers, planLayerScene, layerBoxes, facesOf, type PlacedPage,
 } from "../src/planLayers";
@@ -15,7 +15,8 @@ import type {
 import { qrPath, qrShapes } from "../src/qr";
 import { defaultConfig } from "../src/defaults";
 import { lolevMaster } from "./fixtures/lolevMaster";
-import { packMaster, unpackMaster } from "../src/model/files";
+import { packLabel, packMaster, unpackLabel, unpackMaster } from "../src/model/files";
+import { setContentIn } from "../src/model/edit";
 import { resolveLayers } from "../src/model/resolveLayers";
 import * as L from "./legacy/layout";
 
@@ -116,6 +117,22 @@ describe("planLayers text", () => {
     const name = text({ id: "name", x: 0, y: 0, lines: [line("")], placeholder: "Name", uppercase: true });
     expect(texts(planLayers([name], m, assets), "name")[0].text).toBe("NAME");
     expect(texts(planLayers([{ ...name, lines: [line("hazy")] }], m, assets), "name")[0].text).toBe("HAZY");
+  });
+
+  it.each(["5,8", "5,80", "5.8"])("keeps typed number %s through editing, storage and print resolution", (value) => {
+    const master = lolevMaster();
+    const edited = setContentIn({
+      master,
+      label: { formatVersion: 3, masterId: master.id, enabledVariants: [], values: {} },
+    }, "abv", [line(value)], false);
+    const label = unpackLabel(packLabel(edited.label, {})).label!;
+    expect(label.values.abv).toEqual([line(value)]);
+    const resolved = resolveLayers(master, label.enabledVariants, label.values, label.overrides);
+    expect(resolved.errors).toEqual({});
+    const abv = resolved.layers.find((layer) => layer.id === "abv") as TextLayer;
+    expect(abv.lines[0].text).toBe(value);
+    const output = planLayerScene([abv], m, assets, { output: true });
+    expect(texts(output.items, "abv").map((run) => run.text).join("")).toBe(value + abv.suffix);
   });
 
   it("an output plan leaves an empty fillable field blank but keeps its box (#604)", () => {
@@ -232,6 +249,18 @@ describe("planLayers image", () => {
     // No h: the box follows the asset's aspect at w.
     const [free] = planLayers([image({ id: "i", asset: "art1", w: 100, x: 0, y: 0 })], m, { ...assets, custom }) as PlacedImage[];
     expect(free).toMatchObject({ w: 100, h: 50 });
+  });
+
+  it("keeps inverted ink inside the fitted image, independently of other uses of the file", () => {
+    const shape = image({ id: "cut", asset: "shared", role: "printMask", w: 80, h: 20,
+      anchor: "center", x: 100, y: 12, tintRaster: true });
+    const items = planLayers([shape, { ...shape, id: "restore", maskEffect: "white", invertMask: true },
+      { ...shape, id: "art", role: "art" }], m, { custom: { shared: { aspect: 2 } } });
+    expect(items[0]).toMatchObject({ x: 80, y: 12, w: 40, h: 20, printMask: { effect: "metallic", invert: false } });
+    expect(items[0]).not.toHaveProperty("tint");
+    expect(items[1]).toMatchObject({ x: 80, y: 12, w: 40, h: 20, printMask: { effect: "white", invert: true } });
+    expect(items[2]).not.toHaveProperty("printMask");
+    expect(items[2]).toHaveProperty("tint", GOLD_METAL.fill);
   });
 
   it("carries the layer's fill as `tint` only when tintRaster is on (#414)", () => {
@@ -397,6 +426,15 @@ describe("planLayers qr", () => {
     expect(planLayers([{ ...qr, value: "" }], m, assets)).toEqual([]);
     expect(layerBoxes([{ ...qr, value: "" }], m, assets).get("qr")).toEqual({ x: 10, y: 20, w: 0, h: 0 });
   });
+
+  it("two QR layers with different values reuse their paths plan after plan (#779)", () => {
+    const qrA: QrLayer = { ...qr, id: "qrA", value: "https://lolev.beer/beer/a" };
+    const qrB: QrLayer = { ...qr, id: "qrB", value: "https://lolev.beer/beer/b" };
+    const first = planLayers([qrA, qrB], m, assets) as PlacedPaths[];
+    const second = planLayers([qrA, qrB], m, assets) as PlacedPaths[];
+    expect(second).toHaveLength(4); // a stroke and a fill per layer
+    second.forEach((item, i) => expect(item.paths).toBe(first[i].paths));
+  });
 });
 
 describe("planLayers order and binding", () => {
@@ -480,5 +518,50 @@ describe("planLayers text: the block's Fill and Metallic drive every line", () =
     const items = planLayers([text({ id: "t", x: 0, y: 0, style: { fill: "#123456", layer: "white" },
       lines: [line("A"), line("B", { layer: "white" })] })], m, assets);
     expect(pairs(items, "t")).toEqual([["A", "#123456", "white"], ["B", "#123456", "white"]]);
+  });
+});
+
+// App's past-the-die check and the preview's plan run on the same draw list in
+// one render; each keystroke used to measure every layer for both (#730).
+describe("the measuring pass", () => {
+  const list = () => [text({ id: "a", x: 0, y: 0 }), text({ id: "b", x: 0, y: 40 })];
+
+  it("runs once for boxes and a plan of the same list", () => {
+    const alone = vi.fn(m);
+    const expected = planLayerScene(list(), alone, assets);
+    const both = vi.fn(m);
+    const layers = list();
+    const boxes = layerBoxes(layers, both, assets);
+    const scene = planLayerScene(layers, both, assets);
+    // Emitting text measures too, so the plan alone is the count to match.
+    expect(both.mock.calls.length).toBe(alone.mock.calls.length);
+    expect(scene).toEqual(expected);
+    expect(scene.boxes).toEqual(boxes);
+  });
+
+  it("runs again for a new list, a new measure or new assets", () => {
+    const counted = vi.fn(m);
+    const layers = list();
+    layerBoxes(layers, counted, assets);
+    const pass = counted.mock.calls.length;
+    layerBoxes(list(), counted, assets);
+    expect(counted.mock.calls.length).toBe(pass * 2);
+    const other = vi.fn(m);
+    const fresh = list();
+    layerBoxes(fresh, counted, assets);
+    layerBoxes(fresh, other, assets);
+    expect(other).toHaveBeenCalled();
+    const before = counted.mock.calls.length;
+    layerBoxes(fresh, counted, { ...assets });
+    expect(counted.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("still honours each plan's own options on a shared pass", () => {
+    const layers = list();
+    layerBoxes(layers, m, assets);
+    const { items, boxes } = planLayerScene(layers, m, assets, { skip: new Set(["a"]) });
+    expect(texts(items, "a")).toEqual([]);
+    expect(texts(items, "b").length).toBeGreaterThan(0);
+    expect(boxes.has("a")).toBe(true);
   });
 });

@@ -12,8 +12,10 @@ import { mountToaster, shown, toastTitles, unmountToaster } from "./real-timer-t
 
 vi.mock("../src/components/PreviewCompare", () => ({ SNAP_PT: 6, PreviewCompare: () => null }));
 vi.mock("../src/components/CanView", () => { throw new Error("chunk load failed"); });
+vi.mock("../src/three/previewAssets", () => ({ startPreviewAssets: vi.fn() }));
 vi.mock("../src/components/Rulers", () => ({ Rulers: () => null }));
 vi.mock("../src/fonts", () => ({
+  importedFamilies: () => new Map(), registerImportedFonts: async () => {}, importedFontBundle: () => undefined,
   loadLabelFaces: async () => (text: string, size: number) => text.length * size * 0.55,
   labelFontCss: () => "sans-serif",
 }));

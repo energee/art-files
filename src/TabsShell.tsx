@@ -1,6 +1,9 @@
 // TabsShell.tsx — the workspace: a tab strip over one mounted DocumentEditor
 // per open .label project, inactive ones hidden (display:none), their state
-// intact but their rendered previews dropped (see App.tsx's active gating).
+// intact but their rendered previews dropped: empty plates, and decoded
+// bitmaps only on the last few tabs shown (TabsState.recent; see App.tsx's
+// active gating), plus the 3D view's last label textures, one set app-wide
+// (CanView's lastBuilt).
 // The shell owns everything that outlives or spans documents: the tab list
 // (src/tabs.ts), OS file-open and dropped-.label routing, the File → Open
 // picker (an open must be able to target a new tab), File → Open Recent
@@ -12,7 +15,9 @@ import { useTranslation, t as translate } from "@/i18n";
 import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { X } from "lucide-react";
+import { RecoveryDialog } from "@/components/RecoveryDialog";
 import { DocumentEditor, type DocumentMeta, type FileToOpen } from "@/App";
+import { exportFailures, exportsRunning, useAnyExporting } from "@/exportsRunning";
 import { labelFilter, labelTypes, isAbort } from "@/filePickers";
 import { nativeExists, nativeModifiedAt, openThrough } from "@/files";
 import {
@@ -20,10 +25,11 @@ import {
   type Tab, type TabsState,
 } from "@/tabs";
 import { LABEL_EXT, isLabelName } from "@/labelfile";
-import { shortcutLabel } from "@/keys";
+import { COARSE, useMedia } from "@/usePhoneLayout";
+import { commitFieldDraft, shortcutLabel } from "@/keys";
 import { notify } from "@/notify";
-import { canRebind, dropRecovery, earlierSnapshots, recoveryKey, type Recoverable } from "@/recovery";
-import { loadRenderSettings, saveRenderSettings, type RenderSettings } from "@/settings";
+import { canRebind, dropRecovery, earlierSnapshots, noteDiscard, recoveryKey, recoveryWritten, type Recoverable } from "@/recovery";
+import { loadRenderSettings, RENDER_KEY, saveRenderSettings, type RenderSettings } from "@/settings";
 import { forgetRecent, rememberRecent, setRecentOpener } from "@/recent";
 import { DesktopUpdater } from "@/components/DesktopUpdater";
 import { isFieldDrop } from "@/components/AssetDropOverlay";
@@ -45,12 +51,16 @@ const currentWindow = () =>
 const OPEN_ERROR_TOAST = "shell:open-error";
 const reportOpenError = (text: string) => { notify.error(text, { id: OPEN_ERROR_TOAST }); };
 
+/** The notice that a quit is waiting on an export, dismissed when the wait ends. */
+const EXIT_WAIT_TOAST = "shell:exit-wait";
+
 /** The shell-side per-tab objects that must stay identity-stable for the
  *  editor's memo bail to hold (see DocumentEditor): the save slots its
  *  editor assigns into, and the callbacks that close over the tab id. */
 type TabExtras = {
   saveSlot: { current: (() => Promise<boolean>) | null };
   masterSaveSlot: { current: (() => Promise<boolean>) | null };
+  fileHandleSlot: { current: (() => FileSystemFileHandle | null) | null };
   onMeta: (meta: DocumentMeta) => void;
   onCloseTab: () => void;
   onOpenSettled: (seq: number, cancelled: boolean) => void;
@@ -104,6 +114,7 @@ export default function TabsShell() {
     if (!e) extras.current.set(id, (e = {
       saveSlot: { current: null },
       masterSaveSlot: { current: null },
+      fileHandleSlot: { current: null },
       onMeta: (meta) => {
         // A tab bound to a new path (an open, or a Save As) goes to the top
         // of File → Open Recent; repeat reports of the same path don't.
@@ -150,6 +161,9 @@ export default function TabsShell() {
   // so that render reads it for the quit wording (#552), and doClose reads it
   // to move the sweep on.
   const sweep = useRef<((finished: boolean) => void) | null>(null);
+  /** A quit is waiting on an export (exportsFinished); `exportsIdle` resumes it. */
+  const exiting = useRef(false);
+  const exportsIdle = useRef<(() => void)[]>([]);
   // How many tabs the one-time prompt before a sweep names (more than one
   // unsaved tab only), or 0 while it is down.
   const [sweepCount, setSweepCount] = useState(0);
@@ -158,8 +172,10 @@ export default function TabsShell() {
   // Updates… becomes Restart to Update (same click, DesktopUpdater decides).
   const [updateInstalled, setUpdateInstalled] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const coarse = useMedia(COARSE);
 
   const anyUnsaved = state.tabs.some(unsaved);
+  const anyExporting = useAnyExporting();
   const activeTab = state.tabs.find((t) => t.id === state.active)!;
 
   // ---- shared, formerly per-document surfaces (moved from App.tsx) ----
@@ -181,6 +197,13 @@ export default function TabsShell() {
   // App.tsx's RenderSettings note).
   const [render, setRender] = useState<RenderSettings>(loadRenderSettings);
   useEffect(() => { saveRenderSettings(render); }, [render]);
+  // A browser window sharing this storage: take its change, so this window's
+  // next write can't put its stale copy back over it (#701).
+  useEffect(() => {
+    const adopt = (e: StorageEvent) => { if (e.key === RENDER_KEY) setRender(loadRenderSettings()); };
+    window.addEventListener("storage", adopt);
+    return () => window.removeEventListener("storage", adopt);
+  }, []);
 
   // ---- crash recovery (#394) ----
 
@@ -209,7 +232,7 @@ export default function TabsShell() {
           ]),
         } : undefined;
         if (recoveredPath?.rebind) rebound.push(recoveredPath.path);
-        openRouted({ file: new File([r.bytes as BlobPart], r.name), recovered: r.key, recoveredPath });
+        openRouted({ file: new File([r.bytes as BlobPart], r.name), recovered: r.key, recoveredPath, recoveredMaster: r.master });
       }
     })();
   };
@@ -319,18 +342,32 @@ export default function TabsShell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** The tab already saving to the file a browser picker returned. A handle
+   *  has no path for routeFileOpen to compare, and the browser has no
+   *  changed-on-disk check, so two tabs on one file would overwrite each other
+   *  unasked (#695). */
+  async function tabHolding(handle: FileSystemFileHandle) {
+    for (const [id, e] of extras.current) {
+      const held = pendingRef.current[id]?.handle ?? e.fileHandleSlot.current?.();
+      if (await held?.isSameEntry(handle)) return id;
+    }
+  }
+
   /** File → Open Label…: native dialog on desktop (a real path, routed
    *  exactly like an OS open, so the tab records filePath and ⌘S saves in
    *  place — WKWebView has no FS-Access picker), FS-Access picker in the
    *  browser (yields a writable handle, so Save rewrites the picked file),
-   *  hidden-input fallback elsewhere. The editor runs the actual open (see
+   *  hidden-input fallback elsewhere. A browser pick of a file a tab already
+   *  holds focuses that tab. The editor runs the actual open (see
    *  fileToOpen in App.tsx). */
   async function openProjectPicker() {
     try {
       const target = await openThrough({ filter: labelFilter(), types: labelTypes() });
       if (target === undefined) { fileInput.current?.click(); return; }
       if (target === null) return;
-      openRouted(target);
+      const holder = "handle" in target ? await tabHolding(target.handle) : undefined;
+      if (holder !== undefined) apply((s) => activateTab(s, holder));
+      else openRouted(target);
     } catch (err) {
       // Failures AFTER a tab is chosen surface in that editor's own toast;
       // this is the picker itself failing, before any tab exists.
@@ -384,7 +421,9 @@ export default function TabsShell() {
   const endSweep = (finished: boolean) => {
     const done = sweep.current;
     sweep.current = null;
-    done?.(finished);
+    // The app may be about to go: let a discarded tab's snapshot drop land, or
+    // the next launch offers that work back (#697).
+    void recoveryWritten().then(() => done?.(finished));
   };
 
   /** Walk every unsaved tab through the close prompt before the app goes
@@ -403,10 +442,40 @@ export default function TabsShell() {
     } else promptNext(dirty);
   });
 
+  /** Resolves when the running exports end, a closed tab's too (#765): true,
+   *  unless one failed meanwhile. The app then stays open, because its error
+   *  is the only sign the print file wasn't written, and it would quit along
+   *  with the toast (#683). */
+  const exportsFinished = () => new Promise<boolean>((done) => {
+    const before = exportFailures();
+    notify.warning(translate("Closing when the export finishes"), { id: EXIT_WAIT_TOAST });
+    exportsIdle.current.push(() => {
+      notify.dismiss(EXIT_WAIT_TOAST);
+      done(exportFailures() === before);
+    });
+  });
+
+  /** Everything between "quit" and the app going away: unsaved tabs first,
+   *  then any export still running. A close arriving during that wait is
+   *  held too: a repeated ⌘Q must not cut a print file off mid-write. The
+   *  editor stays live through the wait, so after it the sweep runs again:
+   *  an edit made meanwhile still gets its Save prompt (#777), a draft still
+   *  in a focused field included. */
+  const readyToExit = async (): Promise<boolean> => {
+    commitFieldDraft();
+    if (!await sweepUnsaved()) return false;
+    if (!exportsRunning()) return true;
+    exiting.current = true;
+    const ready = await exportsFinished();
+    exiting.current = false;
+    return ready && readyToExit();
+  };
+
   /** The one-time prompt's Discard All: nothing to recover from any tab,
    *  and the sweep is over. */
   const discardAll = async () => {
     setSweepCount(0);
+    noteDiscard();
     await Promise.all(stateRef.current.tabs.filter(unsaved).map((t) => dropRecovery(recoveryKey(t.id))));
     endSweep(true);
   };
@@ -466,36 +535,46 @@ export default function TabsShell() {
   const closeReq = useCallback((id: number) => api.current.requestClose(id), []);
 
   // Desktop window close: intercept, sweep unsaved tabs through the dialog,
-  // and close for real once the sweep finishes.
-  const sweepRef = useRef(sweepUnsaved);
-  sweepRef.current = sweepUnsaved;
+  // wait out any running export, and close for real once both are done.
+  const exitRef = useRef(readyToExit);
+  exitRef.current = readyToExit;
   useEffect(() => {
     if (!isTauri()) return;
     const stopping = currentWindow().then((w) =>
       w.onCloseRequested((event) => {
-        if (!stateRef.current.tabs.some(unsaved)) return; // the close proceeds
+        commitFieldDraft(); // a draft in a focused field counts as unsaved work
+        const { tabs } = stateRef.current;
+        if (!tabs.some(unsaved) && !exportsRunning()) return; // the close proceeds
         event.preventDefault();
-        void sweepRef.current().then((finished) => { if (finished) void w.destroy(); });
+        if (exiting.current) return;
+        void exitRef.current().then((ready) => { if (ready) void w.destroy(); });
       }));
     return () => void stopping.then((stop) => stop());
   }, []);
 
-  // Browser window close: the generic prompt is all a page may show.
+  // A quit held by exportsFinished resumes when the last export ends.
   useEffect(() => {
-    if (isTauri() || !anyUnsaved) return;
+    if (!anyExporting) for (const resume of exportsIdle.current.splice(0)) resume();
+  }, [anyExporting]);
+
+  // Browser window close: the generic prompt is all a page may show.
+  const losesWork = anyUnsaved || anyExporting;
+  useEffect(() => {
+    if (isTauri() || !losesWork) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [anyUnsaved]);
+  }, [losesWork]);
 
   // Desktop app quit (#151): macOS Dock → Quit, logout and AppleScript
   // `quit` terminate the app without a window close, so the Rust side asks
-  // this flag whether to cancel and route the quit through the close sweep
-  // above, or let it through (see src-tauri/src/terminate.rs).
+  // this flag whether to cancel and route the quit through the close above,
+  // or let it through (see src-tauri/src/terminate.rs). A running export
+  // counts: quitting would lose it, or truncate the print file.
   useEffect(() => {
     if (!isTauri()) return;
-    void invoke("set_unsaved", { unsaved: anyUnsaved });
-  }, [anyUnsaved]);
+    void invoke("set_unsaved", { unsaved: losesWork });
+  }, [losesWork]);
 
   // Desktop window title tracks the active tab; • marks unsaved work.
   // Derived first so the effect deps on exactly the string it writes. Each
@@ -560,7 +639,7 @@ export default function TabsShell() {
   // useMemo so the strip element is rebuilt only when its content changes,
   // not on every unrelated shell state change.
   const tabStrip = useMemo(() => (
-    <div className="flex h-9 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border bg-sidebar">
+    <div data-tab-strip className="flex h-9 touch:h-auto shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border bg-sidebar">
       {/* A tablist (#404) so assistive tech announces the active document;
           each chip's title button is the tab, and names unsaved work (#403).
           ARIA lets a tablist own tabs only (#615), so each × is a mouse
@@ -590,11 +669,14 @@ export default function TabsShell() {
           tabs[(i + step + tabs.length) % tabs.length].focus();
         }}>
         {state.tabs.map((t, i) => (
+          // A tap on the chip's own box (its padding, or an inactive tab's
+          // control spot, which takes no taps on touch) switches to the tab.
           <div
             key={t.id}
             role="presentation"
+            onClick={(e) => { if (e.target === e.currentTarget) activate(t.id); }}
             className={cn(
-              "group flex h-6.5 min-w-0 max-w-48 shrink-0 items-center gap-1 rounded-md px-2.5",
+              "group flex h-6.5 touch:h-auto min-w-0 max-w-48 shrink-0 items-center gap-1 rounded-md px-2.5",
               t.id === state.active
                 ? "bg-background text-foreground shadow-xs"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -611,12 +693,13 @@ export default function TabsShell() {
               }}
               title={t.filePath ?? t.title}
               aria-label={unsaved(t) ? translate("{{name}} (unsaved changes)", { name: t.title }) : undefined}
-              className="min-w-0 flex-1 truncate rounded-sm text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              className="min-w-0 flex-1 truncate rounded-sm text-left text-xs touch:min-h-tap touch:min-w-tap outline-none focus-visible:ring-2 focus-visible:ring-ring">
               {t.title}
             </button>
             {/* Mouse only (see the tablist above). An unsaved tab opens
                 the close dialog first. The after: box widens the hit area
-                to 26 px without growing the drawn button. */}
+                to 26 px without growing the drawn button (with a mouse; on
+                touch the button itself grows, below). */}
             <button
               aria-hidden="true"
               tabIndex={-1}
@@ -634,12 +717,20 @@ export default function TabsShell() {
                 !unsaved(t) && ["group-hover:opacity-100", t.id === state.active
                   ? "opacity-40"
                   : "pointer-events-none opacity-0 group-hover:pointer-events-auto"],
+                // On touch only the active tab's control takes a tap, as a
+                // 44px box, so a tap anywhere on an inactive tab (an unsaved
+                // one's • included) switches to it: two taps close any other
+                // tab. Touch has no hover to swap the • for the ×, so the
+                // active unsaved tab shows both, side by side.
+                t.id === state.active
+                  ? "touch:flex touch:size-tap touch:items-center touch:justify-center touch:gap-0.5 touch:p-0 touch:after:hidden"
+                  : "touch:pointer-events-none",
               )}>
               {unsaved(t) ? (
                 <>
                   <span className="block size-3 text-center leading-3 group-hover:hidden"
                     aria-hidden="true">•</span>
-                  <X className="hidden size-3 group-hover:block" />
+                  <X className={cn("hidden size-3 group-hover:block", t.id === state.active && "touch:block")} />
                 </>
               ) : <X className="size-3" />}
             </button>
@@ -653,7 +744,7 @@ export default function TabsShell() {
         }}
         aria-label={t("New tab")}
         title={t("New tab ({{shortcut}})", { shortcut: shortcutLabel("⌘N") })}
-        className="shrink-0 rounded-md px-2 py-0.5 text-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+        className="shrink-0 rounded-md px-2 py-0.5 touch:size-tap text-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
         +
       </button>
     </div>
@@ -675,11 +766,13 @@ export default function TabsShell() {
                 tabStripHost={tabStripHost}
                 updateStatusHost={setUpdateStatusHost}
                 active={isActive}
+                keepSource={state.recent.includes(t.id)}
                 fileToOpen={pending[t.id] ?? null}
                 onOpenSettled={e.onOpenSettled}
                 onMeta={e.onMeta}
                 saveSlot={e.saveSlot}
                 masterSaveSlot={e.masterSaveSlot}
+                fileHandleSlot={e.fileHandleSlot}
                 render={render}
                 onRenderChange={setRender}
                 onOpenProject={openProject}
@@ -695,8 +788,10 @@ export default function TabsShell() {
           its props (see tabStripHost). */}
       {stripHost && createPortal(tabStrip, stripHost)}
       {/* Hidden-input Open fallback (browser without FS-Access): bytes, no
-          save identity. Desktop never lands here — it uses the native dialog. */}
-      <input ref={fileInput} type="file" accept={LABEL_EXT} className="hidden"
+          save identity. Desktop never lands here — it uses the native dialog.
+          No `accept` on a touch screen, where a phone's picker can grey out a
+          custom extension; the open refuses a wrong file. */}
+      <input ref={fileInput} type="file" accept={coarse ? undefined : LABEL_EXT} className="hidden"
         onChange={(e) => {
           const f = e.currentTarget.files?.[0];
           e.currentTarget.value = "";
@@ -704,9 +799,10 @@ export default function TabsShell() {
         }} />
       {/* The dirty-close decision, per tab; Save resolves through the
           editor's own save flows (dialog cancel keeps the tab). Hidden, not
-          dismissed, while Save has the master review up. */}
-      <Dialog open={confirmTab !== null && !reviewing} onOpenChange={(open) => !open && cancelClose()}>
-        <DialogContent showCloseButton={false}>
+          dismissed, while Save has the master review up. Escape can't dismiss
+          it mid-Save: that Save would still close the tab (#705). */}
+      <Dialog open={confirmTab !== null && !reviewing} onOpenChange={(open) => !open && !saving && cancelClose()}>
+        <DialogContent bar="lock" showCloseButton={false}>
           <DialogHeader>
             {/* A window close or quit (⌘Q, Dock → Quit) ends the app, so the
                 prompt says so rather than offering to keep the tab (#552). */}
@@ -732,24 +828,13 @@ export default function TabsShell() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {/* Escape / outside click only hides it: the snapshots stay for the next launch. */}
-      <Dialog open={recoverable.length > 0} onOpenChange={(open) => !open && setRecoverable([])}>
-        <DialogContent showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>{t("Recover unsaved work?")}</DialogTitle>
-            <DialogDescription>
-              {t("Label Lab closed with unsaved changes in {{count}} tab: {{names}}. Restore opens each in a tab; save it to keep it.", { count: recoverable.length, names: recoverable.map((r) => r.name).join(", ") })}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="destructive" onClick={() => finishRecovery(false)}>{t("Discard")}</Button>
-            <Button onClick={() => finishRecovery(true)}>{t("Restore")}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {recoverable.length > 0 && (
+        <RecoveryDialog snapshots={recoverable} onLater={() => setRecoverable([])}
+          onRestore={() => finishRecovery(true)} onDiscard={() => finishRecovery(false)} />
+      )}
       {/* More than one unsaved tab: one question before the per-tab prompts. */}
       <Dialog open={sweepCount > 0} onOpenChange={(open) => !open && cancelClose()}>
-        <DialogContent showCloseButton={false}>
+        <DialogContent bar="lock" showCloseButton={false}>
           <DialogHeader>
             <DialogTitle>{t("Review unsaved changes before quitting?")}</DialogTitle>
             <DialogDescription>{t("Your changes will be lost if you don't save them.")}</DialogDescription>
@@ -763,7 +848,7 @@ export default function TabsShell() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <DesktopUpdater beforeRestart={sweepUnsaved} checkRequest={checkRequest} statusHost={updateStatusHost}
+      <DesktopUpdater beforeRestart={readyToExit} checkRequest={checkRequest} statusHost={updateStatusHost} barHost={stripHost}
         onInstalled={() => setUpdateInstalled(true)} />
     </>
   );

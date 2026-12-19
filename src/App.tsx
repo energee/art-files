@@ -13,9 +13,9 @@
 // assets/io.ts; the .label Save/Save As binding is useProjectSave.ts.
 //
 // There is ONE mode (spec 2026-09-04: Removed): the Layers list (LayerList)
-// with its Changed filter replaces Fill mode, and the inspector
-// (LayerInspector) edits the selected layer. Every edit lands in the LABEL —
-// a property edit as an override, a text/image/code edit as a fill value
+// replaces Fill mode, and the inspector (LayerInspector) edits the selected
+// layers. Every edit lands in the LABEL — a property edit as an override, a
+// text/image/code edit as a fill value
 // (model/edit.ts's patchLayers / setContentIn). The master is the template
 // and changes only through the reviewed Save Master, so it never drifts
 // under an operator filling a label. Master and label edits share one undo
@@ -24,37 +24,40 @@
 // TabsShell mounts one DocumentEditor per workspace tab and hides the
 // inactive ones, so anything here that registers window/document-level
 // listeners or renders a singleton surface (the native menu) MUST honor the
-// `active` prop — and per-document renders are dropped while inactive (see
-// the deactivation effect). The editor reports its DocumentMeta upward
-// through onMeta; the shell owns tabs, file-open routing, render settings,
-// and the updater.
+// `active` prop — and per-document renders are dropped while inactive
+// (canvasRender below; useRenderSource for the decoded source). The editor
+// reports its DocumentMeta upward through onMeta; the shell owns tabs,
+// file-open routing, render settings, and the updater.
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Redo2, Undo2 } from "lucide-react";
 import { DialogLoadFailed, DialogLoading, loadFailedMessage } from "@/components/LazyDialog";
+import { SettingsNav } from "@/components/SettingsNav";
 import { Suspense, lazy, memo, type ComponentPropsWithRef, type ComponentType, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
-import { useTranslation } from "@/i18n";
-import { t as translate } from "@/i18n";
-import { dialogOpen, isTypingTarget, keyOwner, shortcutLabel } from "@/keys";
+import { flushSync } from "react-dom";
+import { t as translate, useCachedT } from "@/i18n";
+import { commitFieldDraft, dialogOpen, isTypingTarget, keyOwner, shortcutLabel } from "@/keys";
 import { useTheme } from "@/theme";
 import { isTauri } from "@tauri-apps/api/core";
 import { basename } from "@tauri-apps/api/path";
 import { legacyCollabEnabled, parseConfigFile } from "@/defaults";
 import { machineName } from "@/qr";
-import { LABEL_EXT, type LabelAsset } from "@/labelfile";
+import { LABEL_EXT, readArchiveFile, type LabelAsset } from "@/labelfile";
 import { masterFilter, masterTypes, isAbort } from "@/filePickers";
-import { openThrough, readNativeFile, saveThrough } from "@/files";
+import { confirmOverwrite, openThrough, readNativeFile, saveThrough } from "@/files";
 import { useHistory, type Coalesce } from "@/history";
 import type {
-  ImageLayer, LabelFile, Layer, LayerKind, LayerValue, Master,
+  AddLayerKind, ImageLayer, LabelFile, Layer, LayerValue, Master,
 } from "@/model/layers";
-import { PAGE_ART_ID, uppercaseOf, validateLayer } from "@/model/layers";
-import { exportBase as exportBaseOf, foldLabelScale, titleOf, withStoredValue } from "@/model/resolveLayers";
-import type { DeepPartial } from "@/model/merge";
+import { bindingOf, PAGE_ART_ID, uppercaseOf, validateLayer } from "@/model/layers";
+import { applyDiff, exportBase as exportBaseOf, foldLabelScale, titleOf, withStoredValue } from "@/model/resolveLayers";
+import { getPath, type DeepPartial } from "@/model/merge";
+import { formatPatch, isPage, sharedPatch, sharesPath, type Peer } from "@/model/multiEdit";
 import {
-  addLayer, addVariant, adoptMaster, referencedAssetIds, masterAssetIds, bindingPatch, unbindPatch, clearLabelOverride, clearOverride,
-  applyPromotions, pinPromoted, checkLabelBindings, masterChanges, masterDiff, type MasterChange, moveBy, removeVariantIn, renameVariant, showVersion, nearestLine, snapDelta, type SnapTarget, moveLayers, resizeBy, type ResizeHandle, overrideBadges, overriddenPaths, patchLayers, removeLayerIn, setContentIn, learnValueIn, setValue, structureOnlyMaster,
+  addLabelLayer, addLayer, addVariant, adoptMaster, heldAssetIds, referencedAssetIds, masterAssetIds, masterFontIds, referencedFontIds, bindingPatch, unbindPatch, clearLabelOverride, clearOverride, isLabelOnly,
+  applyPromotions, pinPromoted, checkLabelBindings, masterChanges, masterDiff, type MasterChange, moveBy, removeVariantIn, renameVariant, showVersion, nearestLine, snapDelta, type SnapTarget, moveLayersIn, duplicateLayerIn, resizeBy, type ResizeHandle, overrideBadges, overriddenPaths, patchLayers, removeLayerIn, setContentIn, learnValueIn, setValue, structureOnlyMaster,
 } from "@/model/edit";
-import { layerRows } from "@/model/rows";
+import { layerRows, rowDraws } from "@/model/rows";
 import { convertConfigV1, convertLabelV2, guideLines } from "@/model/convert";
 import { formatLink, parseLink } from "@/model/format";
 import { rebindLabel } from "@/model/rebindLayers";
@@ -65,45 +68,55 @@ import {
 import { starterMaster } from "@/model/starterLayers";
 import { SHIPPED_MASTER_ID, hintPath, hintTrusted, labelRelativeHint, masterIndex, newMasterId, rememberMaster, removeFromLibrary, resolveDefaultMaster, resolveLabelMaster, resolveMasterById, saveTargetFor, type MasterSaveTarget, type ResolvedMaster } from "@/masters";
 import { layerBoxes, outsideGuides } from "@/planLayers";
+import { hitBoxesFromLayout, selectionBounds } from "@/hittestLayers";
 import type { Box } from "@/model/place";
 import { makeHiddenPropsEqual, unsaved, type TabMeta } from "@/tabs";
-import { dropRecovery, keepRecovery } from "@/recovery";
+import { discardCount, dropRecovery, keepRecovery, type RecoveredMaster } from "@/recovery";
 import {
-  assetToFile, imageBundle, previewOnce, readCustomImage, readPacked, readRaster, slotAsset,
+  assetToFile, imageBundle, previewOnce, readCustomImage, readPrintMask, readPacked, readRaster, saveBytes, slotAsset,
   type CustomFile, type LoadedRaster,
 } from "@/assets/io";
 import { useExport } from "@/useExport";
 import { useViewPrefs } from "@/useViewPrefs";
+import { useGuideAnchors } from "@/useGuideAnchors";
 import { useZoomPan, ZOOM_FACTOR } from "@/useZoomPan";
 import { useRenderSource } from "@/useRenderSource";
+import { useSoftProof } from "@/useSoftProof";
+import { useSettledQr } from "@/useSettledQr";
 import { usePreviewToastAnchor } from "@/toastAnchor";
 import { overlayTitlebar } from "@/titlebar";
-import { useProjectSave } from "@/useProjectSave";
+import { useFileBaseline, useProjectSave, useSaveTurns } from "@/useProjectSave";
 import { useOwnedToast } from "@/useOwnedToast";
+import { useAdaptivePreviewPreparation } from "@/useAdaptivePreviewPreparation";
+import { useOpeningFrame } from "@/useOpeningFrame";
+import { startPreviewAssets } from "@/three/previewAssets";
 // setBleed is aliased so the call site reads as what it writes: the
 // document's actual geometry (layout.ts), not a view option.
 import {
   BLEED_SHIFT, PAGE, setBleed as setLayoutBleed, setOutputDpi,
 } from "@/layout";
+import { Can, FourPack } from "@/components/icons";
 import { LayerList } from "@/components/LayerList";
+import { createLayerHover } from "@/components/layerHover";
 import { useStableCallback } from "@/useStableCallback";
-import { LayerInspector } from "@/components/LayerInspector";
-import { ChoiceBox, TextEditor } from "@/components/TextEditor";
+import { LayerInspector, type InspectorSection } from "@/components/LayerInspector";
+import { ChoiceBox, TextEditor, tabOutKey } from "@/components/TextEditor";
 import { FileDrop } from "@/components/FileDrop";
 import { MasterPicker, type LibraryEntry } from "@/components/MasterPicker";
 import { AssetDropOverlay } from "@/components/AssetDropOverlay";
-import type { RenderSettings } from "@/settings";
+import { setCmykPdf, type RenderSettings } from "@/settings";
 import {
-  EMPTY_SELECTION, gestureIds, resolveSelect, type Selection,
+  EMPTY_SELECTION, gestureIds, resolveSelect, type Selection, type SelectMods,
 } from "@/selection";
 import { CommandMenu, type Command } from "@/components/CommandMenu";
 import { AppMenu } from "@/components/AppMenu";
-import { PreviewCompare, SNAP_PT, type PreviewCompareHandle, type SnapLines, type SnapMark } from "@/components/PreviewCompare";
+import { PreviewCompare, SNAP_PT, type PreviewCompareHandle } from "@/components/PreviewCompare";
+import type { SnapLines, SnapMark } from "@/components/previewOverlay";
 import { Rulers } from "@/components/Rulers";
 import type { CanViewHandle } from "@/components/CanView";
 import {
   DEFAULT_MARGIN_PT, RULER_SIZE,
-  type GuideAxis, type ManualGuide,
+  type GuideAxis,
 } from "@/rulers";
 import {
   Sidebar, SidebarContent, SidebarInset, SidebarProvider, SidebarTrigger,
@@ -117,27 +130,65 @@ import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { baseName, cn, errMsg } from "@/lib/utils";
 import { notify } from "@/notify";
-import { loadLabelFaces } from "@/fonts";
+import { COARSE, useMedia, usePhoneLayout } from "@/usePhoneLayout";
+import { importedFamilies, importedFontBundle, loadLabelFaces, registerImportedFonts } from "@/fonts";
 import { fontFamilyOf, usedFontFamilies, type FontFamilyId } from "@/fontCatalog";
 import type { PlanAssets } from "@/plan";
 
-// three.js is the largest thing in the bundle and most sessions never leave
-// the 2D view, so the 3D can view (and three.js with it) loads on first use —
-// the same split pdf/build and psd/build already get via import(). A chunk
-// that fails to load (a stale dev chunk, a broken install) reports through
-// the view's own onRenderError instead of unmounting the editor — there is
-// no error boundary above it.
-type CanViewProps = ComponentPropsWithRef<typeof import("@/components/CanView").CanView>;
-const CanView = lazy<ComponentType<CanViewProps>>(() => import("@/components/CanView").then(
-  (m) => ({ default: m.CanView }),
-  (err: unknown) => ({
-    default: function CanViewLoadFailed({ onRenderError }: CanViewProps) {
-      useEffect(() => onRenderError(translate("The 3D view failed to load: {{error}}", { error: errMsg(err) })), [onRenderError]);
-      return null;
-    },
-  })));
+// Resolve the chunk directly: a Suspense retry can leave the pane empty
+// for several frames after the module has arrived.
+type CanViewComponent = typeof import("@/components/CanView").CanView;
+type CanViewProps = ComponentPropsWithRef<CanViewComponent>;
+const loadCanView = () => import("@/components/CanView");
 
-// Settings and the Save Master review are opened rarely, so their modules
+function useCanView(active: boolean, mode: CanViewProps["mode"], ready: boolean, onError: (message: string) => void) {
+  const visible = mode !== null;
+  const [View, setView] = useState<CanViewComponent | null>(null);
+  const [intent, setIntent] = useState<CanViewProps["mode"]>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const generation = useRef(0);
+  const cancel = useStableCallback(() => {
+    generation.current++;
+    window.clearTimeout(timer.current);
+    setIntent(null);
+  });
+  useEffect(() => {
+    if (!active || visible || !ready) cancel();
+    return cancel;
+  }, [active, visible, ready, cancel]);
+
+  // Start local reads immediately. Only sustained intent (or learned idle
+  // preparation) merits GPU work. Bound speculation even with held focus.
+  const prepare = useStableCallback((mode: NonNullable<CanViewProps["mode"]>) => {
+    if (!active || visible || !ready || document.visibilityState !== "visible" || !document.hasFocus()) return;
+    cancel();
+    const ticket = generation.current;
+    startPreviewAssets(mode);
+    void loadCanView().then(m => {
+      if (ticket === generation.current) return m.preloadCanAssets(mode);
+    }).catch(error => console.warn("Could not preload 3D preview:", error));
+    timer.current = window.setTimeout(() => {
+      if (ticket !== generation.current) return;
+      setIntent(mode);
+      timer.current = window.setTimeout(cancel, 3000);
+    }, 120);
+  });
+  useEffect(() => {
+    if ((!visible && !intent) || View) return;
+    if (mode) startPreviewAssets(mode);
+    let cancelled = false;
+    void loadCanView().then(
+      m => { if (!cancelled) setView(() => m.CanView); },
+      (error: unknown) => {
+        if (!cancelled && visible) onError(translate("The 3D view failed to load: {{error}}", { error: errMsg(error) }));
+      },
+    );
+    return () => { cancelled = true; };
+  }, [visible, mode, intent, View, onError]);
+  return { CanView: View, intent, prepare, cancel };
+}
+
+// The Settings page and the Save Master review are opened rarely, so their modules
 // (and the checkbox only the review uses) load on first open, not with the
 // editor (#410). The ⌘K palette does the same inside CommandMenu. Like
 // CanView, a chunk that fails to load says so where the surface would have
@@ -205,7 +256,8 @@ const benchedNotes = (dropped: { values: string[]; variants: string[] }): string
 const TAB_TOASTS = ["label-warning", "restore-warning", "image-warning", "switched"] as const;
 
 /** Focuses a layer's value field in the inspector (`<id>-content`, see
- *  contentFor). The inspector mounts a frame or two after a selection, so this
+ *  contentFor), or clicks it when it is the inspector's T button, which opens
+ *  the on-label editor. The inspector mounts a frame or two after a selection, so this
  *  waits for the field. A focused toast control is blurred first: leaving the
  *  toast region any other way lets Sonner hand focus back to whatever held it
  *  before the toast, which would undo this. `stillActive` is read each frame:
@@ -223,7 +275,8 @@ function focusContentField(layerId: string, stillActive: () => boolean) {
     }
     const held = document.activeElement;
     if (held instanceof HTMLElement && held.closest("[data-sonner-toaster]")) held.blur();
-    field.focus();
+    if (field instanceof HTMLButtonElement) field.click();
+    else field.focus();
   };
   requestAnimationFrame(focusWhenMounted);
 }
@@ -232,10 +285,13 @@ function focusContentField(layerId: string, stillActive: () => boolean) {
  *  to this shape itself (fileSource for picked Files), so the shared
  *  pipeline never branches on where the bytes came from. The one exception
  *  is `path`, set only when the label came off disk (desktop): its folder
- *  is where the label's masterHint may be read from (masters.ts hintTrusted). */
-type LabelSource = { name: string; bytes: Uint8Array; path?: string };
+ *  is where the label's masterHint may be read from (masters.ts hintTrusted).
+ *  `master` is a crash-recovery snapshot's own master (FileToOpen). */
+type LabelSource = { name: string; bytes: Uint8Array; path?: string; master?: RecoveredMaster };
+/** A texture or mask slot's state setter, or fillEmpty's wrapper of one. */
+type SetSlot = (fn: (old: LoadedRaster | null) => LoadedRaster | null) => void;
 const fileSource = async (f: File): Promise<LabelSource> =>
-  ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+  ({ name: f.name, bytes: await readArchiveFile(f) });
 
 /** "rendered" is the flat label in the 3D scene (CanSceneMode "flat"). */
 type ViewMode = "2d" | "can" | "rendered";
@@ -247,10 +303,16 @@ export const viewState = (mode: ViewMode, split: number) =>
 /** The status bar's clickable readouts (zoom, trim size): a faint idle
  *  border so they read as controls, not as text like the readouts beside them.
  *  Zoom puts it on a wrapping label so the "%" sits inside the border. */
-const STATUS_CONTROL = "rounded border border-border/60 bg-transparent text-xs text-muted-foreground outline-none hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+const STATUS_CONTROL = "touch:min-h-tap rounded border border-border/60 bg-transparent text-xs text-muted-foreground outline-none hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+
+/** Focus once when the lazy settings fields mount, not on each settings edit. */
+function focusSettings(el: HTMLDivElement | null): void {
+  el?.querySelector<HTMLElement>("button, input, [tabindex]")?.focus();
+}
+
 /** One segment of a status-bar segmented control (the view and the 1|4 can count). */
 const segmentClass = (on: boolean) =>
-  `px-2 py-0.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+  `px-2 py-0.5 text-xs touch:min-h-tap touch:min-w-tap outline-none focus-visible:ring-2 focus-visible:ring-ring ${
     on ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"}`;
 /** The four preview views in keys-1–4 order, as the status bar lists them. */
 const VIEWS = [
@@ -269,7 +331,9 @@ const VIEWS = [
  *  `recoveredPath` is the file that tab was bound to (desktop): Save binds
  *  back to it when the shell found that safe (recovery.ts canRebind), and
  *  otherwise a note names it while Save asks where. Its `modifiedAt` is the
- *  snapshot's baseline mtime, carried into the rebound tab's snapshots. */
+ *  snapshot's baseline mtime, carried into the rebound tab's snapshots.
+ *  `recoveredMaster` is the snapshot's unsaved master, opened in place of the
+ *  one on disk. */
 export type FileToOpen = {
   seq: number;
   path?: string;
@@ -277,6 +341,7 @@ export type FileToOpen = {
   file?: File;
   recovered?: string;
   recoveredPath?: { path: string; rebind: boolean; modifiedAt?: number };
+  recoveredMaster?: RecoveredMaster;
 };
 
 /** What the tab strip shows for this document (src/tabs.ts TabMeta — one
@@ -286,11 +351,14 @@ export type DocumentMeta = TabMeta;
 
 type DocumentEditorProps = {
   active: boolean;
+  /** Hidden, but among the last tabs shown: see useRenderSource's keepSource. */
+  keepSource?: boolean;
   fileToOpen: FileToOpen | null;
   /** Reports fileToOpen's attempt finished (success or failure), so the
-   *  shell can drop the queued entry. `cancelled`: the operator backed out
-   *  (the different-master prompt's Cancel, or its Locate picker's), so a
-   *  tab made only for this open can go again (#553). */
+   *  shell can drop the queued entry. Called after onMeta has reported the
+   *  open, so the tab's meta claims it from then on. `cancelled`: the
+   *  operator backed out (the different-master prompt's Cancel, or its Locate
+   *  picker's), so a tab made only for this open can go again (#553). */
   onOpenSettled: (seq: number, cancelled: boolean) => void;
   onMeta: (meta: DocumentMeta) => void;
   /** Shell-owned slot this editor assigns its save fn into on every render;
@@ -302,6 +370,9 @@ type DocumentEditorProps = {
    *  once the master file is written (false on Cancel or a failed save).
    *  Omitted by tests mounting a lone editor. */
   masterSaveSlot?: { current: (() => Promise<boolean>) | null };
+  /** Shell-owned slot reading the browser file this tab saves to, so the
+   *  shell can spot a second pick of it. Omitted by tests mounting a lone editor. */
+  fileHandleSlot?: { current: (() => FileSystemFileHandle | null) | null };
   /** The Document Settings knobs (DPI/bleed/corner/edge) — shell-owned. */
   render: RenderSettings;
   onRenderChange: (render: RenderSettings) => void;
@@ -325,15 +396,15 @@ type DocumentEditorProps = {
 // body would re-run per keystroke. It only holds if the shell passes
 // identity-stable props to inactive editors (see TabsShell's extrasFor).
 export const DocumentEditor = memo(function DocumentEditor({
-  active, fileToOpen, onOpenSettled, onMeta, saveSlot, masterSaveSlot, render, onRenderChange,
+  active, keepSource, fileToOpen, onOpenSettled, onMeta, saveSlot, masterSaveSlot, fileHandleSlot, render, onRenderChange,
   onOpenProject, onNewTab, onCloseTab, onCheckForUpdates, updateInstalled, tabStripHost, updateStatusHost,
   recoveryKey,
 }: DocumentEditorProps) {
-  const { t } = useTranslation();
+  const t = useCachedT();
   // The document lives in a history stack, not plain useState — every edit
   // that goes through `edit` (all of them) is undoable, master and label
   // alike. Swapped wholesale on Open through resetDocument.
-  const { value: doc, set: setDoc, reset: resetDoc, undo, redo, canUndo, canRedo } =
+  const { value: doc, past, future, set: setDoc, reset: resetDoc, undo, redo, ownsStep, canUndo, canRedo } =
     useHistory<Doc>(() => { const m = starterMaster(); return { master: m, label: newLabel(m) }; });
   const { master, label } = doc;
   const docRef = useRef(doc);
@@ -348,6 +419,9 @@ export const DocumentEditor = memo(function DocumentEditor({
   // fileToOpen attempt and reported through onOpenSettled.
   const openCancelled = useRef(false);
   const openChain = useRef<Promise<void>>(Promise.resolve());
+  /** A finished fileToOpen attempt, until the effect below reports it. */
+  const [openSettled, setOpenSettled] = useState<{ seq: number; cancelled: boolean } | null>(null);
+  const [bootReady, setBootReady] = useState(false);
   // The master as of the last open/save — the baseline the "unsaved master
   // edits" dot (Save Master) compares against, itemised by masterChanges.
   const pristineMaster = useRef(doc.master);
@@ -411,11 +485,72 @@ export const DocumentEditor = memo(function DocumentEditor({
   // resolve per master/label change; the inspector reads the same rows.
   const { rows, errors, warnings: resolveWarnings } = useMemo(() => layerRows(master, label), [master, label]);
   const rowById = useMemo(() => new Map(rows.map((r) => [r.layer.id, r])), [rows]);
-  const [changedOnly, setChangedOnly] = useState(false);
+  const { phone, narrow } = usePhoneLayout();
+  const coarse = useMedia(COARSE);
   /** Controlled so View → Layers and the palette can toggle and check it;
-   *  ⌘B stays the provider's guarded listener. */
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+   *  ⌘B stays the provider's guarded listener. Starts closed on a phone,
+   *  where it covers the preview; later size changes leave it as it is. */
+  const [sidebarOpen, setSidebarOpen] = useState(!phone);
+  const layersToggle = useRef<HTMLButtonElement>(null);
+  const renameSelected = useRef<(() => void) | null>(null);
+  /** At least one selected id is a layer that exists (undoing an add leaves
+   *  its id selected). */
+  const removable = selected.some((id) => rowById.has(id));
+  /** Selection mode (LayerList): row taps toggle. It holds the selection the
+   *  list last made in the mode, so anything else that sets the selection (a
+   *  canvas pick, Add layer, Remove) ends it; so do no live layer selected
+   *  and Layers closing. A later tap on a row then picks one layer again. */
+  const [modeSelection, setModeSelection] = useState<Selection | null>(null);
+  const selecting = modeSelection === selection && removable && sidebarOpen;
+  if (modeSelection && !selecting) setModeSelection(null);
+  /** Layers is open over the editor on a phone: what it covers leaves the
+   *  Tab order and the screen reader (`inert`). The Layers toggle and the
+   *  panel stay reachable, so Escape, the toggle and the backdrop still close it. */
+  const covered = phone && sidebarOpen;
+  /** Close Layers: every close runs this (Escape, a row tap, Add layer, and
+   *  through the provider's onOpenChange the backdrop, the toggle and ⌘B).
+   *  Focus inside the panel moves to the Layers toggle: the panel goes inert
+   *  as it closes, and focus would fall to the page. (The Add layer menu
+   *  hands focus to the toggle itself, LayerList's addFocus.) */
+  const closeLayers = useStableCallback(() => {
+    if (document.activeElement?.closest('[data-slot="sidebar-container"]')) layersToggle.current?.focus();
+    setSidebarOpen(false);
+  });
+  // Escape closes the Layers overlay. Heard on <html> as it bubbles: after
+  // React's handlers, so Escape a field, the list's drag or anything else
+  // already handled (defaultPrevented) stays theirs; and before the inspector
+  // Sheet's listener on the document, which keeps the layer selected for an
+  // Escape marked handled (see its onOpenChange). An open menu or list and a
+  // modal dialog keep their own Escape too.
+  useEffect(() => {
+    if (!active || !phone || !sidebarOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || isTypingTarget(e.target) || dialogOpen()) return;
+      if (e.target instanceof Element && e.target.closest('[role="menu"], [role="listbox"]')) return;
+      e.preventDefault();
+      closeLayers();
+    };
+    const html = document.documentElement;
+    html.addEventListener("keydown", onKey);
+    return () => html.removeEventListener("keydown", onKey);
+  }, [active, phone, sidebarOpen, closeLayers]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Leaving the Settings page from the keyboard, wherever focus is: ⌘, again
+  // (the command itself is blocked while the page is up, see the page), or
+  // Escape unless a field or an open list is using it.
+  useEffect(() => {
+    if (!settingsOpen || !active) return;
+    const onKey = (e: KeyboardEvent) => {
+      const comma = e.key === "," && (e.metaKey || e.ctrlKey);
+      const target = e.target instanceof Element ? e.target : null;
+      const claimed = e.defaultPrevented || isTypingTarget(e.target) || !!target?.closest('[role="listbox"]');
+      if (!comma && (e.key !== "Escape" || claimed)) return;
+      e.preventDefault();
+      setSettingsOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [settingsOpen, active]);
   const guides = useMemo(
     () => guideLines({ physical: master.physical, guides: master.guides }),
     [master.physical, master.guides]);
@@ -430,10 +565,10 @@ export const DocumentEditor = memo(function DocumentEditor({
   const savedAssetsRef = useRef({ texture, mask, customImages });
   savedAssetsRef.current = { texture, mask, customImages };
   // The layers that DRAW: enabled, values applied, page art bound to the
-  // loaded slots. What the preview, the hit boxes, the drag targets and the
-  // exports all plan from.
+  // loaded slots. What the preview (through useSettledQr), the hit boxes, the
+  // drag targets and the exports all plan from.
   const drawLayers = useMemo(() => withPageArt(
-    rows.filter((r) => r.layer.enabled && (!r.variant || r.variant.enabled)).map((r) => r.layer),
+    rows.filter(rowDraws).map((r) => r.layer),
     !!texture, !!mask,
   ), [rows, texture, mask]);
   const pageOn = (role: "background" | "mask") =>
@@ -441,17 +576,38 @@ export const DocumentEditor = memo(function DocumentEditor({
   /** A row or canvas click, resolved against the anchor and the list's row
    *  order (front to back). A background click (null) clears everything. */
   const clearSelection = () => setSelection(EMPTY_SELECTION);
+  const listOrder = () => rows.map((r) => r.layer.id).reverse();
   const pick = (id: string | null, mods: { shift?: boolean; toggle?: boolean }) => {
     if (id === null) { clearSelection(); return; }
-    const order = rows.map((r) => r.layer.id).reverse();
+    const order = listOrder();
     setSelection((s) => resolveSelect(s, id, mods, order));
   };
-  // The layer the inspector edits: the most recently picked one.
-  const inspected = selected.length ? rowById.get(selected[selected.length - 1]) : undefined;
+  // The layer the inspector shows: the most recently picked one, passing
+  // over page art while another layer is selected. Page art has no Position
+  // or Style, so a range ending on Background would otherwise leave the sheet
+  // with nothing the selection shares.
+  const picked = [...selected].reverse().flatMap((id) => rowById.get(id) ?? []);
+  const inspected = picked.find((row) => !isPage(row.layer)) ?? picked[0];
+  // Keep the current task open when switching layers. Deselect to start fresh.
+  const [inspectorSection, setInspectorSection] = useState<InspectorSection | null>(null);
+  if (!inspected && inspectorSection) setInspectorSection(null);
   // The layer being edited in place on the preview, if any (reported by
   // PreviewCompare). While set, planLayers skips it via the render source's
   // skip set so the editor's live DOM text IS the layer — no doubled glyphs.
   const [editSession, setEditSession] = useState<string | null>(null);
+  // For the once-registered Delete and nudge listeners: the session owns
+  // those keys even when a press beside its box left focus on <body>.
+  const editSessionRef = useRef(editSession);
+  editSessionRef.current = editSession;
+  // Each in-place session's history key: its edits fold into one step, and an
+  // undo mid-session (which clears the key) makes the next edit a step of its own.
+  const inPlaceSessions = useRef(0);
+  const inPlaceStep = (first: boolean): string => {
+    if (first) inPlaceSessions.current += 1;
+    return `in-place-${inPlaceSessions.current}`;
+  };
+  const [layerHover] = useState(createLayerHover);
+  const [transforming, setTransforming] = useState(false);
   // The header carries no messages; everything reported here is a toast
   // (notify.ts). One that stays true until fixed belongs to the source that
   // raised it (useOwnedToast): its clear() dismisses only its own, so one
@@ -508,14 +664,16 @@ export const DocumentEditor = memo(function DocumentEditor({
   const previewPane = useRef<HTMLDivElement>(null);
   usePreviewToastAnchor(previewPane, active);
   const canView = useRef<CanViewHandle>(null);
+  const previewRef = useRef<PreviewCompareHandle>(null);
   const {
-    zoom, camZoomPct, carried, onCameraChange, zoomDraft, setZoomDraft, zoomTo, applyTypedZoom,
-    panning, onPanStart, onPanMove, onPanEnd,
-  } = useZoomPan(viewMode === "2d", previewPane, canView);
+    zoom, liveView, zoomLayer, zoomField, camZoomPct, carried, onCameraChange,
+    zoomDraft, setZoomDraft, zoomTo, applyTypedZoom, panning, onPanStart, onPanMove, onPanEnd,
+    onPanePointerDownCapture, onPaneClickCapture,
+  } = useZoomPan(viewMode === "2d", previewPane, canView, previewRef);
   // The 3D scene's mode: Rendered shows the flat label, Can its count.
   let canSceneMode: CanViewProps["mode"] = cans === 4 ? "pack" : "can";
   if (viewMode === "rendered") canSceneMode = "flat";
-  const shownZoomPct = viewMode === "2d" ? Math.round(zoom.z * 100) : camZoomPct;
+  const shownZoomPct = viewMode === "2d" ? Math.round(zoom * 100) : camZoomPct;
   const view = viewState(viewMode, split);
   // The status bar's "Compare" note, which the view group points at so a
   // screen reader hears the state too. useId: each open tab has its own.
@@ -526,6 +684,7 @@ export const DocumentEditor = memo(function DocumentEditor({
   if (active) {
     setLayoutBleed(render.bleedIn);
     setOutputDpi(render.dpi);
+    setCmykPdf(render.cmykPdf, render.printerProfile);
   }
 
   /** Return to the 2D compare at one end. The divider resize is deferred a
@@ -538,27 +697,15 @@ export const DocumentEditor = memo(function DocumentEditor({
       else previewRef.current?.showMask();
     });
   };
-  const previewRef = useRef<PreviewCompareHandle>(null);
-  // Rulers, guides and the length unit are view state: they assist the
-  // operator but are not label content, so none enters history/exports. All
-  // persist per operator (useViewPrefs.ts). The one unit drives the rulers, the inspector's
-  // length fields, the canvas drag readout and the margin inset.
+  // Visibility and units are view preferences. A guide used for positioning
+  // belongs to the layer, even when guides are hidden.
   const {
     showRulers, setShowRulers, unit, setUnit, showGuides, setShowGuides, lightDeg, setLightDeg,
     moreTypography, setMoreTypography, morePosition, setMorePosition,
-  } = useViewPrefs();
+  } = useViewPrefs(active);
   const [theme, setTheme] = useTheme();
-  // The one exception: the margin inset is the master's own guides, so an
-  // edit to it is a master edit (Rulers locks it behind an unlock).
+  // Rulers locks the master's margin inset behind an unlock.
   const marginPt = master.guides.top ?? DEFAULT_MARGIN_PT;
-  const [manualGuides, setManualGuides] = useState<ManualGuide[]>([]);
-  const nextGuideId = useRef(1);
-  const addManualGuide = (axis: GuideAxis, point: number) =>
-    setManualGuides((guides) => [...guides, { id: nextGuideId.current++, axis, point }]);
-  const moveManualGuide = (id: number, point: number) =>
-    setManualGuides((guides) => guides.map((guide) => guide.id === id ? { ...guide, point } : guide));
-  const removeManualGuide = (id: number) =>
-    setManualGuides((guides) => guides.filter((guide) => guide.id !== id));
 
   /** Whether the document differs from the last saved/opened project —
    *  File → Save Label disables while clean. Clear it ONLY after a completed open
@@ -611,12 +758,27 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  the LABEL as an override, never in the master. The master is the template
    *  and changes only through the reviewed Save Master (see edit.ts's
    *  patchLayers for the rule). */
-  const patch = (id: string, p: DeepPartial<Layer>, coalesce?: boolean) =>
+  const patch = (id: string, p: DeepPartial<Layer>, coalesce?: Coalesce) =>
     patchMany([[id, p]], coalesce);
   /** patch for several layers in ONE doc edit (one clone, one undo entry) —
    *  a group drag patches every selected layer per pointermove. */
-  const patchMany = (entries: [string, DeepPartial<Layer>][], coalesce?: boolean) =>
+  const patchMany = (entries: [string, DeepPartial<Layer>][], coalesce?: Coalesce) =>
     edit((d) => patchLayers(d, entries), coalesce);
+  /** An image layer holding raster art (PNG/JPEG), which has no plate toggle. */
+  const isRaster = (l: Layer) =>
+    l.kind === "image" && (customImages[l.asset]?.image.kind ?? "svg") !== "svg";
+  /** The other selected layers a change to layer `id` may also reach: the
+   *  rest of the selection when `id` is in it (gestureIds), as multiEdit.ts
+   *  reads them. */
+  const peersOf = (id: string): Peer[] => gestureIds(selected, id).flatMap((k) => {
+    const row = k === id ? undefined : rowById.get(k);
+    return row ? [{ layer: row.layer, raster: isRaster(row.layer) }] : [];
+  });
+  /** patch for an inspector or Layers-row change: `p` on `layer`, and its
+   *  share on every other selected layer that has the same control
+   *  (multiEdit.ts's sharedPatch), as one undo step. */
+  const shared = (layer: Layer, p: DeepPartial<Layer>) => sharedPatch(layer, peersOf(layer.id), p);
+  const patchShared = (layer: Layer, p: DeepPartial<Layer>) => patchMany(shared(layer, p));
   /** A layer's CONTENT: always a fill value into the label, for any layer. */
   const setContent = (layer: Layer, value: LayerValue, coalesce?: Coalesce) =>
     edit((d) => setContentIn(d, layer.id, value), coalesce);
@@ -624,21 +786,59 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  the document dirty. */
   const mutating = (fn: () => void) => () => { markDirty(); fn(); };
 
-  /** Add layer: a default layer of `kind` at the end of the master's draw
-   *  order, selected. An image layer starts empty; its inspector well loads
-   *  the art. */
-  /** Add layer, into the version the master Select names: a variant while one
-   *  is switched to, the base master otherwise. */
-  function onAddLayer(kind: LayerKind) {
-    const variant = version ?? undefined;
-    const { master: next, id } = addLayer(master, kind, { variant });
-    edit((d) => ({ ...d, master: d.master === master ? next : addLayer(d.master, kind, { variant }).master }));
+  /** Add layer: a default layer of `kind` on top, selected. An image layer
+   *  starts empty; its inspector well loads the art. On the base version it
+   *  goes into the LABEL (addLabelLayer), so ⌘S keeps it; while a variant is
+   *  switched to it goes into that variant's diff, which is template work
+   *  saved by Save Variant. */
+  function onAddLayer(kind: AddLayerKind) {
+    if (kind === "mask") {
+      setInspectorSection(null);
+      show2d("mask");
+    }
+    if (version === null) {
+      const { doc, id } = addLabelLayer({ master, label }, kind);
+      const layer = doc.label.overrides![id];
+      edit((d) => ({ ...d, label: { ...d.label, overrides: { ...d.label.overrides, [id]: layer } } }));
+      setSelection({ ids: [id], anchor: id });
+      return;
+    }
+    const { master: next, id } = addLayer(master, kind, { variant: version });
+    edit((d) => ({ ...d, master: d.master === master ? next : addLayer(d.master, kind, { variant: version }).master }));
     setSelection({ ids: [id], anchor: id });
   }
+  const duplicateLayer = useStableCallback((sourceId: string) => {
+    const layer = rowById.get(sourceId)?.layer;
+    if (!layer || isPage(layer)) return;
+    // A copy can land in a different variant, where its binding target
+    // doesn't exist. Keep its measured position instead of a dangling link.
+    let source = layer;
+    if (bindingOf(layer)) {
+      const box = rowBoxes()?.get(layer.id);
+      if (!box) { waitForBoxes(); return; }
+      source = applyDiff(layer, unbindPatch(layer, box));
+    }
+    const scope = version ?? undefined;
+    const { doc: next, id } = duplicateLayerIn(doc, source, scope);
+    if (edit((d) => d === doc ? next : duplicateLayerIn(d, source, scope, id).doc))
+      setSelection({ ids: [id], anchor: id });
+  });
+
+  /** Just after a tab switch the render source is still assembling, so there
+   *  are no layer boxes yet, and a layer others bind to can't be removed
+   *  without them (#708). A failed assembly never brings them, so it doesn't
+   *  count: the edit's own refusal then says why. */
+  const assembling = () => !canvasAssets && !assetsFailed;
+  /** Box-dependent edits report pending loads and failed loads separately. */
+  const waitForBoxes = () => assetsFailed
+    ? notify.error(t("Cannot change guides because the label could not load. Fix the loading error and try again."), { id: toastId("still-loading") })
+    : notify.info(t("Still loading."), { id: toastId("still-loading") });
   function onRemoveLayer(id: string) {
     // The selection can hold an id that no longer exists (an undone add, a
     // deleted variant's layer); removing it would throw and delete nothing.
     const ids = gestureIds(selected, id).filter((k) => rows.some((r) => r.layer.id === k));
+    const bound = rows.some(({ layer }) => layer.binding && ids.includes(layer.binding.to));
+    if (bound && assembling()) { waitForBoxes(); return; }
     const boxes = rowBoxes();
     if (edit((d) => ids.reduce((next, key) => removeLayerIn(next, key, boxes), d)))
       setSelection((s) => ({ ids: s.ids.filter((x) => !ids.includes(x)),
@@ -675,6 +875,17 @@ export const DocumentEditor = memo(function DocumentEditor({
   /** Delete a variant and stop showing it. One undoable edit, so it needs no
    *  confirm of its own. */
   function onRemoveVersion(id: string) {
+    // Like onRemoveLayer: a layer the variant adds may have dependants that
+    // need boxes. A dry run without boxes finds out (#766).
+    const needsBoxes = () => {
+      try {
+        removeVariantIn(doc, id);
+        return false;
+      } catch {
+        return true;
+      }
+    };
+    if (assembling() && needsBoxes()) { waitForBoxes(); return; }
     // Its own undo step, never folded into a quick edit before it: the
     // picker's note promises one ⌘Z brings the variant back (#426).
     edit((d) => removeVariantIn(d, id, rowBoxes()), false);
@@ -689,11 +900,21 @@ export const DocumentEditor = memo(function DocumentEditor({
   ), [inspected, master, label]);
   /** Per-property reset, targeted by SOURCE rather than by precedence: the
    *  badge says which one it clears and passes it here, so clearing a label
-   *  edit can never silently rewrite a variant in the master file. */
+   *  edit can never silently rewrite a variant in the master file. Always
+   *  open a step, even when resetting immediately after a quick edit. */
   const resetOverride = (path: string, source: "variant" | "label") => {
     if (!inspected) return;
     const id = inspected.layer.id;
-    if (source === "label") { editLabel((l) => clearLabelOverride(l, id, path)); return; }
+    if (source === "label") {
+      // Like an edit, a label reset reaches every selected layer that has the
+      // control and overrides it. A variant reset rewrites the master, so it
+      // stays with the one layer whose badge was clicked.
+      const also = peersOf(id).filter((o) => sharesPath(inspected.layer, o, path)).map((o) => o.layer.id);
+      editLabel((l) => also.reduce((next, k) =>
+        getPath(next.overrides?.[k], path) === undefined ? next : clearLabelOverride(next, k, path),
+      clearLabelOverride(l, id, path)), false);
+      return;
+    }
     edit((d) => {
       let m = d.master;
       for (const v of m.variants) {
@@ -701,7 +922,7 @@ export const DocumentEditor = memo(function DocumentEditor({
           m = clearOverride(m, v.id, id, path);
       }
       return { ...d, master: m };
-    });
+    }, false);
   };
 
   // The font gate right here and the preview's asset assembly (below) fail on
@@ -714,7 +935,7 @@ export const DocumentEditor = memo(function DocumentEditor({
   // changes fontKey and loads it. The planner callers below each await
   // loadLabelFaces themselves, so nothing here is stored. Every listed row
   // counts, disabled ones too, since the inspector measures those boxes.
-  const family = fontFamilyOf(master);
+  const family = fontFamilyOf(master, importedFamilies());
   const fontKey = useMemo(() => usedFontFamilies(family, rows.map((r) => r.layer)).join(","), [family, rows]);
   const fontOverrides = useMemo(() => fontKey.split(",").slice(1) as FontFamilyId[], [fontKey]);
   useEffect(() => {
@@ -768,20 +989,46 @@ export const DocumentEditor = memo(function DocumentEditor({
       }
       // ⌘+ is Zoom In as well as ⌘=: "+" is Shift+= on a US keyboard (so it
       // arrives as ⇧⌘) and a key of its own on many others.
-      const cmd = e.key === "+" && mods
+      const lookup = () => e.key === "+" && mods
         ? commandsRef.current.find((c) => c.id === "zoom-in")
         : commandsRef.current.find((c) => c.key === e.key.toLowerCase() && c.mods === mods);
-      if (!cmd) return;
+      if (!lookup()) return;
       // The key is the app's even while its command is disabled: ⌘S on a
       // clean document must not fall through to the browser's Save Page.
       e.preventDefault();
       // Nor does a modal dialog let ⌘W, ⌘S… reach the tab behind it (#244).
       if (dialogOpen()) return;
-      if (!cmd.disabled) cmd.run();
+      // Looked up again after the commit: a draft can dirty the document and
+      // enable the command, and it must run against the committed doc. (The
+      // phone header's Undo and Redo do the same, through runAfterDraft.)
+      commitFieldDraft();
+      const cmd = lookup();
+      if (cmd && !cmd.disabled) cmd.run();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+
+  // Position hides the content field, but an explicit edit must still reach it.
+  function editContent(id: string) {
+    if (!phone && inspectorSection === "position") setInspectorSection(null);
+    focusContentField(id, () => activeRef.current);
+  }
+
+  // Enter edits the current value from the canvas. Focused controls (including
+  // a Layers row's own Enter action) always keep their native activation.
+  const editSelected = useStableCallback((e: KeyboardEvent) => {
+    if (!activeRef.current || e.key !== "Enter" || e.repeat || e.defaultPrevented
+      || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.isComposing
+      || e.target !== document.body || dialogOpen() || selected.length !== 1
+      || !inspected || inspected.layer.kind === "image" || editSession) return;
+    e.preventDefault();
+    editContent(inspected.layer.id);
+  });
+  useEffect(() => {
+    document.addEventListener("keydown", editSelected);
+    return () => document.removeEventListener("keydown", editSelected);
+  }, [editSelected]);
 
   // Arrow-key nudge for the selection: 1pt a press, 10pt with shift. Inert
   // while typing, like undo and the bare-key commands; registered once and
@@ -799,8 +1046,9 @@ export const DocumentEditor = memo(function DocumentEditor({
       // A field, popup, the inspector or a roving-focus widget owns the arrow
       // keys while it holds focus: nudging the canvas behind an open Select
       // (and eating the key the list needs) is never what the arrow meant.
-      // A modal dialog blocks the canvas wherever focus is (#244).
-      if (keyOwner(e.target) || dialogOpen()) return;
+      // A modal dialog blocks the canvas wherever focus is (#244), and an
+      // in-place session keeps its layer still.
+      if (keyOwner(e.target) || dialogOpen() || editSessionRef.current) return;
       // Already handled on the way up — the 3D can's OrbitControls pan and
       // rotate on the arrows and preventDefault them.
       if (e.defaultPrevented) return;
@@ -813,7 +1061,8 @@ export const DocumentEditor = memo(function DocumentEditor({
   }, []);
 
   // Delete / Backspace removes the selected layers (the Remove Layer
-  // command) when focus is on the canvas or the page. Gated like the nudge:
+  // command) when focus is on the canvas or the page and no in-place
+  // session is open. Gated like the nudge:
   // a field, popup, the inspector or a widget owns the key, and so does a
   // focused Layers row, which removes with its own focus hand-off. So does
   // any other focused button (a toolbar control) and anything inside the
@@ -824,7 +1073,7 @@ export const DocumentEditor = memo(function DocumentEditor({
     const onKey = (e: KeyboardEvent) => {
       if (!activeRef.current || (e.key !== "Delete" && e.key !== "Backspace")) return;
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
-      if (keyOwner(e.target) || dialogOpen()) return;
+      if (keyOwner(e.target) || dialogOpen() || editSessionRef.current) return;
       if ((e.target as Element | null)?.closest?.("[data-layer-id], button, [data-sonner-toaster]")) return;
       const cmd = commandsRef.current.find((c) => c.id === "layer-remove");
       if (!cmd || cmd.disabled) return;
@@ -845,7 +1094,21 @@ export const DocumentEditor = memo(function DocumentEditor({
     const id = Object.keys(errors)[0];
     if (!id) return;
     setSelection({ ids: [id], anchor: id });
-    focusContentField(id, () => activeRef.current);
+    editContent(id);
+  };
+  /** Tab in a layer's text, barcode or QR field: selects the next layer down
+   *  the Layers list that draws and has one of those fields, and focuses it.
+   *  False when there is none, so the key keeps its normal focus order. */
+  const tabToLayer = (from: string) => {
+    const order = listOrder();
+    for (let i = order.indexOf(from) + 1; i < order.length; i++) {
+      const row = rowById.get(order[i]);
+      if (!row || !rowDraws(row) || row.layer.kind === "image") continue;
+      setSelection({ ids: [row.layer.id], anchor: row.layer.id });
+      editContent(row.layer.id);
+      return true;
+    }
+    return false;
   };
   // Read by the toast's action, which outlives the render that showed it: the
   // first invalid layer may have changed by the time it is clicked.
@@ -899,8 +1162,10 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  the well's Undo instead (#426). It restores the value the clear actually
    *  removed (read in the updater, not a render's closure, so a decode landing
    *  in between can't swap in an older file), keeping its bytes and minting a
-   *  fresh thumbnail URL, since the clear revoked the old one. */
-  const clearLoaded = (set: (fn: (old: LoadedRaster | null) => LoadedRaster | null) => void) => {
+   *  fresh thumbnail URL, since the clear revoked the old one. A drop still
+   *  decoding for the slot is dropped with it (#686). */
+  const clearLoaded = (slot: "texture" | "mask", set: SetSlot) => {
+    runs.current[slot]++;
     let gone: LoadedRaster | null = null;
     swapLoaded<LoadedRaster>((fn) => set((old) => { gone = old; return fn(old); }), null);
     return () => {
@@ -914,28 +1179,81 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  both at once). */
   const textureError = useOwnedToast(active);
   const maskError = useOwnedToast(active);
-  async function onTexture(f: File) {
-    try { swapLoaded(setTexture, previewOnce(await readRaster(f), f)); textureError.clear(); }
-    catch (err) { textureError.set(t('Could not load texture "{{name}}": {{error}}', { name: f.name, error: errMsg(err) })); }
+  /** Bumped when an open installs another document. A tab stays pristine while
+   *  its first drop decodes, so an open can reuse it; a decode started before
+   *  that belongs to the replaced document and must not commit (#685). Boot
+   *  restore doesn't bump it: that is the same untitled document, so art
+   *  dropped during it still lands. */
+  const docRun = useRef(0);
+  const sameDocument = () => {
+    const run = docRun.current;
+    return () => run === docRun.current;
+  };
+  /** Bumped by every drop on a slot and by its X (`texture`, `mask`), and by
+   *  every master's adopt (`adopt`). */
+  const runs = useRef({ texture: 0, mask: 0, adopt: 0 });
+  /** sameDocument that also takes the newest run of `kind`: of two drops on a
+   *  slot, or two masters' adopts, only the newer commits, whichever decode
+   *  finishes last (#686, #687). */
+  const newestRun = (kind: "texture" | "mask" | "adopt") => {
+    const run = ++runs.current[kind];
+    const sameDoc = sameDocument();
+    return () => sameDoc() && run === runs.current[kind];
+  };
+  /** swapLoaded's `set` for a master's template art: only a slot still empty
+   *  when the decode lands takes it (#687). */
+  const fillEmpty = (set: SetSlot): SetSlot => (fn) => set((old) => old ?? fn(null));
+  /** A drop by default; adoptMasterAssets passes its own `current` and `set`. */
+  async function onTexture(f: File, current = newestRun("texture"), set: SetSlot = setTexture) {
+    try {
+      const mint = previewOnce(await readRaster(f), f);
+      if (current()) { swapLoaded(set, mint); textureError.clear(); }
+    } catch (err) {
+      if (current()) textureError.set(t('Could not load texture "{{name}}": {{error}}', { name: f.name, error: errMsg(err) }));
+    }
   }
-  async function onMask(f: File) {
-    try { swapLoaded(setMask, previewOnce(await readRaster(f), f)); maskError.clear(); }
-    catch (err) { maskError.set(t('Could not load mask "{{name}}": {{error}}', { name: f.name, error: errMsg(err) })); }
+  async function onMask(f: File, current = newestRun("mask"), set: SetSlot = setMask) {
+    try {
+      const mint = previewOnce(await readRaster(f), f);
+      if (current()) { swapLoaded(set, mint); maskError.clear(); }
+    } catch (err) {
+      if (current()) maskError.set(t('Could not load mask "{{name}}": {{error}}', { name: f.name, error: errMsg(err) }));
+    }
   }
 
   /** An image layer's well: read the dropped file into the per-id store
    *  and point the layer (its fill value, or the master's own asset) at the
    *  minted id. The previous asset's bytes are deliberately KEPT: undo can
-   *  point the layer back at it (#75); see liveImages. */
+   *  point the layer back at it (#75), until no history step can (#737). */
   // A good image clears only the load error a bad one set (#511).
   const imageError = useOwnedToast(active);
   async function onLayerImage(layer: ImageLayer, f: File) {
     const assetId = mintCustomAssetId();
-    const mint = previewOnce(await readCustomImage(f), f);
-    if (!alive.current) return;
+    const current = sameDocument();
+    const read = layer.role === "printMask" ? readPrintMask : readCustomImage;
+    const mint = previewOnce(await read(f), f);
+    if (!alive.current || !current()) return;
     setCustomImages((old) => ({ ...old, [assetId]: mint() }));
-    setContent(layer, assetId);
+    // Its own undo step: the decode lands whenever it lands, so the timing
+    // window would fold it into whatever the user did last (#702).
+    setContent(layer, assetId, false);
   }
+
+  // Replaced art stays only while undo, redo or the bench can reach it: once
+  // the stack trims it, or a new edit ends its redo, nothing can (#737). Runs
+  // per undo step, not per keystroke: folded edits keep `past` and an empty
+  // `future`. `gone` comes from this render's store, so art added since, whose
+  // doc this render hasn't seen, is never in it. A history with no past has
+  // replaced nothing yet, so an open leaves everything it unpacked.
+  useEffect(() => {
+    if (!past.length) return;
+    const held = new Set([...past, doc, ...future].flatMap((d) => [...heldAssetIds(d.master, d.label)]));
+    const gone = Object.keys(customImages).filter((id) => !held.has(id));
+    if (!gone.length) return;
+    for (const id of gone) URL.revokeObjectURL(customImages[id].previewUrl);
+    setCustomImages((old) => Object.fromEntries(Object.entries(old).filter(([id]) => !gone.includes(id))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- see above; doc and customImages are this render's
+  }, [past, future.length]);
 
   /** The images the doc still names. The store also keeps replaced/cleared
    *  art so undo can bring it back (#75); the preview, the exports and Save
@@ -980,10 +1298,10 @@ export const DocumentEditor = memo(function DocumentEditor({
   // exportStale runs from markDirty and edit above, which only fire from
   // handlers, after this render has declared it.
   const {
-    exporting, exportStale, forgetExportPaths, startSaveBatch, saveBytes,
+    exporting, exportStale, forgetExportPaths,
     buildFull, exportPdfPlate, exportPsd,
   } = useExport({
-    drawLayers, family, liveImages, planAssets: planAssetsOf, pageArt, title, exportBase, render,
+    drawLayers, family, liveImages, planAssets: planAssetsOf, pageArt, title, exportBase,
     // A cancelled pair's warning offers Export again. It runs the menu's own
     // Export … As… command, so the label as it is now applies, and so does the
     // gate: no second export while one runs, and a blocked label shows the
@@ -1001,27 +1319,57 @@ export const DocumentEditor = memo(function DocumentEditor({
   // The render source for BOTH views, assembled off the asset inputs alone
   // (useRenderSource.ts): what the preview draws with, and the font metrics
   // and plan assets the hit boxes and the die check measure with.
-  const { canvasAssets, canvasSource, previewReady, assetsFailed } = useRenderSource({
-    active, family, fontOverrides, liveImages, texture, mask,
+  const { canvasAssets, canvasSource: originalSource, previewReady, assetsFailed } = useRenderSource({
+    active, keepSource, family, fontOverrides, liveImages, texture, mask,
     bgOn: pageOn("background"), maskOn: pageOn("mask"), guides, editSession,
     pageArt, planAssets: planAssetsOf, assetError,
   });
-
-  /** The doc before the in-flight canvas drag or resize opened its undo
-   *  step; null until a move actually patches something (a first move that
-   *  snapped to zero opens nothing, so the next can't fold into the edit
-   *  before it — #74). Every move is applied to this base, not to the last
-   *  move's result, so an axis whose delta is back at 0 returns to where the
-   *  drag began (#164). Escape undoes only a step that exists. */
-  const gestureBase = useRef<Doc | null>(null);
-  const gesturePatch = (entries: [string, DeepPartial<Layer>][]) => {
-    const real = entries.filter(([, p]) => Object.keys(p).length);
-    const opened = gestureBase.current;
-    if (!opened && !real.length) return;
-    if (edit((d) => patchLayers(opened ?? d, real), !!opened)) gestureBase.current ??= doc;
+  const proofProfile = render.cmykPdf ? render.printerProfile : undefined;
+  const proof = useSoftProof(originalSource, active, proofProfile);
+  const preparationReady = bootReady && previewReady && !!proof.canvasSource
+    && !fileToOpen && !blocked && !assetsFailed && !renderError && !exportBusy
+    && !editSession && !transforming && !panning && !settingsOpen && !covered
+    && !missingMaster && !pendingSave;
+  const { CanView, intent, prepare, cancel: cancelPreparation } =
+    useCanView(active, active && viewMode !== "2d" ? canSceneMode : null, preparationReady, setRenderError);
+  const opening = useOpeningFrame(active && viewMode !== "2d", active ? proof.canvasSource : null, drawLayers, render.bleedIn);
+  const preparationRevision = useMemo(() => ({ doc, source: proof.canvasSource, render }),
+    [doc, proof.canvasSource, render]);
+  const stopIdlePreparation = useAdaptivePreviewPreparation({
+    active, ready: preparationReady,
+    mode: viewMode === "2d" ? null : canSceneMode,
+    revision: preparationRevision, prepare, cancel: cancelPreparation,
+  });
+  const prepareView = (mode: NonNullable<CanViewProps["mode"]>) => {
+    stopIdlePreparation();
+    prepare(mode);
   };
+
+  /** The in-flight canvas drag or resize; null until its first move. `key` is
+   *  its history session, fresh per gesture: the moves fold into one undo step,
+   *  and anything else reaching history mid-gesture (a late image decode, ⌘Z)
+   *  closes that step, so the next move opens another. `written` holds each
+   *  layer's start value for every key a move has written. A move patches the
+   *  LIVE doc, never a copy from the gesture's start, so a change landing
+   *  mid-gesture survives (#689); restating `written` under each patch returns
+   *  an axis whose delta is back at 0 to where the gesture began (#164). */
+  const gestureBase = useRef<{ key: string; written: Map<string, DeepPartial<Layer>> } | null>(null);
+  const gestureCount = useRef(0);
+  const gesturePatch = (moves: [Layer, DeepPartial<Layer>][]) => {
+    const gesture = gestureBase.current ??= { key: `gesture-${++gestureCount.current}`, written: new Map() };
+    const entries = moves.map(([layer, p]): [string, DeepPartial<Layer>] => {
+      const start = Object.fromEntries(Object.keys(p).map((k) => [k, layer[k as keyof Layer]]));
+      const written = { ...start, ...gesture.written.get(layer.id) };
+      gesture.written.set(layer.id, written);
+      return [layer.id, { ...written, ...p }];
+    }).filter(([, p]) => Object.keys(p).length);
+    // A first move that snapped to zero opens no step (#74).
+    if (entries.length) edit((d) => patchLayers(d, entries), gesture.key);
+  };
+  /** Escape: undo the gesture's step, but only while it is the latest one.
+   *  After ⌘Z or an outside edit the top step belongs to something else. */
   const cancelGesture = () => {
-    if (gestureBase.current) mutating(undo)();
+    if (gestureBase.current && ownsStep(gestureBase.current.key)) mutating(undo)();
     gestureBase.current = null;
   };
 
@@ -1032,19 +1380,41 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  `gestureBase`). Horizontal snapping to the master's guides is moveBy's.
    *  When the grabbed layer is selected, every selected unlocked layer moves
    *  with it. */
+  /** The draw layers with each QR held at its last settled value, so typing
+   *  into a QR-fed field doesn't re-encode the QR per keystroke (#722). The
+   *  2D preview, the boxes below and the die check plan from these. */
+  const settledLayers = useSettledQr(drawLayers);
+  // Include disabled layers when measuring a binding or releasing an anchor.
+  const rowBoxes = () => canvasAssets
+    ? layerBoxes(rows.map((r) => r.layer), canvasAssets.m, canvasAssets.planAssets)
+    : undefined;
+  const anchors = useGuideAnchors({
+    active: active && viewMode === "2d" && !settingsOpen && !covered,
+    layer: inspected?.layer, selected, rows, layers: settledLayers, guides, shift: BLEED_SHIFT,
+    // Each guide choice, move or removal is a distinct undo step, even
+    // when it immediately follows another edit; only a held arrow key's
+    // repeats fold into the step its first press opened.
+    shared, patchMany: (entries, held = false) => patchMany(entries, held), rowBoxes, waitForBoxes,
+  });
+  const { previewLayers, picker } = anchors;
   /** Every layer's resolved box for the current draw list — one full place
-   *  pass, wanted only at gesture starts and unbinds, never per move. */
-  const boxesNow = (layers: Layer[] = drawLayers) =>
-    canvasAssets ? layerBoxes(layers, canvasAssets.m, canvasAssets.planAssets) : undefined;
-  /** The same over every listed row (disabled layers included) — what the
-   *  inspector's bind/unbind actions want. */
-  const rowBoxes = () => boxesNow(rows.map((r) => r.layer));
+   *  pass per draw-list change, shared so a gesture's moves pay for none.
+   *  Positions are live; only a QR's payload lags (useSettledQr). */
+  const drawBoxes = useMemo(() => canvasAssets
+    ? layerBoxes(previewLayers, canvasAssets.m, canvasAssets.planAssets)
+    : undefined, [canvasAssets, previewLayers]);
   /** Layers drawn past the die (#607): dotted in Layers like an invalid value,
    *  with a line in the inspector, but they do NOT block export. */
-  const pastDie = useMemo(() => canvasAssets
-    ? outsideGuides(layerBoxes(drawLayers, canvasAssets.m, canvasAssets.planAssets),
-      guideLines({ physical: master.physical, guides: { left: null, center: null, right: null, top: null, bottom: null } }))
-    : new Set<string>(), [canvasAssets, drawLayers, master.physical]);
+  const pastDie = useMemo(() => {
+    // A guide preview moves only the drawing; the warning describes the
+    // document, so it measures the committed layers while one is showing.
+    const boxes = previewLayers === settledLayers ? drawBoxes
+      : canvasAssets && layerBoxes(settledLayers, canvasAssets.m, canvasAssets.planAssets);
+    return boxes
+      ? outsideGuides(boxes,
+        guideLines({ physical: master.physical, guides: { left: null, center: null, right: null, top: null, bottom: null } }))
+      : new Set<string>();
+  }, [drawBoxes, previewLayers, settledLayers, canvasAssets, master.physical]);
   // Keyed on the ids, not the Set: pastDie is rebuilt on every keystroke, and a
   // new Map each time would re-render the memoized LayerList per key (#605).
   const pastDieKey = [...pastDie].join("\0");
@@ -1065,9 +1435,9 @@ export const DocumentEditor = memo(function DocumentEditor({
     const wholePage = { x: { min: -BLEED_SHIFT, max: PAGE.h - BLEED_SHIFT }, y: { min: -BLEED_SHIFT, max: PAGE.w - BLEED_SHIFT } };
     const lines: { x: SnapTarget[]; y: SnapTarget[] } = {
       x: [guides.left, guides.center, guides.right].map((at) => ({ at, ...wholePage.x, guide: true })),
-      y: [guides.top, guides.bottom].map((at) => ({ at, ...wholePage.y, guide: true })),
+      y: [guides.top, (guides.top + guides.bottom) / 2, guides.bottom].map((at) => ({ at, ...wholePage.y, guide: true })),
     };
-    for (const g of manualGuides) {
+    for (const g of anchors.manual) {
       if (g.id === skipGuide) continue;
       lines[g.axis].push({ at: g.point - BLEED_SHIFT, ...wholePage[g.axis], guide: true });
     }
@@ -1120,17 +1490,16 @@ export const DocumentEditor = memo(function DocumentEditor({
   const onDrag = (id: string, dx: number, dy: number, first: boolean): SnapLines => {
     if (first) gestureBase.current = null;
     if (first || dragBase.current?.id !== id) {
-      const boxes = boxesNow();
-      if (!boxes) return { x: null, y: null, dx, dy };
+      if (!drawBoxes) return { x: null, y: null, dx, dy };
       const ids = new Set(gestureIds(selected, id));
       const bases = drawLayers.filter((l) => ids.has(l.id) && !l.locked)
-        .map((layer) => ({ layer, w: boxes.get(layer.id)?.w ?? 0 }));
+        .map((layer) => ({ layer, w: drawBoxes.get(layer.id)?.w ?? 0 }));
       if (!bases.length) return { x: null, y: null, dx, dy };
       // The selection's own box, in the guides' space: layerBoxes measures in
       // page space, which BLEED_SHIFT offsets from the coordinates layer.x and
       // the guides are written in.
       const span = bases.reduce((acc, { layer }) => {
-        const box = boxes.get(layer.id);
+        const box = drawBoxes.get(layer.id);
         const left = (box?.x ?? layer.x) - BLEED_SHIFT;
         const top = (box?.y ?? 0) - BLEED_SHIFT;
         return {
@@ -1138,7 +1507,7 @@ export const DocumentEditor = memo(function DocumentEditor({
           y: Math.min(acc.y, top), bottom: Math.max(acc.bottom, top + (box?.h ?? 0)),
         };
       }, { x: Infinity, right: -Infinity, y: Infinity, bottom: -Infinity });
-        const lines = snapTargets(ids, boxes);
+        const lines = snapTargets(ids, drawBoxes);
       dragBase.current = {
         id, bases, lines,
         bounds: { x: span.x, w: span.right - span.x, y: span.y, h: span.bottom - span.y },
@@ -1155,7 +1524,7 @@ export const DocumentEditor = memo(function DocumentEditor({
     const sx = snapDelta({ min: bounds.x, size: bounds.w }, dx, lines.x, SNAP_PT);
     const sy = snapDelta({ min: bounds.y, size: bounds.h }, dy, lines.y, SNAP_PT);
     const entries = dragBase.current.bases
-      .map(({ layer }): [string, DeepPartial<Layer>] => [layer.id, moveBy(layer, sx.delta, sy.delta, moving)]);
+      .map(({ layer }): [Layer, DeepPartial<Layer>] => [layer, moveBy(layer, sx.delta, sy.delta, moving)]);
     gesturePatch(entries);
     // The indicator spans the moved selection AND whatever it lined up with.
     const top = bounds.y + sy.delta;
@@ -1171,9 +1540,11 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  edges and middle — so "line this guide up with that logo" is a drag, not
    *  arithmetic. Rulers speaks page space; the lines are in guide space. */
   const snapGuidePoint = (axis: GuideAxis, point: number, id?: number) => {
-    const boxes = boxesNow();
-    if (!boxes) return point;
-    const line = nearestLine(point - BLEED_SHIFT, snapTargets(new Set(), boxes, id)[axis], SNAP_PT);
+    if (!drawBoxes) return point;
+    // A guide should not snap back to a layer that will move with it.
+    const owners = id === undefined ? undefined : anchors.attached.get(id)?.layers;
+    const skip = new Set(owners?.map((l) => l.id));
+    const line = nearestLine(point - BLEED_SHIFT, snapTargets(skip, drawBoxes, id)[axis], SNAP_PT);
     return line ? line.at + BLEED_SHIFT : point;
   };
 
@@ -1204,11 +1575,10 @@ export const DocumentEditor = memo(function DocumentEditor({
   ): SnapLines => {
     if (first) {
       gestureBase.current = null;
-      const boxes = boxesNow();
       const layer = drawLayers.find((l) => l.id === id);
-      const box = boxes?.get(id);
-      resizeBase.current = layer && box && boxes
-        ? { layer, box, lines: snapTargets(new Set([id]), boxes) } : null;
+      const box = drawBoxes?.get(id);
+      resizeBase.current = layer && box && drawBoxes
+        ? { layer, box, lines: snapTargets(new Set([id]), drawBoxes) } : null;
     }
     const base = resizeBase.current;
     if (!base) return { x: null, y: null, dx, dy };
@@ -1222,13 +1592,13 @@ export const DocumentEditor = memo(function DocumentEditor({
     const sy = handle.hy === 0 ? { delta: dy, line: null }
       : snapDelta({ min: edgeY, size: 0 }, dy, base.lines.y, SNAP_PT);
     const p = resizeBy(base.layer, base.box, handle, sx.delta, sy.delta, uniform);
-    gesturePatch([[id, p]]);
+    gesturePatch([[base.layer, p]]);
     // The indicator spans the resized box and whatever the grabbed edge lined
-    // up with. `patch` is a state update, so boxesNow() here still measures
-    // the PREVIOUS frame's layers — the segment's cross-axis extent trails the
+    // up with. `patch` is a state update, so drawBoxes here still holds the
+    // PREVIOUS frame's layers — the segment's cross-axis extent trails the
     // pointer by one move, which is invisible at pointer rates and is not
     // worth re-planning the scene for.
-    const now = boxesNow()?.get(id) ?? base.box;
+    const now = drawBoxes?.get(id) ?? base.box;
     const top = now.y - BLEED_SHIFT;
     const left = now.x - BLEED_SHIFT;
     return {
@@ -1247,7 +1617,7 @@ export const DocumentEditor = memo(function DocumentEditor({
 
   /** The assets this tab holds right now, read by the unmount cleanup: a
    *  closed tab releases their thumbnails, or each one pins its file's bytes
-   *  for the rest of the session (#85). useExport releases its export URLs.
+   *  for the rest of the session (#85).
    *  `alive` goes false with it, so a decode that lands after the tab closed
    *  commits nothing: React 19 still runs a setState updater on an unmounted
    *  component, and the updater is where the thumbnail is minted (#432). */
@@ -1268,6 +1638,12 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  them only through saveTargetFor (#78). */
   const masterFileHandle = useRef<MasterSaveTarget<FileSystemFileHandle> | null>(null);
   const masterFilePath = useRef<MasterSaveTarget<string> | null>(null);
+  const masterBaseline = useFileBaseline();
+  /** Bind Save Master to a desktop file (or to none), starting its baseline. */
+  const bindMasterPath = (id: string, path?: string | null) => {
+    masterFilePath.current = path ? { id, target: path } : null;
+    masterBaseline.record(path ?? null);
+  };
   const masterInput = useRef<HTMLInputElement>(null);
 
   /** Full-document replacement for Open: swap the whole Doc in (resetting
@@ -1280,8 +1656,7 @@ export const DocumentEditor = memo(function DocumentEditor({
     forgetExportPaths();
     pristineMaster.current = next.master;
     masterFileHandle.current = null;
-    const bound = isTauri() ? masterPath ?? masterIndex()[next.master.id]?.path : undefined;
-    masterFilePath.current = bound ? { id: next.master.id, target: bound } : null;
+    bindMasterPath(next.master.id, isTauri() ? masterPath ?? masterIndex()[next.master.id]?.path : undefined);
     clearSelection();
     swapLoaded(setTexture, null);
     swapLoaded(setMask, null);
@@ -1291,20 +1666,25 @@ export const DocumentEditor = memo(function DocumentEditor({
     });
   }
 
-  /** This document as .label bytes: the v3 label plus its embedded art —
-   *  what Save writes and what a crash-recovery snapshot keeps. The hint names
-   *  this tab's own master file: another tab may have opened a different file
-   *  with the same id since (#405). Saved to `labelPath`, it is written
-   *  relative to that label, so a shared .label carries no absolute path
-   *  (#428); a snapshot (no labelPath) stays on this machine and keeps it. */
-  const packProject = (labelPath?: string) => {
-    const masterHint = labelRelativeHint(
-      saveTargetFor(masterFilePath.current, master.id) ?? masterIndex()[master.id]?.path, labelPath);
-    return packLabel({ ...label, masterHint }, {
-      texture: slotAsset(texture), mask: slotAsset(mask),
-      customImages: imageBundle(customImages, Object.keys(liveImages)),
-    });
-  };
+  /** This document's label with its master hint. The hint names this tab's
+   *  own master file: another tab may have opened a different file with the
+   *  same id since (#405). Saved to `labelPath`, it is written relative to that
+   *  label, so a shared .label carries no absolute path (#428); a snapshot (no
+   *  labelPath) stays on this machine and keeps it. */
+  const hintedLabel = (labelPath?: string) => ({
+    ...label,
+    masterHint: labelRelativeHint(
+      saveTargetFor(masterFilePath.current, master.id) ?? masterIndex()[master.id]?.path, labelPath),
+  });
+  /** This document as .label bytes: the v3 label plus its embedded art and
+   *  the imported fonts its layers name (a font no layer uses any more is
+   *  left out) — what Save writes and what a crash-recovery snapshot stores
+   *  as its art. */
+  const packProject = (labelPath?: string) => packLabel(hintedLabel(labelPath), {
+    texture: slotAsset(texture), mask: slotAsset(mask),
+    customImages: imageBundle(customImages, Object.keys(liveImages)),
+    fonts: importedFontBundle(referencedFontIds(master, label)),
+  });
 
   /** What a completed Save means here: the document reads saved unless it
    *  changed during the write. */
@@ -1319,8 +1699,8 @@ export const DocumentEditor = memo(function DocumentEditor({
     // The close-tab caller must not close over edits made during this write.
     return unchanged;
   };
-  const { filePath, bindPath, bindHandle, forgetProjectFile, saveProject, boundModifiedAt } = useProjectSave({
-    pack: packProject, exportBase, onSaved: onProjectSaved, onError: reportSaveError, startSaveBatch, saveBytes,
+  const { filePath, bindPath, bindHandle, forgetProjectFile, saveProject, boundModifiedAt, boundHandle } = useProjectSave({
+    pack: packProject, exportBase, onSaved: onProjectSaved, onError: reportSaveError,
   });
   // masterUnsaved is templateMoved, NOT the Save Master `masterDirty` above:
   // label overrides ride in the .label, so ⌘S already saves them.
@@ -1329,6 +1709,7 @@ export const DocumentEditor = memo(function DocumentEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [title, dirty, edited, templateMoved, filePath]);
   saveSlot.current = () => saveProject();
+  if (fileHandleSlot) fileHandleSlot.current = boundHandle;
   if (masterSaveSlot) masterSaveSlot.current = () => new Promise<boolean>((done) => {
     settleReview(false);
     reviewDone.current = done;
@@ -1346,30 +1727,45 @@ export const DocumentEditor = memo(function DocumentEditor({
   useEffect(() => () => settleReview(false), []);
 
   // Crash recovery (#394): while this tab holds unsaved work, keep a packed
-  // .label of it a moment after each change; drop it once the work is saved.
+  // label of it, and any unsaved master, a moment after each change; drop it
+  // once the work is saved. The art is packed apart, only when it changes
+  // (recovery.ts): an edit keeps these objects, so typing never re-zips it.
   // Never dropped on unmount — a render crash unmounts too, and that is the
   // snapshot the next launch must find. The shell drops it on a tab close.
   const hasUnsaved = unsaved({ dirty, edited, masterUnsaved: templateMoved });
+  /** The imported fonts the art packs, as one string: the snapshot repacks its
+   *  art when this changes, like when an image does. */
+  const usedFonts = useMemo(() => [...referencedFontIds(master, label)].sort().join(","), [master, label]);
   useEffect(() => {
     if (!recoveryKey) return;
     if (!hasUnsaved) { void dropRecovery(recoveryKey); return; }
+    const armedAt = discardCount();
     const timer = setTimeout(() => {
+      if (discardCount() !== armedAt) return; // Discard All landed while this was armed (#697)
       let bytes: Uint8Array;
-      try { bytes = packProject(); } catch { return; } // over the size caps: nothing Save could write either
+      let edits: RecoveredMaster | undefined;
+      try {
+        bytes = packLabel(hintedLabel(), {});
+        // A master carries the fonts its layers name: unpackMaster refuses it without them.
+        const withFonts = (m: Master) => packMaster(m, { fonts: importedFontBundle(masterFontIds(m)) });
+        if (templateMoved) edits = { edited: withFonts(master), base: withFonts(pristineMaster.current) };
+      } catch { return; } // over the size caps: nothing Save could write either
       void keepRecovery(recoveryKey, {
         name: exportBase + LABEL_EXT, bytes, savedAt: Date.now(),
         filePath: filePath ?? undefined, fileModifiedAt: filePath ? boundModifiedAt() : undefined,
-      });
+        master: edits,
+      }, { ids: [texture, mask, liveImages, usedFonts], pack: packProject });
     }, 2000);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the snapshot reads this render's doc/assets
-  }, [hasUnsaved, doc, texture, mask, customImages, recoveryKey, filePath]);
+  }, [hasUnsaved, templateMoved, doc, texture, mask, customImages, recoveryKey, filePath]);
 
   /** The template assets a Save Master captures: the loaded texture/mask
    *  (the art being authored IS the template art) plus the bytes of every
    *  image asset the master names — its layers and every variant entry,
    *  including a variant's `{ asset }` patch on an existing layer
-   *  (masterAssetIds). Label-only values stay label deltas. `m` is the
+   *  (masterAssetIds), and the imported fonts it names (masterFontIds).
+   *  Label-only values stay label deltas. `m` is the
    *  master being WRITTEN (promotions applied), so a promoted image value's
    *  bytes ride along instead of leaving the file naming an asset it lacks.
    *  `missing` counts ids the store has no bytes for (a label whose zip lacked
@@ -1377,7 +1773,10 @@ export const DocumentEditor = memo(function DocumentEditor({
   function masterAssetBundle(m: Master): { assets: MasterAssets; missing: number } {
     const ids = [...masterAssetIds(m)];
     return {
-      assets: { texture: slotAsset(texture), mask: slotAsset(mask), customImages: imageBundle(customImages, ids) },
+      assets: {
+        texture: slotAsset(texture), mask: slotAsset(mask), customImages: imageBundle(customImages, ids),
+        fonts: importedFontBundle(masterFontIds(m)),
+      },
       missing: ids.filter((id) => !customImages[id]).length,
     };
   }
@@ -1392,7 +1791,7 @@ export const DocumentEditor = memo(function DocumentEditor({
     const report = (saved: boolean) => {
       if (waiting && waiting === reviewDone.current) setReviewEnded(saved);
     };
-    void saveMaster(as, promote).then(report, (err: unknown) => { report(false); throw err; });
+    void saveMasterInTurn(as, promote).then(report, (err: unknown) => { report(false); throw err; });
   }
 
   /** File → Save Master… / Save Master As…, the picker's button and the
@@ -1417,14 +1816,23 @@ export const DocumentEditor = memo(function DocumentEditor({
    *
    *  packMaster goes through the same three-way platform save path as
    *  saveProject, then registers the file in the library index and moves the
-   *  master-dirty baseline. */
+   *  master-dirty baseline. Called through saveMasterInTurn, so writes can't
+   *  finish out of order. */
   async function saveMaster(as = false, promote: readonly MasterChange[] = []): Promise<boolean> {
+    // Another tab's Save Master may have moved the file: nothing pushes that
+    // into this tab's copy, so writing it blind would erase those edits (#682).
+    const boundPath = as ? null : saveTargetFor(masterFilePath.current, master.id);
+    if (boundPath) {
+      const choice = await confirmOverwrite(boundPath, masterBaseline.at());
+      if (choice === "cancel") return false;
+      as = choice === "save-as";
+    }
     // A promotion re-validates through parseMaster; surface a rejection as an
     // error toast like the write failures below instead of an unhandled
-    // rejection from the `void saveMaster(...)` caller (#92).
+    // rejection from the `void saveMasterInTurn(...)` caller (#92).
     let promoted: ReturnType<typeof applyPromotions>;
     try {
-      promoted = applyPromotions(master, label, promote, version ?? undefined);
+      promoted = applyPromotions(master, label, promote, version ?? undefined, new Set(importedFamilies().keys()));
     } catch (err) {
       reportLoadError(t("Could not save master: {{error}}", { error: errMsg(err) }));
       return false;
@@ -1463,21 +1871,27 @@ export const DocumentEditor = memo(function DocumentEditor({
     const commit = async (m: Master, where: string, ours: boolean, bytes?: Uint8Array) => {
       if (ours) edit((d) => {
         if (d.master.id !== master.id) return d;
-        const rebased = d.master === master ? m : promote.reduce((acc, c) => {
-          try { return applyPromotions(acc, label, [c], version ?? undefined).master; } catch { return acc; }
-        }, d.master);
+        let rebased = m;
+        if (d.master !== master) {
+          const target = version === null ? undefined : d.master.variants.find((v) => v.id === version);
+          const surviving = promote.filter((c) =>
+            (version === null || target) && (d.master.layers.some((l) => l.id === c.layerId)
+              || target && Object.hasOwn(target.layers, c.layerId)));
+          rebased = applyPromotions(d.master, label, surviving, version ?? undefined, new Set(importedFamilies().keys())).master;
+        }
         const liveMaster = as ? { ...rebased, id: m.id, name: m.name } : rebased;
         // Keep newer label edits, including a newly changed promoted field.
         // Redundant overrides can be promoted again on the next master save.
         return { master: liveMaster, label: adoptMaster(d.label === label ? promoted.label : pinPromoted(d.label, promote), liveMaster) };
-      });
+      }, false); // the write ends whenever it ends: never fold into a nearby edit (#702)
+      const baseline = pristineMaster.current;
       await rememberMaster(m, where, bytes);
       refreshLibrary();
-      if (ours) pristineMaster.current = m;
+      // An Open Master during that await set its own baseline: it stays (#696).
+      if (ours && pristineMaster.current === baseline) pristineMaster.current = m;
       repaintMasterDirty((n) => n + 1);
     };
     try {
-      startSaveBatch();
       const path = as ? null : saveTargetFor(masterFilePath.current, master.id);
       const handle = as ? null : saveTargetFor(masterFileHandle.current, master.id);
       const saved = await saveThrough((name) => packMaster(titled(name), assets), {
@@ -1486,7 +1900,7 @@ export const DocumentEditor = memo(function DocumentEditor({
       }, saveBytes);
       if (!saved) return false;
       const ours = docRef.current.master.id === master.id;
-      if (ours && saved.target && "path" in saved.target) masterFilePath.current = { id: forked.id, target: saved.target.path };
+      if (ours && saved.target && "path" in saved.target) bindMasterPath(forked.id, saved.target.path);
       else if (ours && saved.target && "handle" in saved.target) masterFileHandle.current = { id: forked.id, target: saved.target.handle };
       await commit(titled(saved.name), saved.name, ours, saved.bytes);
       if (ours) {
@@ -1502,6 +1916,8 @@ export const DocumentEditor = memo(function DocumentEditor({
       return false;
     }
   }
+
+  const saveMasterInTurn = useSaveTurns(saveMaster);
 
   /** Parse a candidate .master file (ZIP or legacy JSON; a v1 file is
    *  refused), reporting a clear error and leaving the document untouched
@@ -1521,12 +1937,16 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  again as they commit, so an id filled meanwhile mints no thumbnail).
    *  Slots are read from savedAssetsRef, not this render's state: a switch
    *  adopts only after its awaits (the library write), so art dropped in
-   *  that window must still win (#516). */
+   *  that window must still win (#516). Texture and mask are checked again
+   *  as they commit too, and a newer adopt or open drops them, so they land
+   *  only on the master that asked (#687). A late image needs no such check:
+   *  it lands under its own id, which only a master naming that id reads. */
   async function adoptMasterAssets(a: MasterAssets): Promise<void> {
     const { texture, mask, customImages } = savedAssetsRef.current;
+    const current = newestRun("adopt");
     await Promise.all([
-      !texture && a.texture ? onTexture(assetToFile(a.texture)) : null,
-      !mask && a.mask ? onMask(assetToFile(a.mask)) : null,
+      !texture && a.texture ? onTexture(assetToFile(a.texture), current, fillEmpty(setTexture)) : null,
+      !mask && a.mask ? onMask(assetToFile(a.mask), current, fillEmpty(setMask)) : null,
       (async () => {
         const missing = Object.entries(a.customImages ?? {}).filter(([id]) => !customImages[id]);
         if (!missing.length) return;
@@ -1554,7 +1974,7 @@ export const DocumentEditor = memo(function DocumentEditor({
     const { label: next, dropped } = rebindLabel(current, from, target);
     const switched: Doc = { master: target, label: next };
     markDirty();
-    setDoc(switched);
+    setDoc(switched, false); // async callers: never fold into a nearby edit (#702)
     if (clean) { pristineMaster.current = target; repaintMasterDirty((n) => n + 1); }
     clearSelection();
     // The texture and mask survive a master switch, and so do their load errors.
@@ -1581,13 +2001,14 @@ export const DocumentEditor = memo(function DocumentEditor({
   ) {
     const r = tryParseMaster(bytes);
     if (!r) return;
+    await registerImportedFonts(r.assets.fonts); // before the switch renders with them
     await rememberMaster(r.master, name, bytes);
     refreshLibrary();
     commitRebind(r.master);
     // Bind Save Master only once the doc is on this master (#81).
     const id = r.master.id;
     masterFileHandle.current = src.handle ? { id, target: src.handle } : null;
-    masterFilePath.current = src.path ? { id, target: src.path } : null;
+    bindMasterPath(id, src.path);
     await adoptMasterAssets(r.assets);
   }
 
@@ -1595,11 +2016,12 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  already in the master cache (the picker resolved them from disk or the
    *  cache), so only the index / last-applied record needs touching. */
   async function pickLibraryMaster(target: Master, assets: MasterAssets) {
+    await registerImportedFonts(assets.fonts); // before the switch renders with them
     const path = masterIndex()[target.id]?.path ?? "";
     await rememberMaster(target, path);
     refreshLibrary();
     masterFileHandle.current = null;
-    masterFilePath.current = isTauri() && path ? { id: target.id, target: path } : null;
+    bindMasterPath(target.id, isTauri() ? path : null);
     commitRebind(target);
     await adoptMasterAssets(assets);
   }
@@ -1654,7 +2076,7 @@ export const DocumentEditor = memo(function DocumentEditor({
       if ("path" in target) await openMasterBytes(await readNativeFile(target.path), target.path, target);
       else {
         const file = await target.handle.getFile();
-        await openMasterBytes(new Uint8Array(await file.arrayBuffer()), file.name, target);
+        await openMasterBytes(await readArchiveFile(file), file.name, target);
       }
     } catch (err) {
       if (!isAbort(err)) reportLoadError(t("Could not open master: {{error}}", { error: errMsg(err) }));
@@ -1686,12 +2108,14 @@ export const DocumentEditor = memo(function DocumentEditor({
         if (!untouched) return;
         const nextMaster = structureOnlyMaster(r.master);
         if (!masterDiff(current.master, nextMaster)) return;
+        await registerImportedFonts(r.assets.fonts);
+        if (claimed() || editedRef.current) return;
         restoringRef.current = true;
         try {
           resetDocument({ master: nextMaster, label: newLabel(nextMaster) });
           // Untitled restore is not an Open/Save of this document — do not
           // bind Save Master to the last file's path or a restart overwrites it.
-          masterFilePath.current = null;
+          bindMasterPath(nextMaster.id, null);
         } finally {
           restoringRef.current = false;
         }
@@ -1704,6 +2128,8 @@ export const DocumentEditor = memo(function DocumentEditor({
         setDirty(true);
       } catch (err) {
         if (!claimed()) reportLoadError(t("Could not restore master: {{error}}", { error: errMsg(err) }));
+      } finally {
+        if (!cancelled) setBootReady(true);
       }
     });
     return () => { cancelled = true; };
@@ -1734,7 +2160,8 @@ export const DocumentEditor = memo(function DocumentEditor({
     // same id (#405). That file is its own trust root (hintTrusted).
     if (choice === "current") {
       const own = saveTargetFor(masterFilePath.current, current.id) ?? undefined;
-      return (await resolveMasterById(current.id, own, own)) ?? { master: current, assets: {} };
+      return (await resolveMasterById(current.id, own, own))
+        ?? { master: current, assets: { fonts: importedFontBundle(masterFontIds(current)) } };
     }
     if (choice !== "locate") return null;
     // Failures are reported here, never thrown: openWithRetry would swallow
@@ -1748,7 +2175,7 @@ export const DocumentEditor = memo(function DocumentEditor({
         [bytes, path] = [await readNativeFile(target.path), target.path];
       } else {
         const file = await target.handle.getFile();
-        [bytes, path] = [new Uint8Array(await file.arrayBuffer()), ""];
+        [bytes, path] = [await readArchiveFile(file), ""];
       }
     } catch (err) {
       if (!isAbort(err)) reportLoadError(t("Could not open master: {{error}}", { error: errMsg(err) }));
@@ -1763,12 +2190,20 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  first read of a freshly saved, cloud-synced, or large just-downloaded
    *  file can fail while the OS materializes the bytes. */
   async function openWithRetry(getFile: () => Promise<LabelSource>): Promise<boolean> {
+    const start = docRef.current;
+    const assets = savedAssetsRef.current;
+    // Changing a layer image edits its asset id in the document. The image
+    // store alone can also change as the boot restore finishes decoding.
+    const unchanged = () => docRef.current === start
+      && savedAssetsRef.current.texture === assets.texture
+      && savedAssetsRef.current.mask === assets.mask
+      && !(activeRef.current && document.activeElement?.matches("[data-draft]"));
     const delays = [0, 300, 1200];
     for (let i = 0; i < delays.length; i++) {
       if (delays[i]) await new Promise((r) => setTimeout(r, delays[i]));
       const quiet = i < delays.length - 1;
       try {
-        const r = await openProject(await getFile(), { quiet });
+        const r = await openProject(await getFile(), { quiet, unchanged });
         if (r !== false) return r === true; // "cancelled": the operator said no — don't ask again
       } catch (err) {
         if (!quiet) reportOpenError(err);
@@ -1781,9 +2216,11 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  — v3 label.json direct, v2 through convertLabelV2 against the resolved
    *  master, a v1 config.json through convertConfigV1), then feed each
    *  embedded image through the exact handler a manual drop uses. */
-  async function openProject(f: LabelSource, opts?: { quiet?: boolean }): Promise<boolean | "cancelled"> {
+  async function openProject(f: LabelSource, opts: { quiet: boolean; unchanged: () => boolean }): Promise<boolean | "cancelled"> {
     try {
       const unpacked = unpackLabel(f.bytes);
+      const recoveredEdited = f.master && unpackMaster(f.master.edited);
+      const recovered = f.master && { edited: recoveredEdited!.master, base: unpackMaster(f.master.base).master };
       let notes: string[] = [];
       let masterAssets: MasterAssets = {};
       let masterPath: string | undefined;
@@ -1812,17 +2249,28 @@ export const DocumentEditor = memo(function DocumentEditor({
         const cfg = parseConfigFile(unpacked.legacy);
         const r = convertConfigV1(cfg, legacyCollabEnabled(unpacked.legacy), current);
         notes = r.warnings;
-        masterAssets = { customImages: imageBundle(customImages, masterAssetIds(current)) };
+        // From the ref: this open's render can predate a boot restore's images (#706).
+        masterAssets = {
+          customImages: imageBundle(savedAssetsRef.current.customImages, masterAssetIds(current)),
+          fonts: importedFontBundle(masterFontIds(current)),
+        };
         masterPath = saveTargetFor(masterFilePath.current, current.id) ?? undefined;
         next = { master: current, label: adoptLegacyCollab(r.label) };
       } else {
         const ref = unpacked.label ?? unpacked.v2!;
         const hint = ref.masterHint;
-        const resolved = await resolveLabelMaster(ref.masterId, hint, f.path)
-          ?? await missingMasterChoice(ref.masterId, hint, f.path);
+        // A recovered master needs no file: one found only supplies the Save
+        // Master target and the template art the label doesn't embed.
+        const resolved = recovered
+          ? { assets: {}, ...await resolveMasterById(ref.masterId, hint, f.path), master: recovered.edited }
+          : await resolveLabelMaster(ref.masterId, hint, f.path)
+            ?? await missingMasterChoice(ref.masterId, hint, f.path);
         refreshLibrary(); // resolving (or the missing-master prompt) can remember or retire library rows
         if (!resolved) return "cancelled";
-        masterAssets = resolved.assets;
+        // A recovered master's fonts come from its snapshot, not the file found.
+        masterAssets = recoveredEdited
+          ? { ...resolved.assets, fonts: { ...resolved.assets.fonts, ...recoveredEdited.assets.fonts } }
+          : resolved.assets;
         masterPath = resolved.path;
         let l: LabelFile;
         // An old label's image scale folds into w/h against this master.
@@ -1861,9 +2309,14 @@ export const DocumentEditor = memo(function DocumentEditor({
       // the list or inspector past the open — so each resolved layer must
       // pass the master's own layer check (an off variant's raw diff rows
       // were checked by parseMaster already).
+      // An imported font may be carried by the label or by its master. Each is
+      // checked against its id and registered here, before the first render
+      // that draws with it; a damaged one refuses the open.
+      const importedFonts = new Set([...Object.keys(unpacked.assets.fonts ?? {}), ...Object.keys(masterAssets.fonts ?? {})]);
+      await Promise.all([registerImportedFonts(masterAssets.fonts), registerImportedFonts(unpacked.assets.fonts)]);
       for (const { layer, variant } of layerRows(next.master, next.label).rows) {
         if (variant && !variant.enabled) continue;
-        try { validateLayer(structuredClone(layer), "label"); }
+        try { validateLayer(structuredClone(layer), "label", importedFonts); }
         catch (err) {
           // validateLayer's message carries the translated master prefix.
           const prefix = translate("Invalid master file: {{message}}", { message: "" });
@@ -1889,7 +2342,17 @@ export const DocumentEditor = memo(function DocumentEditor({
         Promise.all(Object.entries(ci).map(async ([id, a]) => [id, await readPacked(a, readCustomImage)] as const)),
       ]);
       if (!alive.current) return "cancelled"; // the tab closed: no retry
+      // Open leaves the editor live while reading and decoding. Never replace
+      // work done during those awaits, nor clear its history or bind its file.
+      if (!opts.unchanged()) {
+        openCancelled.current = true;
+        notify.warning(translate("Open cancelled because this label changed. Open the file again to retry."),
+          { id: toastId("load-error") });
+        return "cancelled";
+      }
+      docRun.current++;
       resetDocument(next, masterPath);
+      if (recovered) pristineMaster.current = recovered.base; // the edits stay unsaved
       if (tex) swapLoaded(setTexture, tex);
       if (msk) swapLoaded(setMask, msk);
       if (images.length) setCustomImages(() => Object.fromEntries(images.map(([id, mint]) => [id, mint()])));
@@ -1902,7 +2365,7 @@ export const DocumentEditor = memo(function DocumentEditor({
         { id: toastId("label-warning"), description: notes.join(" · ") });
       return true;
     } catch (err) {
-      if (!opts?.quiet) reportLoadError(t("Could not open {{name}}: {{error}}", { name: f.name, error: errMsg(err) }));
+      if (!opts.quiet) reportLoadError(t("Could not open {{name}}: {{error}}", { name: f.name, error: errMsg(err) }));
       return false;
     }
   }
@@ -1915,20 +2378,19 @@ export const DocumentEditor = memo(function DocumentEditor({
     if (!fileToOpen || fileToOpen.seq === openedSeq.current) return;
     openedSeq.current = fileToOpen.seq;
     const mySeq = fileToOpen.seq;
-    const { path, handle, file, recovered, recoveredPath } = fileToOpen;
+    const { path, handle, file, recovered, recoveredPath, recoveredMaster } = fileToOpen;
     openChain.current = openChain.current.then(async () => {
       if (openedSeq.current !== mySeq) return; // a newer open superseded us
       openCancelled.current = false;
       try {
         if (path) {
-          const name = await basename(path);
-          if (await openWithRetry(async () => ({ name, bytes: await readNativeFile(path), path })))
+          if (await openWithRetry(async () => ({ name: await basename(path), bytes: await readNativeFile(path), path })))
             bindPath(path);
         } else if (handle) {
           if (await openWithRetry(async () => fileSource(await handle.getFile())))
             bindHandle(handle);
         } else if (file) {
-          if (await openWithRetry(() => fileSource(file))) {
+          if (await openWithRetry(async () => ({ ...await fileSource(file), master: recoveredMaster }))) {
             forgetProjectFile();
             if (recovered) {
               // Still unsaved work: Save stays live, a close prompts, and the
@@ -1948,7 +2410,7 @@ export const DocumentEditor = memo(function DocumentEditor({
               const rebound = recoveredPath?.rebind ? recoveredPath : undefined;
               if (!recoveryKey || await keepRecovery(recoveryKey, {
                 name: file.name, bytes, savedAt: Date.now(),
-                filePath: rebound?.path, fileModifiedAt: rebound?.modifiedAt,
+                filePath: rebound?.path, fileModifiedAt: rebound?.modifiedAt, master: recoveredMaster,
               }))
                 void dropRecovery(recovered);
             }
@@ -1957,17 +2419,37 @@ export const DocumentEditor = memo(function DocumentEditor({
       } catch (err) {
         reportOpenError(err);
       } finally {
-        onOpenSettled(mySeq, openCancelled.current);
+        setBootReady(true);
+        setOpenSettled({ seq: mySeq, cancelled: openCancelled.current });
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fileToOpen]);
+  // Declared after the onMeta effect, so in a shared commit it runs second:
+  // the queued open keeps claiming the tab until its meta has taken over (#694).
+  useEffect(() => {
+    if (!openSettled) return;
+    onOpenSettled(openSettled.seq, openSettled.cancelled);
+    setOpenSettled(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openSettled]);
 
   /** Every command the app exposes, once. The palette and AppMenu read this
    *  list, while the key listener dispatches off `key`. A ⌘ key here fires
    *  even inside a text field, so never bind one a field needs (A/C/V/X/Z). */
   const twoD = viewMode === "2d";
-  const removable = selected.some((id) => rowById.has(id));
+  // The on-label toolbar or suggestions take the floating inspector's place.
+  const editingLayer = editSession ? rowById.get(editSession)?.layer : undefined;
+  const inlineTools = editingLayer?.kind === "text" && !editingLayer.input;
+  const inspectorHidden = !!picker || (!phone && (transforming || panning || inlineTools));
+  const inspectorBox = useMemo(() => {
+    if (phone || !twoD || !drawBoxes || !selected.length || inspectorHidden) return;
+    const layers = previewLayers.filter((l) => selected.includes(l.id));
+    return selectionBounds(hitBoxesFromLayout(layers, drawBoxes));
+    // hitBoxesFromLayout reads the bleed shift set by setLayoutBleed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phone, twoD, drawBoxes, selected, inspectorHidden, previewLayers, render.bleedIn]);
+  const inspectorPage = useStableCallback(() => previewRef.current?.getPageElement() ?? null);
   /** File → Save Master… and the picker's button: the review writes into the
    *  version the picker names, and both say which. */
   const saveLabel = version === null ? t("Save Master…") : t("Save Variant…");
@@ -1989,14 +2471,14 @@ export const DocumentEditor = memo(function DocumentEditor({
     // They don't wait for the preview: the builds load their own fonts and art.
     // They grey out only while an export runs; on a blocked label they stay
     // enabled and guardExport explains why nothing was built.
-    // Settings → Two-file export decides what ⌘E / ⇧⌘E save: one PDF / PSD
+    // Settings → Export as (Art + mask) decides what ⌘E / ⇧⌘E save: one PDF / PSD
     // with White Ink inside, or the art + mask pairs.
     ...(render.twoFilePdfExport ? [
       { id: "export-both", label: t("Export PDFs"), key: "e", mods: "⌘" as const,
         disabled: exportBusy, run: guardExport(() => void buildFull({ labelPath: filePath }, "pair")) },
       { id: "export-both-as", label: t("Export PDFs As…"),
         disabled: exportBusy, run: guardExport(() => void buildFull({ labelPath: filePath, ask: true }, "pair")) },
-      { id: "export-art", label: t("Export Artwork PDF"),
+      { id: "export-art", label: t("Export Label PDF"),
         disabled: exportBusy, run: guardExport(() => void exportPdfPlate("art", { labelPath: filePath })) },
       { id: "export-mask", label: t("Export Mask PDF"),
         disabled: exportBusy, run: guardExport(() => void exportPdfPlate("mask", { labelPath: filePath })) },
@@ -2014,18 +2496,37 @@ export const DocumentEditor = memo(function DocumentEditor({
       { id: "export-psd-as", label: t("Export PSD As…"),
         disabled: exportBusy, run: guardExport(() => void exportPsd({ labelPath: filePath, ask: true })) },
     ]),
+    { id: "pdf-cmyk", label: t("Use CMYK for PDFs"),
+      run: () => onRenderChange({ ...render, cmykPdf: !render.cmykPdf }) },
     { id: "undo", label: t("Undo"), shortcut: "⌘Z", disabled: !canUndo, run: mutating(undo) },
     { id: "redo", label: t("Redo"), shortcut: "⇧⌘Z", disabled: !canRedo, run: mutating(redo) },
     { id: "variant-new", label: t("New Variant"), run: onNewVariant },
     { id: "layer-add-text", label: t("Add Text Layer"), run: () => onAddLayer("text") },
     { id: "layer-add-image", label: t("Add Image Layer"), run: () => onAddLayer("image") },
+    { id: "layer-add-mask", label: t("Add Mask Layer"), run: () => onAddLayer("mask") },
     { id: "layer-add-barcode", label: t("Add Barcode Layer"), run: () => onAddLayer("barcode") },
     { id: "layer-add-qr", label: t("Add QR Layer"), run: () => onAddLayer("qr") },
+    { id: "layer-rename", label: t("Rename"), key: "r", mods: "⌘",
+      disabled: settingsOpen || selected.length !== 1 || !inspected,
+      run: () => {
+        setSidebarOpen(true);
+        // Let the menu or palette restore focus before opening the name field.
+        requestAnimationFrame(() => { if (activeRef.current) renameSelected.current?.(); });
+      } },
+    { id: "layer-duplicate", label: t("Duplicate Layer"), key: "d", mods: "⌘",
+      disabled: selected.length !== 1 || !inspected || isPage(inspected.layer),
+      run: () => duplicateLayer(selected[0]) },
+    { id: "layer-visibility", label: inspected && !rowDraws(inspected) ? t("Show") : t("Hide"),
+      key: "h", mods: "⇧⌘", disabled: settingsOpen || !inspected,
+      run: () => { if (inspected) patchShared(inspected.layer, { enabled: !rowDraws(inspected) }); } },
+    { id: "layer-lock", label: inspected?.layer.locked ? t("Unlock") : t("Lock"),
+      key: "l", mods: "⇧⌘", disabled: settingsOpen || !inspected || isPage(inspected.layer),
+      run: () => { if (inspected) patchShared(inspected.layer, { locked: !inspected.layer.locked }); } },
     // Delete/Backspace reach this through their own listener (see above),
     // which stands aside in text fields; the shortcut here is display-only.
     { id: "layer-remove", label: t("Remove Layer"), shortcut: "⌫", disabled: !removable,
       run: () => onRemoveLayer(selected[selected.length - 1]) },
-    { id: "settings", label: t("Settings…"), key: ",", mods: "⌘", run: () => setSettingsOpen(true) },
+    { id: "settings", label: t("Settings…"), key: ",", mods: "⌘", run: () => setSettingsOpen((open) => !open) },
     { id: "view-label", label: t("Label"), key: "1", run: () => show2d("art") },
     { id: "view-mask", label: t("Mask"), key: "2", run: () => show2d("mask") },
     { id: "view-rendered", label: t("Rendered"), key: "3", run: () => setViewMode("rendered") },
@@ -2052,6 +2553,7 @@ export const DocumentEditor = memo(function DocumentEditor({
   ];
   /** The check rows' state, for the menus and the palette alike. */
   const checked = {
+    "pdf-cmyk": render.cmykPdf,
     "view-label": view === "label",
     "view-mask": view === "mask",
     "view-can": view === "can",
@@ -2077,6 +2579,14 @@ export const DocumentEditor = memo(function DocumentEditor({
   };
   const commandsRef = useRef(commands);
   commandsRef.current = commands;
+  /** Run command `id` the way its ⌘ key does: commit the focused field's
+   *  held typing, then look the command up again, since the commit can
+   *  change what it acts on and whether it is enabled. */
+  const runAfterDraft = (id: string) => {
+    commitFieldDraft();
+    const cmd = commandsRef.current.find((c) => c.id === id);
+    if (cmd && !cmd.disabled) cmd.run();
+  };
 
   /** The layer a fill field shows: a value the resolver rejected (errors[id])
    *  is shown as STORED, not as the master fallback the resolved layer
@@ -2103,22 +2613,27 @@ export const DocumentEditor = memo(function DocumentEditor({
           onChange={(lines) => setContent(layer, lines, id)}
           uppercase={uppercaseOf(layer)}
           input={layer.input} min={layer.min} max={layer.max} symbology={layer.symbology}
-          suffix={layer.suffix} choices={layer.choices} title={layer.title} />
+          suffix={layer.suffix} choices={layer.choices} title={layer.title}
+          onTabOut={() => tabToLayer(layer.id)} />
       );
     }
     if (layer.kind === "image") {
       if (layer.role === "background") {
         return <FileDrop label={t("Texture")} accept={{ "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"], "image/webp": [".webp"] }}
           fileName={texture?.name} previewUrl={texture?.previewUrl}
-          onFile={(f) => void onTexture(f)} onClear={() => clearLoaded(setTexture)} />;
+          onFile={(f) => void onTexture(f)} onClear={() => clearLoaded("texture", setTexture)} />;
       }
       if (layer.role === "mask") {
         return <FileDrop label={t("Metallic mask")} accept={{ "image/png": [".png"], "image/webp": [".webp"] }}
           fileName={mask?.name} previewUrl={mask?.previewUrl}
-          onFile={(f) => void onMask(f)} onClear={() => clearLoaded(setMask)} />;
+          onFile={(f) => void onMask(f)} onClear={() => clearLoaded("mask", setMask)} />;
       }
       const file = customImages[layer.asset];
-      return <FileDrop label={t("Image")} accept={{ "image/svg+xml": [".svg"], "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"] }}
+      const printMask = layer.role === "printMask";
+      return <FileDrop label={printMask ? t("Mask") : t("Image")} accept={{
+        "image/svg+xml": [".svg"], "image/png": [".png"],
+        ...(printMask ? { "image/webp": [".webp"] } : { "image/jpeg": [".jpg", ".jpeg"] }),
+      }}
         fileName={file?.name} previewUrl={file?.previewUrl}
         onFile={(f) => onLayerImage(layer, f).then(imageError.clear, (err) => imageError.set(t("Could not load image: {{error}}", { error: errMsg(err) })))}
         // In history (the well names ⌘Z): returns no undo of its own. Its own
@@ -2169,7 +2684,9 @@ export const DocumentEditor = memo(function DocumentEditor({
           <div className="flex items-center gap-1.5">
             <span className="text-[11px] text-muted-foreground">{t("followed by")}</span>
             <Select items={sources} value={src || "none"} onValueChange={(v) => write(link.prefix, v === "none" ? "" : (v ?? ""), false)}>
+              {/* Tab from the link box reaches this picker; Tab from here moves on. */}
               <SelectTrigger id={`${id}-src`} size="sm" aria-label={t("Link suffix")}
+                onKeyDown={tabOutKey(() => tabToLayer(layer.id))}
                 className="h-6 w-32 text-xs">
                 <SelectValue />
               </SelectTrigger>
@@ -2185,8 +2702,8 @@ export const DocumentEditor = memo(function DocumentEditor({
       );
     }
     return (
-      <div className="space-y-1">
-        <Label htmlFor={id} className="text-xs text-muted-foreground">
+      <div className="space-y-1" onKeyDown={tabOutKey(() => tabToLayer(layer.id))}>
+        <Label id={`${id}-label`} htmlFor={id} className="text-xs text-muted-foreground">
           {layer.kind === "barcode" ? t("Code") : t("Value")}
         </Label>
         {/* A vocabulary makes this the same picker the styled fields use —
@@ -2209,19 +2726,42 @@ export const DocumentEditor = memo(function DocumentEditor({
 
   // Stable identities for the memoized panels, so a keystroke re-renders only
   // the inspector and the canvas (#605).
-  const listSelect = useStableCallback(pick);
-  const listToggle = useStableCallback((id: string, prop: "enabled" | "locked", value: boolean) =>
-    patch(id, { [prop]: value }));
+  // In selection mode the list's own picks keep the mode on (modeSelection).
+  const listSelect = useStableCallback((id: string, mods: SelectMods) => {
+    if (!selecting) { pick(id, mods); return; }
+    const next = resolveSelect(selection, id, mods, listOrder());
+    setSelection(next);
+    setModeSelection(next);
+  });
+  const listEditContent = useStableCallback((id: string) => {
+    if (phone) closeLayers();
+    editContent(id);
+  });
+  // Show and lock on a selected row act on the whole selection, as its
+  // drag, reorder and Delete do.
+  const listToggle = useStableCallback((id: string, prop: "enabled" | "locked", value: boolean) => {
+    const row = rowById.get(id);
+    if (row) patchShared(row.layer, { [prop]: value });
+  });
   const listRename = useStableCallback((id: string, name: string) => patch(id, { name }));
   const listReorder = useStableCallback((id: string, delta: number) =>
-    editMaster((m) => moveLayers(m, gestureIds(selected, id), id, delta)));
-  const listAdd = useStableCallback(onAddLayer);
+    edit((d) => moveLayersIn(d, gestureIds(selected, id), id, delta)));
+  // On a phone a new layer opens its inspector, which Layers would cover.
+  const listAdd = useStableCallback((kind: AddLayerKind) => {
+    onAddLayer(kind);
+    if (phone) closeLayers();
+  });
   const listRemove = useStableCallback(onRemoveLayer);
+  const listStartSelecting = useStableCallback(() => setModeSelection(selection));
+  /** The row menu's Reset to Master: drops this label's design overrides on
+   *  the layer and the rest of the selection, as one undo step. Content
+   *  (label.values) stays. A label-only layer is skipped: its override is its
+   *  only definition, so clearing it would delete the layer. */
+  const listReset = useStableCallback((id: string) =>
+    editLabel((l) => gestureIds(selected, id).reduce((next, k) =>
+      next.overrides?.[k] && !isLabelOnly(master, next, k) ? clearLabelOverride(next, k) : next, l)));
   const rulerMargin = useStableCallback((margin: number) =>
     editMaster((m) => ({ ...m, guides: { ...m.guides, left: margin, right: margin, top: margin, bottom: margin } })));
-  const rulerAdd = useStableCallback(addManualGuide);
-  const rulerMove = useStableCallback(moveManualGuide);
-  const rulerRemove = useStableCallback(removeManualGuide);
   const rulerSnap = useStableCallback(snapGuidePoint);
   const menuError = useStableCallback((text: string, source?: "quit") =>
     notify.error(text, { id: toastId(source === "quit" ? "native-quit" : "native-menu") }));
@@ -2237,20 +2777,8 @@ export const DocumentEditor = memo(function DocumentEditor({
 
   return (
     <TooltipProvider>
-      {/* Suspense around the Dialog, not inside it: the first open then
-          mounts the dialog with its fields already there, so it opens
-          focused on the first field rather than on Close. Only an open
-          dialog renders its fields, so only an open one suspends. */}
-      <Suspense fallback={<DialogLoading />}>
-        <Dialog open={active && settingsOpen} onOpenChange={setSettingsOpen}>
-          <DialogContent className="sm:max-w-sm">
-            <DialogTitle>{t("Settings")}</DialogTitle>
-            <RenderSettingsFields value={render} onChange={onRenderChange} />
-          </DialogContent>
-        </Dialog>
-      </Suspense>
       <Dialog open={!!missingMaster} onOpenChange={(open) => !open && missingMaster?.choose(null)}>
-        <DialogContent showCloseButton={false}>
+        <DialogContent bar="lock" showCloseButton={false}>
           <DialogHeader>
             <DialogTitle>{t("This label was made with a different master")}</DialogTitle>
             <DialogDescription>
@@ -2264,12 +2792,12 @@ export const DocumentEditor = memo(function DocumentEditor({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {/* Gated on `active` like Settings and the inspector Sheet: a pending
+      {/* Gated on `active` like the Settings page and the inspector Sheet: a pending
           review stays with its tab (hidden while another tab is in front,
           back on return) so a confirm can only write the visible tab's master. */}
       {pendingSave && (
         <Suspense fallback={active ? <DialogLoading /> : null}>
-          <MasterSaveReview open={active} as={pendingSave.as} changes={masterChangeList}
+          <MasterSaveReview open={active} as={pendingSave.as} changes={masterChangeList} unit={unit}
             target={master.variants.find((v) => v.id === version)?.name}
             onCancel={() => { settleReview(false); setPendingSave(null); }}
             onConfirm={(promote) => {
@@ -2280,20 +2808,31 @@ export const DocumentEditor = memo(function DocumentEditor({
         </Suspense>
       )}
       {/* Figma-style three-region shell: collapsible left Sidebar (Layers),
-          preview center, inspector sheet right. */}
-      <SidebarProvider hotkey={active} open={sidebarOpen} onOpenChange={setSidebarOpen} className="min-h-0 h-full">
-        <Sidebar>
+          preview center, inspector sheet right. On a phone Layers slides
+          over the preview instead of sitting beside it. */}
+      <SidebarProvider hotkey={active} open={sidebarOpen}
+        onOpenChange={(open) => (open ? setSidebarOpen(true) : closeLayers())} className="min-h-0 h-full">
+        <Sidebar overlay={phone}>
           {/* macOS overlay title bar (src/titlebar.ts): the traffic lights sit
               in the sidebar's top corner, so its content starts below this
               strip, which drags the window. Header height, so the first row
               lines up with the tab strip. Hidden everywhere else. */}
           <div data-tauri-drag-region className="hidden h-10 shrink-0 titlebar:block" />
-          {/* Click on empty sidebar space deselects. React bubbles a
-              PORTALED menu's click (Add layer, the master picker) through
-              here too, so only a target really inside the sidebar counts. */}
-          <SidebarContent onClick={(event) => {
+          {/* Click on empty sidebar space deselects, except in selection
+              mode, where a finger that misses a row must not lose a
+              selection built tap by tap. React bubbles a PORTALED menu's
+              click (Add layer, the master picker) through here too, so only
+              a target really inside the sidebar counts. */}
+          {/* The Settings page takes the sidebar for its groups. */}
+          {settingsOpen ? <SidebarContent><SettingsNav onBack={() => setSettingsOpen(false)} /></SidebarContent> : <SidebarContent onClick={(event) => {
             const target = event.target;
-            if (target instanceof Element && event.currentTarget.contains(target) && !target.closest('[data-layer-id], button, a, input, [role="button"], [role="combobox"], [contenteditable="true"]')) clearSelection();
+            if (!(target instanceof Element && event.currentTarget.contains(target))) return;
+            if (!selecting && !target.closest('[data-layer-id], button, a, input, [role="button"], [role="combobox"], [contenteditable="true"]')) clearSelection();
+            // Picking a layer on a phone uncovers the preview. Here, not in
+            // onSelect: that also runs on a long-press, which opens the row menu.
+            // A modifier click is building a multi-selection, so Layers stays.
+            // So does any row tap in selection mode.
+            if (phone && !selecting && target.closest("[data-layer-id]") && !(event.shiftKey || event.metaKey || event.ctrlKey)) closeLayers();
           }}>
             {/* The master picker, then the ONE Layers list (spec: UI). */}
             <MasterPicker master={master}
@@ -2303,15 +2842,17 @@ export const DocumentEditor = memo(function DocumentEditor({
               onSaveMaster={() => requestMasterSave(false)} saveLabel={saveLabel} templateMoved={templateMoved}
               onForget={forgetLibraryMaster}
               version={version} onVersion={switchVersion} />
-            <LayerList rows={rows} selected={selected}
+            <LayerList rows={rows} selected={selected} hover={active && twoD ? layerHover : undefined}
               onSelect={listSelect}
+              onEditContent={listEditContent}
               onToggle={listToggle}
-              onRename={listRename}
+              onRename={listRename} renameSelected={renameSelected} onDuplicate={duplicateLayer}
               onReorder={listReorder}
-              onAdd={listAdd} onRemove={listRemove} invalid={flaggedLayers}
-              changedOnly={changedOnly} onChangedOnly={setChangedOnly}
+              onAdd={listAdd} addFocus={phone ? layersToggle : undefined} onRemove={listRemove} invalid={flaggedLayers}
+              onReset={listReset}
+              selecting={selecting} onStartSelecting={listStartSelecting}
               />
-          </SidebarContent>
+          </SidebarContent>}
         </Sidebar>
         <SidebarInset className="flex h-full flex-col overflow-hidden">
         {/* macOS overlay title bar (src/titlebar.ts): the header is the window's
@@ -2322,56 +2863,115 @@ export const DocumentEditor = memo(function DocumentEditor({
             6px down to centre the glyph on their 16px midline), so it neither
             moves with the sidebar nor sits under them. Anything else the
             header gains starts at its own left edge, under the lights while
-            the sidebar is collapsed. */}
+            the sidebar is collapsed. Its 57px height on a phone's touch
+            screen is restated by hand as BELOW_HEADER
+            (src/components/ui/sonner.tsx), which starts the toasts below it:
+            change one, change the other. */}
         <header data-tauri-drag-region={overlayTitlebar() ? "" : undefined}
           className="flex items-center gap-3 bg-sidebar text-sidebar-foreground px-3 py-2 titlebar:h-10">
-          <SidebarTrigger className="size-6 titlebar:fixed titlebar:top-[6px] titlebar:left-24 titlebar:z-20"
+          <SidebarTrigger ref={layersToggle} className="size-6 titlebar:fixed titlebar:top-[6px] titlebar:left-24 titlebar:z-20"
             title={t("Layers ({{shortcut}})", { shortcut: shortcutLabel("⌘B") })} aria-label={t("Layers")} />
           {/* Only the active tab renders the menu: under Tauri AppMenu
               installs the one native application menu, a singleton. */}
-          {active && <AppMenu actions={menuCommands}
-            onNativeError={menuError}
-            onCheckForUpdates={onCheckForUpdates} updateInstalled={!!updateInstalled} checked={menuChecked} />}
+          {active && <div className="contents" inert={covered}>
+            <AppMenu actions={menuCommands}
+              onNativeError={menuError}
+              onCheckForUpdates={onCheckForUpdates} updateInstalled={!!updateInstalled} checked={menuChecked} />
+          </div>}
           {/* The blocked-export reason's announcement, mounted before the
               label is blocked so a screen reader hears it appear. The visible
               explanation is the toast an export attempt shows. */}
           <span role="status" data-export-blocked-status className="sr-only">
             {blocked ? t("Export blocked: {{reason}}", { reason: blockedWhy }) : ""}
           </span>
-          {/* Open Master's fallback — see masterInput/openMasterPicker. */}
-          <input ref={masterInput} type="file" accept={MASTER_EXT} hidden
+          {/* Open Master's fallback — see masterInput/openMasterPicker. No
+              `accept` on a touch screen, where a phone's picker can grey out a
+              custom extension; the open refuses a wrong file. */}
+          <input ref={masterInput} type="file" accept={coarse ? undefined : MASTER_EXT} hidden
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = "";
               if (!f) return;
-              void f.arrayBuffer().then((buf) => openMasterBytes(new Uint8Array(buf), f.name, {}))
+              void readArchiveFile(f).then((bytes) => openMasterBytes(bytes, f.name, {}))
                 .catch((err) => reportLoadError(t("Could not open master: {{error}}", { error: errMsg(err) })));
             }} />
+          {/* A phone has no keyboard for ⌘Z: Undo and Redo get buttons. At
+              the right end only when upright: sideways, the right-hand
+              inspector would cover them. Like the ⌘ commands they land a
+              field's held typing first and then run the command as it stands
+              after that (runAfterDraft). */}
+          {phone && (
+            <div className={cn("flex items-center gap-1", narrow && "ml-auto")} inert={covered}>
+              <Button variant="ghost" size="icon-sm" className="size-6" aria-label={byId("undo").label}
+                disabled={byId("undo").disabled} onClick={() => runAfterDraft("undo")}>
+                <Undo2 />
+              </Button>
+              <Button variant="ghost" size="icon-sm" className="size-6" aria-label={byId("redo").label}
+                disabled={byId("redo").disabled} onClick={() => runAfterDraft("redo")}>
+                <Redo2 />
+              </Button>
+            </div>
+          )}
         </header>
-      {/* The workspace tab strip's slot, under the menubar. */}
-      {active && <div className="contents" ref={tabStripHost} />}
-      <div className="flex min-h-0 flex-1">
-        <section className="flex min-w-0 flex-1 flex-col">
+      {/* The slot under the menubar for the workspace tab strip and the
+          updater's plain bar. The strip is hidden, not
+          unmounted, while the Settings page is up: settings belong to the
+          app, not to a tab. */}
+      {active && <div className={settingsOpen ? "contents *:data-tab-strip:hidden" : "contents"} ref={tabStripHost} inert={covered} />}
+      {/* The Settings page covers the workspace, which stays mounted and
+          laid out underneath (invisible and inert, not display:none) so the
+          label, its view and its canvases are as they were on Back.
+          Invisible, because the rulers and guides stack above the page. */}
+      <div className="relative flex min-h-0 flex-1" inert={covered}>
+      {settingsOpen && (
+        // The dialog-content marker is what dialogOpen() looks for: while the
+        // page is up, the ⌘ commands, bare keys and arrow nudge leave the
+        // label behind it alone, as they did behind the Settings dialog.
+        // That also blocks ⌘, itself, so the effect beside settingsOpen
+        // closes the page on Escape and ⌘,.
+        <section data-settings-page data-slot="dialog-content" aria-label={t("Settings")} hidden={!active}
+          className="absolute inset-0 z-10 overflow-y-auto border-l border-sidebar-border bg-background">
+          <Suspense fallback={null}>
+            {/* Inside the Suspense so it mounts with the fields: the page
+                opens focused on its first field. */}
+            <div className="mx-auto flex w-full max-w-md flex-col gap-6 p-6"
+              ref={focusSettings}>
+              <h1 className="text-sm font-medium">{t("Settings")}</h1>
+              <RenderSettingsFields value={render} onChange={onRenderChange} />
+            </div>
+          </Suspense>
+        </section>
+      )}
+      <div className={cn("flex min-h-0 flex-1", settingsOpen && "invisible")} inert={settingsOpen}>
+        {/* Under 768px wide the inspector rises from the bottom: the section
+            (preview pane and toolbar) keeps the sheet's height clear, so the
+            toolbar rests on the sheet. Both read --bottom-sheet-height
+            (index.css), which yields on a short screen to keep the preview. */}
+        <section className={cn("flex min-w-0 flex-1 flex-col",
+          narrow && "transition-[margin] duration-200 motion-reduce:transition-none",
+          narrow && active && inspected && !picker && "mb-(--bottom-sheet-height)")}>
           <div
             ref={previewPane}
-            // The inspector sheet is non-modal and portals over the window,
-            // so nothing reflows for it on its own: give the pane a margin
-            // the width of the sheet while it is open and the label — which
-            // is `m-auto` inside — recentres itself in what is left. Keeping
-            // it a MARGIN rather than padding also keeps this element's
-            // rect equal to the visible area, which is what clampView pans
-            // against. Width must match SheetContent's data-[side=right]:w-[300px] below.
-            className={cn("relative flex min-h-0 flex-1 overflow-hidden border-l border-sidebar-border bg-background",
+            data-slot="preview-pane"
+            data-rulers={showRulers && twoD ? "" : undefined}
+            // Desktop floats over the artwork. Only a landscape phone
+            // reserves space on the right, including in the toolbar below.
+            className={cn("relative flex min-h-0 flex-1 touch-none overflow-hidden border-l border-sidebar-border bg-background",
               "transition-[margin] duration-200",
-              active && inspected && "mr-[300px]",
+              active && inspected && phone && !narrow && !picker && "mr-[300px]",
               panning && "cursor-grabbing")}
             onContextMenu={(e) => viewMode === "2d" && e.preventDefault()}
             // Clicking the pasteboard — the pane around the label sheet —
             // deselects, which is what closes the inspector (its `open` is
             // derived from the selection). The sheet's own misses already
             // deselect via PreviewCompare's hit test; this covers the gap
-            // outside it. Panning is right-button only, so a left click here
-            // is never the tail of a drag.
+            // outside it. A mouse pans with the right button, and a finger
+            // gesture that moved the view swallows its trailing click
+            // (onPaneClickCapture), so this click is a tap or a left click.
+            // touch-none keeps the browser from scrolling or zooming the
+            // page instead.
+            onPointerDownCapture={onPanePointerDownCapture}
+            onClickCapture={onPaneClickCapture}
             onClick={(e) => {
               if (viewMode !== "2d") return;
               const t = e.target;
@@ -2389,58 +2989,70 @@ export const DocumentEditor = memo(function DocumentEditor({
                 pinch-zoom transform belongs to THIS div: the 3D views zoom
                 their own camera. Padded, not offset, by the rulers so Fit
                 keeps the label clear of them while the transform's origin
-                stays the pane's top-left. */}
+                stays the pane's top-left. useZoomPan writes the transform.
+                It is the sheet's size container, so Fit shows the whole
+                label: the sheet caps its width by this div's height (cqh). */}
             <div
+              ref={zoomLayer}
               className={viewMode === "2d" ? "flex min-h-0 min-w-0 flex-1" : "hidden"}
               style={{
-                transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.z})`,
                 transformOrigin: "0 0",
+                containerType: "size",
                 ...(showRulers && { paddingTop: RULER_SIZE, paddingLeft: RULER_SIZE }),
               }}>
-            <PreviewCompare ref={previewRef} unit={unit}
-              canvasRender={viewMode === "2d" ? canvasSource : null}
+            <PreviewCompare ref={previewRef} unit={unit} hover={layerHover}
+              painted={opening.frame}
+              canvasRender={active && viewMode === "2d" ? proof.canvasSource : null}
               bleedIn={render.bleedIn}
-              layers={drawLayers}
+              layers={previewLayers}
               editLayerOf={shownLayer}
               selected={selected}
               onPick={pick}
               // Live per-keystroke updates so the canvas render IS the edit
-              // feedback, folded into one undo step per session. Keystrokes
+              // feedback, folded into one undo step per session (inPlaceStep;
+              // an undo or another edit mid-session starts a new one). Keystrokes
               // learn no choice (every prefix would join the list); the
               // session's final value is learned once, on commit, inside
               // that same undo step.
-              onEditUppercase={(id, uppercase, first) => patch(id, { style: { uppercase } }, !first)}
-              onEditText={(id, lines, first) => edit((d) => setContentIn(d, id, lines, false), !first)}
+              onEditUppercase={(id, uppercase, first) => patch(id, { style: { uppercase } }, inPlaceStep(first))}
+              fontFamily={family}
+              onEditType={phone ? undefined : (id, change, first) => patch(id, change, inPlaceStep(first))}
+              onEditText={(id, lines, first) => edit((d) => setContentIn(d, id, lines, false), inPlaceStep(first))}
               onEditCommit={(id) => edit((d) => learnValueIn(d, id), true)}
               onDrag={onDrag}
               onResize={onResize}
               onDragCancel={cancelGesture}
               onEditSession={setEditSession}
+              onTransforming={setTransforming}
+              liveView={liveView}
+              onOpenProperties={phone ? undefined : () => setInspectorSection("properties")}
+              onTabOut={tabToLayer}
               onSplit={setSplit}
               bleed={showGuides}
               cornerRadiusPct={render.cornerRadius}
-              zoom={zoom.z}
+              zoom={zoom}
               onRenderError={setRenderError} />
             </div>
-            {active && viewMode !== "2d" && (
-              <Suspense fallback={null}>
-              <CanView ref={canView}
+            {active && !twoD && !renderError && <div ref={opening.cover} aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center empty:hidden" />}
+            {active && CanView && (
+              <CanView ref={canView} opening={opening.frame} onFirstFrame={opening.dismiss}
                 initialView={carried.current}
                 onZoom={onCameraChange}
-                layers={drawLayers} source={canvasSource} bleedIn={render.bleedIn}
-                mode={canSceneMode} cornerRadiusPct={render.cornerRadius}
+                layers={drawLayers} source={proof.canvasSource} bleedIn={render.bleedIn}
+                mode={twoD ? null : canSceneMode} prepare={twoD ? intent : null}
+                cornerRadiusPct={render.cornerRadius}
                 edgeSoftnessPct={render.edgeSoftness} curvePct={curvePct} lightDeg={lightDeg} exporting={!!exporting}
                 onRenderError={setRenderError} />
-              </Suspense>
             )}
             </div>
             {viewMode === "2d" && (
-              <Rulers paneRef={previewPane} previewRef={previewRef} transform={zoom}
+              <Rulers paneRef={previewPane} previewRef={previewRef} view={liveView}
                 showRulers={showRulers} unit={unit} onUnitChange={setUnit}
                 showGuides={showGuides} marginPt={marginPt}
-                onMarginChange={rulerMargin} manual={manualGuides}
-                onAddManual={rulerAdd} onMoveManual={rulerMove} onSnapGuide={rulerSnap}
-                onRemoveManual={rulerRemove} bleedIn={render.bleedIn} dpi={render.dpi} />
+                onMarginChange={rulerMargin} manual={anchors.manual} picker={picker}
+                onAddManual={anchors.add} onMoveManual={anchors.move} onSnapGuide={rulerSnap}
+                onRemoveManual={anchors.remove} bleedIn={render.bleedIn} dpi={render.dpi} />
             )}
             {/* Always mounted, so a screen reader announces the note when
                 an export fills it: a live region that mounts already holding
@@ -2468,23 +3080,35 @@ export const DocumentEditor = memo(function DocumentEditor({
               </div>
             )}
           </div>
-          {/* Preview toolbar, in every view. */}
-          <div className="flex h-8 shrink-0 items-center overflow-x-auto border-t border-border bg-sidebar px-2">
+          {/* Preview toolbar, in every view. It makes the same room for the
+              inspector sheet as the pane above. On a phone it wraps onto a
+              second row instead of scrolling sideways, its fixed height
+              becoming a minimum to fit it, mouse or finger; on a touch screen it
+              also grows to fit its 44px controls. */}
+          <div className={cn("flex h-8 shrink-0 items-center overflow-x-auto border-t border-border bg-sidebar px-2 touch:h-auto",
+            phone && "h-auto min-h-8 flex-wrap", "transition-[margin] duration-200",
+            active && inspected && phone && !narrow && "mr-[300px]")}>
             {/* The "%" sits inside the border so the readout is one control;
                 clicking it focuses the input. */}
             <label className={`flex shrink-0 items-center px-1 py-0.5 focus-within:text-foreground focus-within:ring-2 focus-within:ring-ring ${STATUS_CONTROL}`}>
             <input
+              ref={zoomField}
               value={zoomDraft ?? String(shownZoomPct)}
               onChange={(e) => setZoomDraft(e.target.value)}
               onFocus={(e) => e.currentTarget.select()}
               onBlur={() => applyTypedZoom()}
               onKeyDown={(e) => {
                 if (e.key === "Enter") e.currentTarget.blur();
-                else if (e.key === "Escape") { setZoomDraft(null); e.currentTarget.blur(); }
+                else if (e.key === "Escape") {
+                  e.preventDefault();
+                  // Blur commits the draft, so clear it before that handler runs.
+                  flushSync(() => setZoomDraft(null));
+                  e.currentTarget.blur();
+                }
               }}
               title={t("Type a zoom percentage. 100 fits the view.")}
               aria-label={t("Zoom percentage")}
-              className="w-8 bg-transparent text-right tabular-nums outline-none" />
+              className="w-8 bg-transparent text-right tabular-nums outline-none touch:w-10 touch:text-tap" />
             %
             </label>
             <span className="mx-2 h-3.5 w-px shrink-0 bg-border" />
@@ -2494,25 +3118,42 @@ export const DocumentEditor = memo(function DocumentEditor({
             <div role="group" aria-label={t("View mode")} aria-keyshortcuts="1 2 3 4"
               aria-describedby={view === "compare" ? compareId : undefined}
               className="flex shrink-0 overflow-hidden rounded border border-border">
-              {VIEWS.map((v) => (
-                <button key={v.id} type="button" aria-pressed={view === v.state}
-                  title={t("{{name}} view ({{shortcut}})", { name: byId(v.id).label, shortcut: byId(v.id).key })}
-                  onClick={() => byId(v.id).run()}
-                  className={segmentClass(view === v.state)}>
-                  {byId(v.id).label}
-                </button>
-              ))}
+              {VIEWS.map((v) => {
+                const warm = twoD && (v.state === "rendered" || v.state === "can")
+                  ? () => prepareView(v.state === "rendered" ? "flat" : canSceneMode) : undefined;
+                const command = byId(v.id);
+                return (
+                  <button key={v.id} type="button" aria-pressed={view === v.state}
+                    title={t("{{name}} view ({{shortcut}})", { name: command.label, shortcut: command.key })}
+                    onPointerEnter={warm} onFocus={warm}
+                    onPointerLeave={warm && cancelPreparation} onBlur={warm && cancelPreparation}
+                    onClick={() => command.run()}
+                    className={segmentClass(view === v.state)}>
+                    {command.label}
+                  </button>
+                );
+              })}
             </div>
             {view === "compare" && <span id={compareId} className="ml-2 shrink-0 text-xs text-muted-foreground">{t("Compare")}</span>}
+            {proofProfile && view !== "mask" && <>
+              <button type="button" aria-pressed={proof.enabled} aria-busy={proof.pending}
+                title={t("Preview print colors with {{profile}}", { profile: proofProfile.name })}
+                onClick={proof.toggle}
+                className={`ml-2 flex shrink-0 items-center gap-1.5 rounded border border-border ${segmentClass(proof.enabled)}`}>
+                {proof.pending && <span aria-hidden="true" className="size-3 animate-spin rounded-full border border-current border-r-transparent" />}
+                {t("Proof colors")}
+              </button>
+            </>}
             {viewMode === "can" && (
               <div role="group" aria-label={t("Cans shown")}
                 className="ml-2 flex shrink-0 overflow-hidden rounded border border-border">
                 {([1, 4] as const).map((n) => (
                   <button key={n} type="button" aria-pressed={cans === n}
                     title={n === 1 ? t("One can") : t("Four-pack")}
+                    aria-label={n === 1 ? t("One can") : t("Four-pack")}
                     onClick={() => setCans(n)}
-                    className={`tabular-nums ${segmentClass(cans === n)}`}>
-                    {n}
+                    className={segmentClass(cans === n)}>
+                    {n === 1 ? <Can className="size-4" /> : <FourPack className="size-4" />}
                   </button>
                 ))}
               </div>
@@ -2523,7 +3164,7 @@ export const DocumentEditor = memo(function DocumentEditor({
                 {t("Lighting")}
                 <input type="range" aria-label={t("Lighting")} min={-180} max={180} step={5}
                   value={lightDeg} onChange={(e) => setLightDeg(Number(e.target.value))}
-                  className="w-24 accent-primary" />
+                  className="w-24 accent-primary touch:min-h-tap" />
                 <span className="w-10 tabular-nums">{lightDeg}°</span>
               </label>
             )}
@@ -2533,20 +3174,20 @@ export const DocumentEditor = memo(function DocumentEditor({
                 {t("Curve")}
                 <input type="range" aria-label={t("Curve")} min={0} max={100} step={1}
                   value={curvePct} onChange={(e) => setCurvePct(Number(e.target.value))}
-                  className="w-24 accent-primary" />
+                  className="w-24 accent-primary touch:min-h-tap" />
                 <span className="w-8 tabular-nums">{curvePct}%</span>
               </label>
             )}
             {active && <div ref={updateStatusHost} className="ml-auto shrink-0 pl-3" />}
           </div>
         </section>
-        {/* Right inspector: a shadcn Sheet driven by the selection — open
+        {/* One selection-driven Sheet: floating on desktop, docked on phones. Open
             while a layer is selected, closed (Esc, the inspector's close button
             or a click on the empty pasteboard) by clearing it. Non-modal and
             overlay-free so the preview and the Layers list stay clickable
             while inspecting. active gate: the
             sheet portals to document.body, escaping the shell's display:none. */}
-        <Sheet open={active && !!inspected} modal={false}
+        <Sheet open={active && !!inspected && !settingsOpen} modal={false}
           // Only a deliberate close clears the selection — the sheet has no
           // backdrop, so every click in the list or on the canvas reports as
           // "outside-press", and honouring it wiped ⇧/⌘ selections.
@@ -2562,7 +3203,8 @@ export const DocumentEditor = memo(function DocumentEditor({
               else clearSelection();
             } else if (details.reason === "close-press") clearSelection();
           }}>
-          <SheetContent side="right" showOverlay={false} showCloseButton={false}
+          <SheetContent side={phone ? (narrow ? "bottom" : "right") : "floating"}
+            showOverlay={false} showCloseButton={false} inert={covered || inspectorHidden}
             // Opening follows a selection, so focus stays where the user
             // selected: Base UI's default would land in the rename box and
             // turn Backspace/arrows into text edits instead of delete/nudge.
@@ -2570,39 +3212,55 @@ export const DocumentEditor = memo(function DocumentEditor({
             finalFocus={(closeType) => closeType === "keyboard"}
             // The dialog's name is the layer's, from LayerInspector's name box (#616).
             aria-labelledby={inspected ? `${inspected.layer.id}-name` : undefined}
-            // Sized on the base's own `data-[side=right]:` variant so
-            // tailwind-merge REPLACES its w-3/4 and sm:max-w-sm (24rem, 312px
-            // at the 13px root); an unprefixed w-[300px] lost to both on
-            // specificity and left the sheet at 75% below 640px (#132).
-            className="gap-0 overflow-y-auto border-l-0! bg-sidebar p-0 data-[side=right]:w-[300px] data-[side=right]:sm:max-w-none">
+            className={cn("gap-0 p-0", phone
+              ? "z-30 overflow-y-auto border-l-0! bg-sidebar data-[side=right]:w-[300px] data-[side=right]:sm:max-w-none data-[side=bottom]:h-(--bottom-sheet-height)"
+              : "group/inspector pointer-events-none w-max max-w-screen max-h-dvh bg-transparent shadow-none transition-opacity duration-100 motion-reduce:transition-none",
+              inspectorHidden && "invisible")}>
             {inspected && (
-              <LayerInspector key={inspected.layer.id} layer={inspected.layer}
+              <LayerInspector key={inspected.layer.id} layer={inspected.layer} error={errors[inspected.layer.id]}
+                anchor={phone ? undefined : {
+                  pane: previewPane, page: inspectorPage, liveView, box: inspectorBox, layerId: inspected.layer.id,
+                }}
+                section={inspectorSection} onSection={setInspectorSection}
                 unit={unit}
                 more={{ typography: moreTypography, position: morePosition }}
                 onMore={(section) => (section === "typography" ? setMoreTypography : setMorePosition)((open) => !open)}
                 layerNames={rows.map((r) => ({ id: r.layer.id, name: r.layer.name }))}
                 overridden={overridden}
-                onChange={(p) => patch(inspected.layer.id, p)}
+                onChange={(p) => patchShared(inspected.layer, p)}
+                onFormat={(key, mode) => patchMany(formatPatch(inspected.layer, peersOf(inspected.layer.id), key, mode))}
                 onReset={resetOverride}
+                onPickGuide={() => {
+                  if (!twoD) show2d("art");
+                  anchors.start();
+                }}
+                onResetGuide={anchors.resetSelected}
+                onMatchGuide={anchors.matchSelected}
+                onDetachGuide={anchors.detachSelected}
                 onUnbind={() => onUnbind(inspected.layer.id)}
                 onBind={(to, side) => {
                   const box = rowBoxes()?.get(inspected.layer.id);
                   if (box) patch(inspected.layer.id, bindingPatch(inspected.layer, to, side, box));
                 }}
-                content={<>
-                  {contentFor(inspected.layer)}
-                  {pastDie.has(inspected.layer.id) && <p className="pt-1 text-xs text-destructive-text">{t("Runs past the label edge")}</p>}
-                </>}
-                rasterArt={inspected.layer.kind === "image"
-                  && (customImages[inspected.layer.asset]?.image.kind ?? "svg") !== "svg"}
+                onEditText={twoD && rowDraws(inspected) && inspected.layer.kind === "text"
+                  && (!inspected.layer.input || (inspected.layer.input === "number" && !inspected.layer.choices?.length))
+                  ? () => !!previewPane.current && !!previewRef.current?.editText(
+                    inspected.layer.id, previewPane.current.getBoundingClientRect())
+                  : undefined}
+                content={contentFor(inspected.layer)}
+                pastDie={pastDie.has(inspected.layer.id)}
+                rasterArt={isRaster(inspected.layer)}
                 fontFamily={family}
-                selectionCount={selected.length}
+                others={peersOf(inspected.layer.id)}
                 offVariant={inspected.variant && !inspected.variant.enabled ? inspected.variant.name : undefined}
+                onRemove={() => onRemoveLayer(inspected.layer.id)}
+                onDuplicateMask={() => duplicateLayer(inspected.layer.id)}
                 showCloseButton />
             )}
           </SheetContent>
         </Sheet>
         {active && <CommandMenu actions={commands} checked={checked} />}
+      </div>
       </div>
         </SidebarInset>
       </SidebarProvider>

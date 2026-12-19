@@ -5,12 +5,14 @@
 // references. The routing rule (where an edit lands follows the layer) is
 // spelled out once, in withLayer.
 import type {
-  BarcodeLayer, ImageLayer, LabelFile, Layer, LayerKind, Master, QrLayer, TextLayer,
+  AddLayerKind, BarcodeLayer, ImageLayer, LabelFile, Layer, Master, QrLayer, TextLayer,
 } from "./layers";
 import type { Box } from "./place";
 import { parseMaster } from "./layers";
-import { isPlain, deepMerge, unsafePath, type DeepPartial } from "./merge";
-import { resolveLayers } from "./resolveLayers";
+import { t } from "@/i18n";
+import { isImportedFontId, type ImportedFontId } from "../fontCatalog";
+import { isPlain, unsafePath, type DeepPartial } from "./merge";
+import { applyDiff, mergeLayer, resolveLayers } from "./resolveLayers";
 import { CENTER_X, GOLD } from "../layout";
 import { KEYLINE } from "../defaults";
 import { DEFAULT_STROKE_LAYER } from "../strokes";
@@ -39,7 +41,7 @@ const CODE = { ...KEYLINE, fill: "#000000", layer: "white", stroke: "#FFFFFF" } 
 /** A sensible starting layer per kind, dropped at the center guide 100pt
  *  down. Text and image styles mirror starterLayers' defaults so a new layer
  *  looks like it belongs; codes take CODE. */
-function defaultLayer(kind: LayerKind, id: string): Layer {
+function defaultLayer(kind: AddLayerKind, id: string): Layer {
   const base = { id, enabled: true, x: CENTER_X, anchor: "center" as const, y: 100 };
   switch (kind) {
     case "text": {
@@ -47,8 +49,10 @@ function defaultLayer(kind: LayerKind, id: string): Layer {
         lines: [{ text: "", ...GOLD_METAL }], style: KEYLINED };
       return l;
     }
+    case "mask":
     case "image": {
-      const l: ImageLayer = { ...base, kind, name: "Image", asset: "", w: 60,
+      const l: ImageLayer = { ...base, kind: "image", name: kind === "mask" ? "Mask" : "Image", asset: "", w: 60,
+        ...(kind === "mask" ? { role: "printMask" as const } : {}),
         style: { ...GOLD_METAL, strokeLayer: DEFAULT_STROKE_LAYER } };
       return l;
     }
@@ -77,7 +81,7 @@ function allIds(master: Master): Set<string> {
  *  into that variant's diff (it exists only while the variant is on);
  *  otherwise it joins master.layers at the end, or right after `after`. */
 export function addLayer(
-  master: Master, kind: LayerKind, opts: { variant?: string; after?: string } = {},
+  master: Master, kind: AddLayerKind, opts: { variant?: string; after?: string } = {},
 ): { master: Master; id: string } {
   const id = mintLayerId(kind, allIds(master));
   const layer = defaultLayer(kind, id);
@@ -89,6 +93,47 @@ export function addLayer(
   const layers = [...master.layers];
   layers.splice(at === -1 ? layers.length : at + 1, 0, layer);
   return { id, master: { ...master, layers } };
+}
+
+/** Add layer while editing a label: the whole default layer goes into the
+ *  label's overrides (a label-only layer, see isLabelOnly), so ⌘S saves it.
+ *  addLayer would put it in the master, which ⌘S never writes — the layer
+ *  then vanished on reopen with its value benched.
+ *  ponytail: Save Master's review skips label-only layers (masterChanges),
+ *  so this layer cannot be promoted into the template yet. */
+export function addLabelLayer(doc: Doc, kind: AddLayerKind): { doc: Doc; id: string } {
+  const id = mintLayerId(kind, documentIds(doc));
+  const label = { ...doc.label, overrides: { ...doc.label.overrides, [id]: defaultLayer(kind, id) } };
+  return { id, doc: { ...doc, label } };
+}
+
+/** Label values can outlive their layers after a master switch or removal;
+ *  their ids must not be reused by a new label layer or duplicate. */
+function documentIds(doc: Doc): Set<string> {
+  const ids = allIds(doc.master);
+  for (const id of Object.keys(doc.label.overrides ?? {})) ids.add(id);
+  for (const id of Object.keys(doc.label.values)) ids.add(id);
+  return ids;
+}
+
+/** Copy the resolved content into the current editing scope. Code layers
+ *  keep their template, not the current expansion of its field references. */
+export function duplicateLayerIn(
+  doc: Doc, layer: Layer, variant?: string,
+  id = mintLayerId(layer.kind === "image" && layer.role === "printMask" ? "mask" : layer.kind, documentIds(doc)),
+): { doc: Doc; id: string } {
+  const copy = { ...layer, id, name: t("{{name}} copy", { name: layer.name }) };
+  if (copy.kind === "barcode" || copy.kind === "qr") {
+    copy.value = copy.format ?? copy.value;
+    delete copy.format;
+  }
+  if (variant !== undefined) {
+    variantOf(doc.master, variant);
+    const master = withVariant(doc.master, variant, (v) => withEntries(v, { ...v.layers, [id]: copy }));
+    return { id, doc: { ...doc, master } };
+  }
+  const label = { ...doc.label, overrides: { ...doc.label.overrides, [id]: copy } };
+  return { id, doc: { ...doc, label } };
 }
 
 /** Which record owns the layer: a variant if its diff ADDS the id (the
@@ -121,7 +166,8 @@ function withLayer(master: Master, id: string, fn: (l: Entry) => Entry): Master 
  *  guide and a top anchor, since the removed layer's raw `y` means nothing
  *  without its own guideY/vAnchor/binding. Without its box the raw `y` is
  *  copied as a best effort. A new-style `binding` to `id` is detached at the
- *  dependent's own measured box (unbindPatch). */
+ *  dependent's own measured box (unbindPatch), keeping the anchor of the
+ *  layer the entry resolves to. */
 function detacher(master: Master, id: string, boxes?: ReadonlyMap<string, Box>) {
   const where = whereLayerLives(master, id);
   const removed = where === "master"
@@ -136,7 +182,10 @@ function detacher(master: Master, id: string, boxes?: ReadonlyMap<string, Box>) 
     if (entry.binding?.to === id) {
       const box = boxes?.get(key);
       if (!box) throw new Error(`Cannot remove "${id}" without the position of bound layer "${key}"`);
-      return unbindPatch(entry as Layer, box);
+      // A variant's entry for a master layer is a partial diff (a binding, no
+      // anchor): detach the layer it resolves to, or x places by the wrong edge.
+      const base = master.layers.find((l) => l.id === key);
+      return unbindPatch(base ? applyDiff(base, entry as DeepPartial<Layer>) : entry as Layer, box);
     }
     if (isBound(entry.y) && entry.y.below === id) return structuredClone(slot);
     return undefined;
@@ -224,9 +273,6 @@ function blockShifted<T>(list: readonly T[], ids: ReadonlySet<string>, idOf: (x:
  *  layer only reorders among its peers. The target index is clamped to the
  *  ends; a move that lands where it started returns `master` itself. */
 export function moveLayers(master: Master, ids: readonly string[], id: string, delta: number): Master {
-  // ponytail: a label-only legacy layer (#264) has no draw-order slot of its
-  // own (resolveLayers appends it), so it doesn't reorder; add a label-side
-  // order if anyone needs to move one.
   if (!master.layers.some((l) => l.id === id) && !master.variants.some((v) => id in v.layers)) return master;
   const block = new Set(ids);
   const where = whereLayerLives(master, id);
@@ -247,6 +293,27 @@ export function moveLayers(master: Master, ids: readonly string[], id: string, d
     withEntries(x, Object.fromEntries(order.map((k) => [k, x.layers[k]]))));
 }
 
+/** Document-side reorder: label-only layers draw in their override key
+ *  order, after the template's layers. Only their keys move; overrides of
+ *  template layers keep their slots and never join the selected block. */
+export function moveLayersIn(doc: Doc, ids: readonly string[], id: string, delta: number): Doc {
+  if (!isLabelOnly(doc.master, doc.label, id)) {
+    const master = moveLayers(doc.master, ids, id, delta);
+    return master === doc.master ? doc : { ...doc, master };
+  }
+  const overrides = doc.label.overrides!;
+  const keys = Object.keys(overrides);
+  const defined = allIds(doc.master);
+  const added = keys.filter((key) => overrides[key].kind && !defined.has(key));
+  const reordered = blockShifted(added, new Set(ids), (key) => key, added.indexOf(id), delta);
+  if (!reordered) return doc;
+  const addedIds = new Set(added);
+  let n = 0;
+  const order = keys.map((key) => addedIds.has(key) ? reordered[n++] : key);
+  const label = { ...doc.label, overrides: Object.fromEntries(order.map((key) => [key, overrides[key]])) };
+  return { ...doc, label };
+}
+
 // --- Content, policy, position ---------------------------------------------
 
 /** THE write path for Design edits: deep-merges `patch` into the layer's own
@@ -254,7 +321,7 @@ export function moveLayers(master: Master, ids: readonly string[], id: string, d
  *  content all come through here. A `y` patch replaces a number with a
  *  binding or back; a partial `{ y: { gap } }` keeps the binding's `below`. */
 export function setLayer(master: Master, id: string, patch: LayerPatch): Master {
-  return withLayer(master, id, (l) => deepMerge(l, patch as DeepPartial<Entry>));
+  return withLayer(master, id, (l) => mergeLayer(l, patch));
 }
 
 /** Deletes own keys from the layer's own record (master.layers entry or the
@@ -270,16 +337,25 @@ export function unsetLayerKeys(master: Master, id: string, keys: readonly string
   });
 }
 
+/** parseMaster for `next`, an in-session edit of `before`. Imported fonts
+ *  allowed: the ones `before` already names (checked when they came in) plus
+ *  `importedFonts`, the tab's own, for an edit that can bring one in (a
+ *  promotion of a label's font). */
+export function reparse(next: Master, before: Master, importedFonts?: ReadonlySet<string>): Master {
+  return parseMaster(next, new Set([...masterFontIds(before), ...importedFonts ?? []]));
+}
+
 /** setLayer plus the inspector's clear rule: an own-property `undefined` in
  *  `patch` DELETES that key from the layer's record instead of being skipped
  *  (LayerInspector emits `{ width: undefined }`, `{ h: undefined }`). The one
- *  write path App uses for every inspector / list / drag patch. */
-export function patchLayer(master: Master, id: string, patch: LayerPatch): Master {
+ *  write path App uses for every inspector / list / drag patch.
+ *  `importedFonts`: the imported font ids the tab carries (see reparse). */
+export function patchLayer(master: Master, id: string, patch: LayerPatch, importedFonts?: ReadonlySet<string>): Master {
   const p = patch as Record<string, unknown>;
   const unset = Object.keys(p).filter((k) => p[k] === undefined);
   const kept = Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) as LayerPatch;
   const next = Object.keys(kept).length ? setLayer(master, id, kept) : master;
-  return parseMaster(unset.length ? unsetLayerKeys(next, id, unset) : next);
+  return reparse(unset.length ? unsetLayerKeys(next, id, unset) : next, master, importedFonts);
 }
 
 /** A variant's override of a MASTER layer (Collab moving the logo). The
@@ -289,17 +365,19 @@ export function setLayerIn(master: Master, variant: string, id: string, patch: L
   if (!master.layers.some((l) => l.id === id) && !(id in v.layers))
     throw new Error(`Layer "${id}" is not a master layer; setLayer edits a variant-added layer in place`);
   return withVariant(master, variant, (x) =>
-    withEntries(x, { ...x.layers, [id]: deepMerge(x.layers[id] ?? {}, patch as DeepPartial<Entry>) }));
+    withEntries(x, { ...x.layers, [id]: mergeLayer(x.layers[id] ?? {}, patch) }));
 }
 
 /** Variant-targeted inspector edits use the same optional-key clear rule. */
-export function patchLayerIn(master: Master, variant: string, id: string, patch: LayerPatch): Master {
+export function patchLayerIn(
+  master: Master, variant: string, id: string, patch: LayerPatch, importedFonts?: ReadonlySet<string>,
+): Master {
   const next = setLayerIn(master, variant, id, patch);
   const entry = variantOf(next, variant).layers[id] as Record<string, unknown>;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) delete entry[key];
   }
-  return parseMaster(next);
+  return reparse(next, master, importedFonts);
 }
 
 /** Deletes one dot-path in place, pruning any object left empty above it.
@@ -323,8 +401,10 @@ function deletePath(obj: Record<string, unknown>, path: string): void {
  *  path inside it (the entry goes too once it is empty). */
 export function clearEntry(entries: Record<string, Entry>, id: string, path?: string): Record<string, Entry> {
   if (path === undefined || !(id in entries)) return without(entries, id);
+  if (unsafePath(path)) return entries;
   const entry = structuredClone(entries[id]) as Record<string, unknown>;
-  deletePath(entry, path);
+  const root = path.split(".")[0];
+  deletePath(entry, root === "guideX" || root === "guideY" ? root : path);
   return Object.keys(entry).length === 0 ? without(entries, id) : { ...entries, [id]: entry as Entry };
 }
 
@@ -338,16 +418,14 @@ export function clearOverride(master: Master, variant: string, id: string, path?
   return withVariant(master, variant, (v) => withEntries(v, clearEntry(v.layers, id, path)));
 }
 
-/** Layer keys whose object value is ONE setting: parseMaster validates an
- *  edge `binding` ({to, side, gap}) and a bound `y` ({below, gap}) whole, so
- *  a promote row or reset for just one field would write a half-binding the
- *  master rejects (#92). */
-const ATOMIC_KEYS = new Set(["binding", "y"]);
+/** Attachments are one setting: a promote row or reset must never write a
+ *  partial guide, edge binding or legacy below binding (#92). */
+export const ATOMIC_KEYS: Record<string, true> = { binding: true, y: true, guideX: true, guideY: true };
 
 /** Flattens to dotted leaf paths; arrays count as leaves (a `lines` override
  *  is one edit, not one per run), and so do the ATOMIC_KEYS objects. */
 export function leafPaths(obj: unknown, prefix: string, out: Set<string>): void {
-  if (!isPlain(obj) || ATOMIC_KEYS.has(prefix)) { if (prefix) out.add(prefix); return; }
+  if (!isPlain(obj) || Object.hasOwn(ATOMIC_KEYS, prefix)) { if (prefix) out.add(prefix); return; }
   for (const k of Object.keys(obj)) leafPaths(obj[k], prefix ? `${prefix}.${k}` : k, out);
 }
 
@@ -443,5 +521,39 @@ export function referencedAssetIds(master: Master, label: LabelFile): Set<string
     if (a) ids.add(a);
   }
   for (const v of Object.values(label.values)) if (typeof v === "string") ids.add(v);
+  return ids;
+}
+
+/** Every imported font id the master names: its default family, a layer's
+ *  fontFamily, or any variant entry's — the fonts a .master must carry. */
+export function masterFontIds(master: Master): Set<ImportedFontId> {
+  const ids = new Set<ImportedFontId>();
+  addImportedFont(ids, master);
+  for (const l of master.layers) addImportedFont(ids, l);
+  for (const v of master.variants) Object.values(v.layers).forEach((e) => addImportedFont(ids, e));
+  return ids;
+}
+
+/** Add `entry`'s fontFamily to `ids` when it is an imported id. */
+function addImportedFont(ids: Set<ImportedFontId>, entry: unknown): void {
+  const family = (entry as { fontFamily?: unknown } | undefined)?.fontFamily;
+  if (typeof family === "string" && isImportedFontId(family)) ids.add(family);
+}
+
+/** masterFontIds plus the label overrides' — every imported font the document
+ *  draws with, so the fonts a .label packs (like its images, the master's
+ *  ones too: the label then opens even against a master copy without them). */
+export function referencedFontIds(master: Master, label: LabelFile): Set<ImportedFontId> {
+  const ids = masterFontIds(master);
+  Object.values(label.overrides ?? {}).forEach((e) => addImportedFont(ids, e));
+  return ids;
+}
+
+/** referencedAssetIds plus what a master switch benched on `dormant`: art this
+ *  document doesn't draw but can bring back (A→B→A loses nothing), so the
+ *  in-memory store must keep it. */
+export function heldAssetIds(master: Master, label: LabelFile): Set<string> {
+  const ids = referencedAssetIds(master, label);
+  for (const v of Object.values(label.dormant?.values ?? {})) if (typeof v === "string") ids.add(v);
   return ids;
 }

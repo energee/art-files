@@ -3,11 +3,14 @@
 // guide kind here (margin, center, manual) and for creating new ones; a manual
 // guide is removed from the × that appears in the ruler when its handle is
 // hovered or selected (pressed or tabbed to, so a tap shows it on touch), by
-// dragging it back into a ruler, or with Delete while focused. All of that is
-// session view state; the settings popover's margin inset is the exception —
-// it writes the master's guides, so it sits locked under a "Master" heading.
+// dragging it back into a ruler, or with Delete while focused. A free manual
+// guide is session view state; one that layers are anchored to is part of the
+// document, so moving or removing it is an undoable edit of those layers
+// (useGuideAnchors). The settings popover's margin inset also writes the
+// master's guides, so it sits locked under a "Master" heading.
 import {
-  memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type RefObject,
+  memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  type MouseEvent, type PointerEvent, type RefObject,
 } from "react";
 import { useTranslation } from "@/i18n";
 import { ART, PAGE } from "@/layout";
@@ -19,12 +22,14 @@ import {
 import { cn } from "@/lib/utils";
 import { decimalsOf } from "@/numeric";
 import type { PreviewCompareHandle } from "@/components/PreviewCompare";
+import type { LiveView } from "@/useZoomPan";
 import { ScrubField } from "@/components/ScrubField";
 import { Label } from "@/components/ui/label";
 import {
   Popover, PopoverContent, PopoverHeader, PopoverTitle, PopoverTrigger,
 } from "@/components/ui/popover";
 import { RulerUnitPicker } from "@/components/RulerUnitPicker";
+import { GuidePicker, type GuidePickerState } from "@/components/GuidePicker";
 import { Lock, LockOpen } from "lucide-react";
 
 /** The manual-guide × (px) — sits centred in the ruler's thickness. */
@@ -37,6 +42,9 @@ interface Geometry {
   height: number;
   paneLeft: number;
   paneTop: number;
+  /** The pane's border: the view's origin sits inside it, the rects outside. */
+  borderLeft: number;
+  borderTop: number;
   pageLeft: number;
   pageTop: number;
   pageWidth: number;
@@ -98,12 +106,46 @@ function RulerSettings(props: {
   );
 }
 
+/** The pointer's position on each ruler. Its own component so a pointer move
+ *  repaints these two marks, not the tick strips (#728). Mounted only with the
+ *  rulers, the one place the marks exist. The pane offset comes from the
+ *  measured geometry rather than a fresh rect: re-measuring per move is a
+ *  forced layout flush up to 120 times a second, and nothing can move the pane
+ *  without a measure running anyway. */
+function CursorMarkers({ paneRef, paneLeft, paneTop }: {
+  paneRef: RefObject<HTMLDivElement | null>;
+  paneLeft: number;
+  paneTop: number;
+}) {
+  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    const pane = paneRef.current;
+    if (!pane) return;
+    const move = (event: globalThis.PointerEvent) =>
+      setCursor({ x: event.clientX - paneLeft, y: event.clientY - paneTop });
+    const leave = () => setCursor(null);
+    pane.addEventListener("pointermove", move);
+    pane.addEventListener("pointerleave", leave);
+    return () => {
+      pane.removeEventListener("pointermove", move);
+      pane.removeEventListener("pointerleave", leave);
+    };
+  }, [paneRef, paneLeft, paneTop]);
+  if (!cursor || cursor.x <= RULER_SIZE || cursor.y <= RULER_SIZE) return null;
+  return (
+    <>
+      <path d={`M ${cursor.x - 3} 0 h 6 l -3 5 z`} className="fill-primary" />
+      <path d={`M 0 ${cursor.y - 3} v 6 l 5 -3 z`} className="fill-primary" />
+    </>
+  );
+}
+
 /** Memoized, so typing in the inspector skips it (#605); App passes stable
- *  callbacks. */
+ *  callbacks. A zoom or pan reaches it through `view`, not a render of App. */
 export const Rulers = memo(function Rulers(props: {
   paneRef: RefObject<HTMLDivElement | null>;
   previewRef: RefObject<PreviewCompareHandle | null>;
-  transform: { z: number; x: number; y: number };
+  view: Pick<LiveView, "get" | "subscribe">;
   showRulers: boolean;
   unit: LengthUnit;
   onUnitChange: (unit: LengthUnit) => void;
@@ -115,12 +157,16 @@ export const Rulers = memo(function Rulers(props: {
   onMarginChange: (points: number) => void;
   manual: readonly ManualGuide[];
   onAddManual: (axis: GuideAxis, point: number) => void;
-  onMoveManual: (id: number, point: number) => void;
+  /** `held` marks an arrow-key move, which steps by exact points; true on an
+   *  auto-repeat, which folds into the press's undo step. A pointer drop
+   *  passes none and snaps to whole output pixels. */
+  onMoveManual: (id: number, point: number, held?: boolean) => void;
   onRemoveManual: (id: number) => void;
   /** Where a dragged guide should actually land: App snaps it to the layers,
    *  the master's guides and the other manual guides. Identity when nothing
    *  is in range. */
   onSnapGuide?: (axis: GuideAxis, point: number, id?: number) => number;
+  picker?: GuidePickerState;
   /** Not read here: the ticks read PAGE, ART and OUTPUT_DPI, module state App
    *  sets from these two settings while rendering. Props so the memo
    *  re-renders when either changes. */
@@ -129,35 +175,41 @@ export const Rulers = memo(function Rulers(props: {
 }) {
   const { t } = useTranslation();
   const {
-    paneRef, previewRef, transform, showRulers, unit, onUnitChange, showGuides,
+    paneRef, previewRef, view, showRulers, unit, onUnitChange, showGuides,
     marginPt, onMarginChange, manual, onAddManual, onMoveManual, onRemoveManual,
     onSnapGuide,
   } = props;
-  const [geometry, setGeometry] = useState<Geometry | null>(null);
-  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
+  const transform = useSyncExternalStore(view.subscribe, view.get);
+  // The last measure with the view taken out: the page's box at z=1, x=y=0
+  // from the view's origin, so a zoom or pan is arithmetic on it (below).
+  const [fitted, setFitted] = useState<Geometry | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const suppressClick = useRef(false);
 
-  // Reads only refs and a state setter, so its identity is stable.
+  // Reads only refs, stable props and a state setter, so its identity is stable.
   const measure = useCallback(() => {
-    const pane = paneRef.current?.getBoundingClientRect();
+    const paneElement = paneRef.current;
+    const pane = paneElement?.getBoundingClientRect();
     const page = previewRef.current?.getPageElement()?.getBoundingClientRect();
-    if (!pane?.width || !pane.height || !page?.width || !page.height) return;
-    setGeometry({
+    if (!paneElement || !pane?.width || !pane.height || !page?.width || !page.height) return;
+    const { z, x, y } = view.get();
+    setFitted({
       width: pane.width,
       height: pane.height,
       paneLeft: pane.left,
       paneTop: pane.top,
-      pageLeft: page.left - pane.left,
-      pageTop: page.top - pane.top,
-      pageWidth: page.width,
-      pageHeight: page.height,
+      borderLeft: paneElement.clientLeft,
+      borderTop: paneElement.clientTop,
+      pageLeft: (page.left - pane.left - paneElement.clientLeft - x) / z,
+      pageTop: (page.top - pane.top - paneElement.clientTop - y) / z,
+      pageWidth: page.width / z,
+      pageHeight: page.height / z,
     });
-  }, [paneRef, previewRef]);
+  }, [paneRef, previewRef, view]);
 
-  // CSS transforms do not trigger ResizeObserver, so zoom/pan explicitly
-  // re-measures; observers cover pane/sidebar and responsive page resizing.
-  useLayoutEffect(() => { measure(); }, [measure, transform.z, transform.x, transform.y]);
+  // Observers cover pane/sidebar and responsive page resizing. Toggling the
+  // rulers pads the page, which moves it without resizing it at its size cap.
+  useLayoutEffect(() => { measure(); }, [measure, showRulers]);
   useEffect(() => {
     const pane = paneRef.current;
     const page = previewRef.current?.getPageElement();
@@ -168,26 +220,15 @@ export const Rulers = memo(function Rulers(props: {
     return () => observer.disconnect();
   }, [measure, paneRef, previewRef]);
 
-  // Pointer readout lives here rather than in App, so moving across the page
-  // re-renders only this small overlay instead of the complete editor. Not
-  // attached at all when the rulers are hidden — the markers it feeds only
-  // exist inside the ruler strips. The pane offset comes from the measured
-  // geometry rather than a fresh rect: re-measuring per move is a forced
-  // layout flush up to 120 times a second, and nothing can move the pane
-  // without the measure above running anyway.
-  useEffect(() => {
-    const pane = paneRef.current;
-    if (!pane || !geometry || !showRulers) return;
-    const move = (event: globalThis.PointerEvent) =>
-      setCursor({ x: event.clientX - geometry.paneLeft, y: event.clientY - geometry.paneTop });
-    const leave = () => setCursor(null);
-    pane.addEventListener("pointermove", move);
-    pane.addEventListener("pointerleave", leave);
-    return () => {
-      pane.removeEventListener("pointermove", move);
-      pane.removeEventListener("pointerleave", leave);
-    };
-  }, [paneRef, geometry, showRulers]);
+  // CSS transforms do not trigger ResizeObserver, and need not: the view
+  // scales the fitted page about the origin, then offsets it.
+  const geometry = useMemo(() => fitted && {
+    ...fitted,
+    pageLeft: fitted.borderLeft + transform.x + fitted.pageLeft * transform.z,
+    pageTop: fitted.borderTop + transform.y + fitted.pageTop * transform.z,
+    pageWidth: fitted.pageWidth * transform.z,
+    pageHeight: fitted.pageHeight * transform.z,
+  }, [fitted, transform]);
 
   const horizontalTicks = useMemo(() => geometry && showRulers ? rulerTicks({
     visibleStart: RULER_SIZE,
@@ -210,6 +251,7 @@ export const Rulers = memo(function Rulers(props: {
   const locked = useMemo(() => layoutGuides(marginPt), [marginPt]);
 
   if (!geometry) return null;
+  if (props.picker) return <GuidePicker picker={props.picker} manual={manual} unit={unit} geometry={geometry} />;
 
   const xOf = (point: number) =>
     pointToScreen(point, geometry.pageLeft, geometry.pageWidth, PAGE.w);
@@ -274,17 +316,22 @@ export const Rulers = memo(function Rulers(props: {
   }
 
   const shownManual = showGuides ? manual : [];
-  /** A guide line runs the full content box across its axis, stopping at the
-   *  rulers. One shape for all four kinds — margin, center, manual, and the
-   *  one being dragged — so a stroke or clipping change lands once. */
-  const guideLine = (axis: GuideAxis, point: number, key: string, className: string) =>
-    axis === "x" ? (
-      <line key={key} x1={xOf(point)} x2={xOf(point)}
-        y1={contentStart} y2={geometry.height} className={className} />
-    ) : (
-      <line key={key} x1={contentStart} x2={geometry.width}
-        y1={yOf(point)} y2={yOf(point)} className={className} />
-    );
+  /** A guide line across its axis. `span: "pane"` (manual guides and the one
+   *  being dragged) runs the full content box, stopping at the rulers;
+   *  `span: "page"` (margin and centre) stops at the bleed page, 0..PAGE, so
+   *  they don't cross the grey around the label. One shape for all four kinds,
+   *  so a stroke or clipping change lands once. */
+  const guideLine = (
+    axis: GuideAxis, point: number, key: string, className: string, span: "page" | "pane" = "pane",
+  ) => {
+    const onPage = span === "page";
+    if (axis === "x") {
+      const [top, bottom] = onPage ? [yOf(0), yOf(PAGE.h)] : [contentStart, geometry.height];
+      return <line key={key} x1={xOf(point)} x2={xOf(point)} y1={top} y2={bottom} className={className} />;
+    }
+    const [left, right] = onPage ? [xOf(0), xOf(PAGE.w)] : [contentStart, geometry.width];
+    return <line key={key} x1={left} x2={right} y1={yOf(point)} y2={yOf(point)} className={className} />;
+  };
   // The dragged guide is painted at its live point instead of its stored one;
   // a brand-new one (no id yet) is simply appended.
   const paintedManual = drag
@@ -301,11 +348,11 @@ export const Rulers = memo(function Rulers(props: {
         {/* Guides are painted before the opaque rulers so lines stop cleanly
             at their edges even when the transformed page sits underneath. */}
         {showGuides && locked.verticalMargins.map((point, index) =>
-          guideLine("x", point, `margin-x-${index}`, MARGIN_STROKE))}
+          guideLine("x", point, `margin-x-${index}`, MARGIN_STROKE, "page"))}
         {showGuides && locked.horizontalMargins.map((point, index) =>
-          guideLine("y", point, `margin-y-${index}`, MARGIN_STROKE))}
-        {showGuides && guideLine("x", locked.center, "center-x", CENTER_STROKE)}
-        {showGuides && guideLine("y", locked.middle, "center-y", CENTER_STROKE)}
+          guideLine("y", point, `margin-y-${index}`, MARGIN_STROKE, "page"))}
+        {showGuides && guideLine("x", locked.center, "center-x", CENTER_STROKE, "page")}
+        {showGuides && guideLine("y", locked.middle, "center-y", CENTER_STROKE, "page")}
         {paintedManual.map((guide) =>
           guideLine(guide.axis, guide.point, `manual-${guide.id}`, "stroke-primary"))}
 
@@ -343,12 +390,7 @@ export const Rulers = memo(function Rulers(props: {
                 )}
               </g>
             ))}
-            {cursor && cursor.x > RULER_SIZE && cursor.y > RULER_SIZE && (
-              <>
-                <path d={`M ${cursor.x - 3} 0 h 6 l -3 5 z`} className="fill-primary" />
-                <path d={`M 0 ${cursor.y - 3} v 6 l 5 -3 z`} className="fill-primary" />
-              </>
-            )}
+            <CursorMarkers paneRef={paneRef} paneLeft={geometry.paneLeft} paneTop={geometry.paneTop} />
           </>
         )}
       </svg>
@@ -361,7 +403,16 @@ export const Rulers = memo(function Rulers(props: {
           keyboard focus on the handle reveals it too. The × is inert until
           revealed: an invisible-but-clickable target in the ruler would
           delete a guide the moment someone dragged a new one out at the same
-          spot. */}
+          spot. On a touch screen, which has no hover, the × always shows, its
+          reach 44px along the ruler and only the ruler's width across it, so
+          it never takes a press on the preview. The reach is sized from the
+          × as drawn, 11.4px (size-3.5 at the 13px root), not REMOVE_SIZE:
+          17px = ⌈(44 − 11.4) / 2⌉ along the ruler; across it, 3px is the ×'s
+          offset from the ruler's outer edge, so the reach starts at that edge
+          and stops short of the inner one. Two side effects are accepted:
+          guides closer than about 28px have overlapping reaches (the later
+          guide in DOM order wins), and a press in the ruler within about
+          23px of a guide hits its × instead of starting a new guide. */}
       {shownManual.map((guide) => {
         const vertical = guide.axis === "x";
         const kind = t(vertical ? "Vertical" : "Horizontal");
@@ -382,10 +433,11 @@ export const Rulers = memo(function Rulers(props: {
               onKeyDown={(event) => {
                 if (event.key === "Delete" || event.key === "Backspace") {
                   event.preventDefault(); event.stopPropagation(); onRemoveManual(guide.id);
-                } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
+                } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)
+                  && !event.metaKey && !event.ctrlKey && !event.altKey) { // ⌘← is the app's, not a move
                   event.preventDefault(); event.stopPropagation();
                   const forward = event.key === "ArrowRight" || event.key === "ArrowDown";
-                  onMoveManual(guide.id, guide.point + (forward ? 1 : -1) * (event.shiftKey ? 10 : 1));
+                  onMoveManual(guide.id, guide.point + (forward ? 1 : -1) * (event.shiftKey ? 10 : 1), event.repeat);
                 }
               }}
               onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={cancelDrag}
@@ -398,8 +450,11 @@ export const Rulers = memo(function Rulers(props: {
                 "pointer-events-none text-muted-foreground opacity-0",
                 "group-hover:pointer-events-auto group-hover:opacity-100",
                 "group-focus-within:pointer-events-auto group-focus-within:opacity-100",
+                "touch:pointer-events-auto touch:opacity-100 touch:after:absolute touch:after:content-['']",
                 "hover:bg-destructive-soft hover:text-destructive-text focus-visible:ring-2 focus-visible:ring-ring",
-                vertical ? "left-0 -translate-x-1/2" : "top-0 -translate-y-1/2")}
+                vertical
+                  ? "left-0 -translate-x-1/2 touch:after:-inset-x-[17px] touch:after:-inset-y-[3px]"
+                  : "top-0 -translate-y-1/2 touch:after:-inset-y-[17px] touch:after:-inset-x-[3px]")}
               style={vertical
                 ? { top: (RULER_SIZE - REMOVE_SIZE) / 2 }
                 : { left: (RULER_SIZE - REMOVE_SIZE) / 2 }}>
@@ -429,9 +484,12 @@ export const Rulers = memo(function Rulers(props: {
             onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={cancelDrag}
             onClick={onStripClick} />
           <Popover>
+            {/* On a touch screen the corner grows to a 44px target over the
+                rulers' ends; the right and bottom padding keep the unit
+                centred in the painted corner. */}
             <PopoverTrigger
               style={{ height: RULER_SIZE, width: RULER_SIZE }}
-              className="pointer-events-auto absolute top-0 left-0 z-10 grid place-items-center rounded-none bg-transparent p-0 text-[8px] leading-none font-normal text-muted-foreground outline-none hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="pointer-events-auto absolute top-0 left-0 z-10 grid place-items-center rounded-none bg-transparent p-0 touch:min-h-tap touch:min-w-tap touch:pr-6 touch:pb-6 text-[8px] leading-none font-normal text-muted-foreground outline-none hover:bg-muted/70 touch:hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               title={t("Ruler settings ({{unit}})", { unit })} aria-label={t("Ruler settings, current unit {{unit}}", { unit })}>
               {unit}
             </PopoverTrigger>

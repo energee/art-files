@@ -9,6 +9,7 @@ import { isPlain } from "./merge";
 import { anchorFraction } from "./position";
 import { PT_STEP, roundToStep } from "../numeric";
 import type { LayerPatch } from "./editRecords";
+import { detachPatch } from "./guideAnchor";
 
 export const isBound = (y: unknown): y is RelativeY => isPlain(y) && typeof y.below === "string";
 
@@ -22,7 +23,7 @@ export const pt = (v: number) => roundToStep(v, PT_STEP);
 export function unbindPatch(layer: Layer, box: Box): LayerPatch {
   const b = bindingOf(layer);
   return b?.side === "left" || b?.side === "right"
-    ? { binding: null, x: pt(box.x), anchor: "left", guideX: "none" }
+    ? { ...detachPatch(layer, "x", box), binding: null }
     : { binding: null, y: pt(box.y), vAnchor: "top", guideY: "none" };
 }
 

@@ -15,6 +15,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LayerInspector } from "../src/components/LayerInspector";
 import { FieldPair, Row } from "../src/components/LayerInspectorControls";
 import { ScrubField } from "../src/components/ScrubField";
+import type { Peer } from "../src/model/multiEdit";
+import { DESIGN_DPI, SHIPPED_BLEED_IN, setOutputDpi } from "../src/layout";
 import type {
   BarcodeLayer, ImageLayer, Layer, QrLayer, TextLayer,
 } from "../src/model/layers";
@@ -62,6 +64,7 @@ function render(layer: Layer, over: Partial<Parameters<typeof LayerInspector>[0]
   const props: Parameters<typeof LayerInspector>[0] = {
     layer, layerNames: NAMES, overridden: { variant: new Set<string>(), label: new Set<string>() },
     onChange: vi.fn(), onReset: vi.fn(), onUnbind: vi.fn(), onBind: vi.fn(),
+    onPickGuide: vi.fn(), onResetGuide: vi.fn(), onMatchGuide: vi.fn(), onDetachGuide: vi.fn(),
     ...over,
   };
   act(() => { root.render(createElement(LayerInspector, props)); });
@@ -161,6 +164,25 @@ describe("LayerInspector header", () => {
     expect(byLabel("Fillable")).toBeNull();
   });
 
+  // The header is the selection's action bar: Show (the list's eye, not a
+  // second icon for the same setting), Lock and Remove.
+  it("shows the list's eye for power, and removes from a header button", () => {
+    const { onRemove } = render(text(), { onRemove: vi.fn() });
+    const power = byLabel("Enabled")!;
+    expect(power.getAttribute("title")).toBe("Hide from preview and exports");
+    expect(power.querySelector("svg")!.getAttribute("class")).toContain("lucide-eye");
+    render(text({ enabled: false }), { onRemove });
+    expect(byLabel("Enabled")!.getAttribute("title")).toBe("Show in preview and exports");
+    expect(byLabel("Enabled")!.querySelector("svg")!.getAttribute("class")).toContain("lucide-eye-off");
+    const remove = byLabel("Remove layer")!;
+    expect(remove.parentElement).toBe($("#name-name")!.parentElement);
+    click(remove);
+    expect(onRemove).toHaveBeenCalledTimes(1);
+    // No handler, no button.
+    render(text());
+    expect(byLabel("Remove layer")).toBeNull();
+  });
+
   // Page art can't be dragged, so a lock would do nothing there.
   it("offers no lock on page art", () => {
     render(image({ id: "background", name: "Background", role: "background", fit: "cover", locked: true }));
@@ -170,18 +192,49 @@ describe("LayerInspector header", () => {
     expect(byLabel("Locked")).toBeNull();
   });
 
-  // #1: the inspector edits the last-picked layer only, while drag, reorder
-  // and delete act on the whole selection — so it says so, without taking focus.
-  it("names the one layer it edits when several are selected", () => {
-    render(text(), { selectionCount: 3 });
-    const note = $("#name-selection-note")!;
-    expect(note.textContent).toBe("Editing Name only (3 selected)");
-    expect(note.getAttribute("tabindex")).toBeNull();
-    // The name input points at the note so it is announced with the field.
-    expect($("#name-name")!.getAttribute("aria-describedby")).toBe("name-selection-note");
-    render(text(), { selectionCount: 1 });
-    expect($("#name-selection-note")).toBeNull();
-    expect($("#name-name")!.getAttribute("aria-describedby")).toBeNull();
+  // With several layers selected the sheet shows only what they share, and
+  // every control it shows writes to all of them (src/model/multiEdit.ts).
+  it("heads a multi-selection with its count, in place of the rename box", () => {
+    render(text(), { others: [{ layer: image() }, { layer: qr() }] });
+    const heading = $("#name-name")!;
+    expect(heading.tagName).toBe("H2");
+    expect(heading.textContent).toBe("3 layers");
+    expect(byLabel("Layer name")).toBeNull();
+    render(text());
+    expect(($("#name-name") as HTMLInputElement).value).toBe("Name");
+  });
+
+  it("hides what belongs to one layer: content, binding and template settings", () => {
+    const bound = text({ y: { below: "logo", gap: 4 } });
+    render(bound, { content: createElement("p", { id: "content" }, "content"), others: [{ layer: text({ id: "tagline" }) }] });
+    expect($("#content")).toBeNull();
+    expect(container.textContent).not.toContain("Template field settings");
+    expect(container.textContent).not.toContain("Unbind");
+    expect(byLabel("Bind to layer…")).toBeNull();
+    // Same kind, so Typography stays.
+    expect(container.textContent).toContain("Typography");
+    expect(container.textContent).toContain("Color");
+  });
+
+  it("shows a kind's section only when every selected layer is that kind", () => {
+    render(text(), { others: [{ layer: barcode() }] });
+    expect(container.textContent).not.toContain("Typography");
+    expect(container.textContent).toContain("Position");
+    expect(container.textContent).toContain("Color");
+  });
+
+  it("marks a control the selected layers differ on, and a click matches them", () => {
+    const other = text({ id: "tagline", size: 9 });
+    const { onChange } = render(text(), { others: [{ layer: other }] });
+    const marks = [...container.querySelectorAll("[data-mixed]")];
+    expect(marks.map((m) => m.getAttribute("aria-label")))
+      .toEqual(["Selected layers differ. Click to set Size on all of them."]);
+    click(marks[0]);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith({ size: 15.83 });
+    // One layer selected: nothing to differ from.
+    render(text());
+    expect($("[data-mixed]")).toBeNull();
   });
 
   // #2: a layer only an OFF variant adds is not drawn, and edits to it are
@@ -200,7 +253,8 @@ describe("LayerInspector header", () => {
 
 
   // One app-wide unit (rulers, View → Units) converts the length fields; the
-  // inspector spends no row on it. Fixed-unit fields say why they don't follow.
+  // inspector spends no row on it. Fixed-unit fields say why they don't follow;
+  // stroke width follows the unit, so its addon has no title.
   it("has no Lengths in row, and titles the fixed-unit addons", () => {
     render(text({ style: { ...STYLE, stroke: "#000000" } }), { unit: "mm" });
     expect(byLabel("Lengths in")).toBeNull();
@@ -209,7 +263,7 @@ describe("LayerInspector header", () => {
       $(`#${id}`)!.closest("[data-slot=input-group]")!.querySelector("[title]")?.getAttribute("title");
     expect(addonTitle("name-size")).toBe("Type size is always points");
     expect(addonTitle("name-tracking")).toBe("Letter spacing is always points");
-    expect(addonTitle("name-stroke-width")).toBe("Stroke width is pixels at 600 DPI");
+    expect(addonTitle("name-stroke-width")).toBeUndefined();
     render(image({ id: "background", name: "Background", role: "background", fit: "cover" }), { unit: "mm" });
     expect(byLabel("Lengths in")).toBeNull();
   });
@@ -244,12 +298,20 @@ describe("LayerInspector position", () => {
     expect(onChange).toHaveBeenLastCalledWith({ rotation: 0 });
   });
 
-  it("edits the fill contract — placeholder always, range only for a number", () => {
+  it("shares the name until a custom placeholder is requested and preserves distinct examples", () => {
     const { onChange } = render(text({ placeholder: "Name" }));
+    expect($("#name-placeholder")).toBeNull();
+    click(Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Customize placeholder")!);
     const box = $("#name-placeholder") as HTMLInputElement;
     expect(box.value).toBe("Name");
     type(box, "Beer name");
     expect(onChange).toHaveBeenLastCalledWith({ placeholder: "Beer name" });
+    render(text({ id: "abv", name: "ABV", placeholder: "#", input: "number" }));
+    expect(($("#abv-placeholder") as HTMLInputElement).value).toBe("#");
+  });
+
+  it("shows range only for a number", () => {
+    const { onChange } = render(text());
     // Range is meaningless for rich text and hidden until the input is one.
     expect($("#name-min")).toBeNull();
     render(text({ input: "number", min: 0, max: 20 }), { onChange });
@@ -298,19 +360,20 @@ describe("LayerInspector position", () => {
     expect(onBind).toHaveBeenCalledWith("description", "left");
   });
 
-  // Compact Position (plan inspector-density, decisions 5/7/13): pairs, and
-  // Bind as an icon button on Rotation's row.
+  // Compact coordinates stay paired; anchoring and binding are named actions.
   const pairOf = (el: Element | null) => el?.closest(".grid-cols-2") ?? null;
 
-  it("puts X and Y in one pair, and the two guides in another", () => {
-    render(text());
+  it("pairs X and Y and opens the visual picker through a named Anchor button", () => {
+    const { onPickGuide, onChange } = render(text());
     const xy = pairOf($("#name-x"));
     expect(xy).not.toBeNull();
     expect(xy!.contains($("#name-y"))).toBe(true);
-    const guides = pairOf(byLabel("Horizontal guide"));
-    expect(guides).not.toBeNull();
-    expect(guides).not.toBe(xy);
-    expect(guides!.contains(byLabel("Vertical guide"))).toBe(true);
+    const anchor = [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Anchor to guide")!;
+    click(anchor);
+    expect(onPickGuide).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(byLabel("Anchor to left guide")).toBeNull();
+    expect(byLabel("Anchor to top guide")).toBeNull();
   });
 
   it("renders the remaining axis alone when a binding hides the other", () => {
@@ -322,12 +385,14 @@ describe("LayerInspector position", () => {
     expect(pairOf($("#name-x"))).toBeNull();
   });
 
-  it("Bind is an icon button on the rotation row, named Bind to layer…", () => {
+  it("offers distinct visible Rotate and Bind actions", () => {
     render(text());
     const bind = byLabel("Bind to layer…")!;
+    const rotate = byLabel("Rotate 90°")!;
     expect(bind.tagName).toBe("BUTTON");
-    expect(bind.textContent?.trim()).toBe("");
-    expect(bind.parentElement!.contains(byLabel("Rotate 90°"))).toBe(true);
+    expect(bind.textContent?.trim()).toBe("Bind to layer…");
+    expect(rotate.textContent?.trim()).toBe("Rotate 90°");
+    expect(bind.contains(rotate)).toBe(false);
     click(bind);
     expect(byLabel("Bind to Description")).not.toBeNull();
   });
@@ -371,6 +436,18 @@ describe("LayerInspector geometry follows the kind", () => {
     expect(onChange).toHaveBeenLastCalledWith({ align: "left" });
     click(byLabel("Uppercase")!);
     expect(onChange).toHaveBeenLastCalledWith({ style: { uppercase: true } });
+  });
+
+  it("tracks heading changes without losing access to a saved scale on plain text", () => {
+    render(text());
+    expect($("#name-header-scale")).toBeNull();
+    const { onChange } = render(text({ lines: [{ text: "Hazy", ...STYLE, header: true }] }));
+    type($("#name-header-scale")!, "1.5");
+    expect(onChange).toHaveBeenLastCalledWith({ headerScale: 1.5 });
+    render(text({ headerScale: 1.5 }));
+    expect(($("#name-header-scale") as HTMLInputElement).value).toBe("1.5");
+    render(text());
+    expect($("#name-header-scale")).toBeNull();
   });
 
   it("after blur a field shows exactly the number it applied (#135)", () => {
@@ -431,6 +508,123 @@ describe("LayerInspector geometry follows the kind", () => {
     render(image(), { rasterArt: false });
     expect($("#logo-w")).not.toBeNull();
     expect(byLabel("Tint raster")).toBeNull();
+  });
+
+  it("print masks edit alpha effect and inversion, not artwork ink or tint", () => {
+    const mask = image({ id: "print-mask", name: "Mask", role: "printMask" });
+    const { onChange, onDuplicateMask } = render(mask, { rasterArt: true, onDuplicateMask: vi.fn() });
+    expect(byLabel("Effect")!.textContent).toContain("Reveal metallic");
+    expect(byLabel("Invert mask")!.getAttribute("aria-checked")).toBe("false");
+    expect(byLabel("Tint raster")).toBeNull();
+    expect(byLabel("Outer stroke")).toBeNull();
+    expect($("#print-mask-fill")).toBeNull();
+    expect($("#print-mask-x")).not.toBeNull();
+    expect($("#print-mask-y")).not.toBeNull();
+    expect(byLabel("Layer name")).not.toBeNull();
+    expect(byLabel("Enabled")).not.toBeNull();
+    expect(byLabel("Locked")).not.toBeNull();
+    type($("#print-mask-w")!, "70");
+    expect(onChange).toHaveBeenLastCalledWith({ w: 70 });
+    type($("#print-mask-h")!, "45");
+    expect(onChange).toHaveBeenLastCalledWith({ h: 45 });
+    click(byLabel("Invert mask")!);
+    expect(onChange).toHaveBeenLastCalledWith({ invertMask: true });
+    click(byLabel("Duplicate mask")!);
+    expect(onDuplicateMask).toHaveBeenCalledTimes(1);
+    render({ ...mask, maskEffect: "white", invertMask: true }, { onChange });
+    expect(byLabel("Effect")!.textContent).toContain("Add white ink");
+    expect(byLabel("Invert mask")!.getAttribute("aria-checked")).toBe("true");
+    click(byLabel("Invert mask")!);
+    expect(onChange).toHaveBeenLastCalledWith({ invertMask: false });
+  });
+
+  it("print mask effect options write only the mask setting", () => {
+    const { onChange } = render(image({ role: "printMask" }));
+    click(byLabel("Effect")!);
+    const white = [...document.querySelectorAll('[role="option"]')].find((option) => option.textContent === "Add white ink")!;
+    act(() => white.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" })));
+    click(white);
+    expect(onChange).toHaveBeenLastCalledWith({ maskEffect: "white" });
+  });
+
+  it("floating masks expose effect and inversion before opening properties", () => {
+    const mask = image({ role: "printMask" });
+    const anchor: NonNullable<Parameters<typeof LayerInspector>[0]["anchor"]> = {
+      pane: { current: null }, page: () => null, layerId: mask.id,
+      liveView: { get: () => ({ z: 1, x: 0, y: 0 }), set: vi.fn(), subscribe: () => () => {} },
+    };
+    const onSection = vi.fn();
+    const { onChange, onDuplicateMask } = render(mask, {
+      anchor, section: null, onSection, rasterArt: true, onDuplicateMask: vi.fn(),
+    });
+    expect(byLabel("Effect")!.closest("[hidden]")).toBeNull();
+    expect(byLabel("Invert mask")!.closest("[hidden]")).toBeNull();
+    expect($("#logo-w")!.closest("[hidden]")).not.toBeNull();
+    expect(byLabel("Quick Fill color")).toBeNull();
+    expect(byLabel("Tint raster")).toBeNull();
+    click(byLabel("Invert mask")!);
+    expect(onChange).toHaveBeenLastCalledWith({ invertMask: true });
+    render(mask, { anchor, section: "properties", onSection, onChange, onDuplicateMask });
+    expect($("#logo-w")!.closest("[hidden]")).toBeNull();
+    click(byLabel("Duplicate mask")!);
+    expect(onDuplicateMask).toHaveBeenCalledTimes(1);
+    click(byLabel("Position")!);
+    expect(onSection).toHaveBeenLastCalledWith("position");
+    render(mask, { anchor, section: "position", onChange });
+    expect($("#logo-x")!.closest("[hidden]")).toBeNull();
+    type($("#logo-x")!, "35");
+    expect(onChange).toHaveBeenLastCalledWith({ x: 35 });
+  });
+
+  it("mask settings retain their own source reset badges", () => {
+    const { onReset } = render(image({ role: "printMask", maskEffect: "white", invertMask: true }), {
+      overridden: { variant: new Set(["maskEffect"]), label: new Set(["invertMask"]), variantName: "White" },
+    });
+    click(byLabel("Reset Effect to the master")!);
+    expect(onReset).toHaveBeenLastCalledWith("maskEffect", "variant");
+    click(byLabel("Reset Invert mask to this label's master value")!);
+    expect(onReset).toHaveBeenLastCalledWith("invertMask", "label");
+  });
+
+  it("mixed image selections keep geometry but hide non-shared mask and artwork controls", () => {
+    const mask = image({ id: "print-mask", role: "printMask", maskEffect: "white" });
+    render(mask, { rasterArt: true, others: [{ layer: image(), raster: true }], onDuplicateMask: vi.fn() });
+    expect($("#print-mask-w")).not.toBeNull();
+    expect(byLabel("Effect")).toBeNull();
+    expect(byLabel("Invert mask")).toBeNull();
+    expect(byLabel("Duplicate mask")).toBeNull();
+    expect(byLabel("Tint raster")).toBeNull();
+    expect(byLabel("Outer stroke")).toBeNull();
+    render(image(), { rasterArt: true, others: [{ layer: mask, raster: true }] });
+    expect($("#logo-w")).not.toBeNull();
+    expect(byLabel("Effect")).toBeNull();
+    expect(byLabel("Tint raster")).toBeNull();
+    expect(byLabel("Outer stroke")).toBeNull();
+  });
+
+  it("multi-mask controls mark differences and keep duplicate a single-layer action", () => {
+    const mask = image({ role: "printMask" });
+    const { onChange } = render(mask, {
+      others: [{ layer: image({ id: "second-mask", role: "printMask", invertMask: true, maskEffect: "white" }) }],
+      onDuplicateMask: vi.fn(),
+    });
+    expect(byLabel("Effect")).not.toBeNull();
+    expect(byLabel("Invert mask")).not.toBeNull();
+    expect(byLabel("Duplicate mask")).toBeNull();
+    click(byLabel("Selected layers differ. Click to set Effect on all of them.")!);
+    expect(onChange).toHaveBeenLastCalledWith({ maskEffect: undefined });
+    click(byLabel("Selected layers differ. Click to set Invert mask on all of them.")!);
+    expect(onChange).toHaveBeenLastCalledWith({ invertMask: undefined });
+  });
+
+  it("only independently positioned masks expose duplication and effect controls", () => {
+    const onDuplicateMask = vi.fn();
+    for (const role of ["art", "background", "mask"] as const) {
+      render(image({ role }), { onDuplicateMask });
+      expect(byLabel("Duplicate mask")).toBeNull();
+      expect(byLabel("Effect")).toBeNull();
+      expect(byLabel("Invert mask")).toBeNull();
+    }
   });
 
   it("background image layer fills the page without ineffective geometry controls", () => {
@@ -508,7 +702,7 @@ describe("LayerInspector style", () => {
     expect($("#name-stroke-width")).toBeNull();
     click(byLabel("Outer stroke")!);
     expect(onChange).toHaveBeenLastCalledWith({ style: { stroke: "#000000" } });
-    render(text({ style: { ...STYLE, stroke: "#000000" } }), { onChange });
+    render(text({ style: { ...STYLE, stroke: "#000000" } }), { onChange, unit: "px" });
     type($("#name-stroke-width")!, "20");
     expect(onChange).toHaveBeenLastCalledWith({ style: { strokeWidth: 20 } });
   });
@@ -562,6 +756,53 @@ describe("LayerInspector override badges", () => {
     expect(badge).not.toBeNull();
     click(badge!);
     expect(onReset).toHaveBeenCalledWith("style.fill", "variant");
+  });
+
+  // A reset is offered on demand, not as a standing mark: it shows while its
+  // row is hovered or holds focus, and an unchanged field reserves no slot.
+  it("hides a reset until its row is hovered or focused, and names the field", () => {
+    render(text(), { overridden: from([], ["size"]) });
+    const reset = byLabel("Reset Size to this label's master value")!;
+    expect(reset.getAttribute("title")).toBe("Reset Size");
+    expect(reset.className).toContain("opacity-0");
+    expect(reset.className).toContain("group-hover/reset:opacity-100");
+    expect(reset.className).toContain("group-focus-within/reset:opacity-100");
+    expect(reset.closest(".group\\/reset")).not.toBeNull();
+    // Every reset sits in a row that reveals it.
+    render(text({ style: { ...STYLE, stroke: "#000000" } }), { overridden: from([], [
+      "enabled", "locked", "x", "y", "guideX", "guideY", "rotation", "fontFamily", "size", "align", "width",
+      "leading", "headerScale", "style.letterSpacing", "style.uppercase", "style.fill", "style.layer",
+      "style.stroke", "style.strokeLayer", "style.strokeWidth",
+    ]) });
+    const resets = [...container.querySelectorAll('[aria-label^="Reset "]')];
+    expect($("#name-actions")!.querySelector('[aria-label^="Reset "]')).toBeNull();
+    expect(byLabel("Reset Size to this label's master value")).not.toBeNull();
+    for (const el of resets) expect(el.closest(".group\\/reset"), el.getAttribute("aria-label")!).not.toBeNull();
+    // The slot beside an unchanged full-width field holds no width open.
+    render(text());
+    expect($("#name-size")!.closest(".group\\/reset")!.innerHTML).not.toContain("min-w-6");
+  });
+
+  // A touch screen has no hover, so a reset is never hidden there: it shows
+  // wherever its field is overridden, as a 44px button in space of its own,
+  // so a first tap into a field cannot land on it and reset the value.
+  it("gives a touch screen a visible 44px reset with no invisible reach", () => {
+    render(text(), { overridden: from([], ["size", "x"]) });
+    for (const name of ["Size", "X"]) {
+      const reset = byLabel(`Reset ${name} to this label's master value`)!;
+      const classes = reset.className.split(" ");
+      expect(classes).toContain("touch:size-tap");
+      expect(classes).toContain("touch:opacity-100");
+      // Shown, so tappable: nothing turns its pointer events off, on touch or not.
+      expect(reset.className).not.toContain("pointer-events-none");
+      // Its box is its target: no touch-only hit area or margin reaching
+      // over a neighbouring input (Task 2.6's mistake).
+      expect(reset.className).not.toContain("touch:after:");
+      // A mouse still waits for hover or focus.
+      expect(classes).toContain("opacity-0");
+      expect(classes).toContain("group-hover/reset:opacity-100");
+      expect(reset.parentElement!.className).not.toMatch(/(^|\s)(touch:)?-?m[trblxy]?-/);
+    }
   });
 
   it("colours the override mark info, not primary (docs/plans/template-switch.md, Task 3)", () => {
@@ -620,7 +861,7 @@ describe("LayerInspector override badges", () => {
     expect(onReset).toHaveBeenLastCalledWith("y", "label");
     // A guide or binding override, set before Position was hidden, too.
     const guides = render(bg, { overridden: from(["guideX"], ["binding"]) });
-    click(byLabel("Reset Horizontal guide to the master")!);
+    click(byLabel("Reset Vertical guide to the master")!);
     expect(guides.onReset).toHaveBeenLastCalledWith("guideX", "variant");
     click(byLabel("Reset Binding to this label's master value")!);
     expect(guides.onReset).toHaveBeenLastCalledWith("binding", "label");
@@ -636,23 +877,81 @@ describe("LayerInspector override badges", () => {
   });
 });
 
-it("one control per axis: picking a guide anchors that edge on it with offset 0", () => {
-  const { onChange } = render(text());
-  click(byLabel("Anchor to middle guide")!);
-  expect(onChange).toHaveBeenLastCalledWith({ guideY: "middle", y: 0, vAnchor: "top" });
-  click(byLabel("Anchor to bottom guide")!);
-  expect(onChange).toHaveBeenLastCalledWith({ guideY: "bottom", y: 0, vAnchor: "bottom" });
-  click(byLabel("Anchor to left guide")!);
-  expect(onChange).toHaveBeenLastCalledWith({ guideX: "left", x: 0, anchor: "left" });
-  click(byLabel("Anchor to center guide")!);
-  expect(onChange).toHaveBeenLastCalledWith({ guideX: "center", x: 0, anchor: "center" });
-  click(byLabel("Anchor to right guide")!);
-  expect(onChange).toHaveBeenLastCalledWith({ guideX: "right", x: 0, anchor: "right" });
-  // The old anchor / edge / detach controls are gone.
-  expect(byLabel("Anchor right")).toBeNull();
-  expect(byLabel("Y places the top edge")).toBeNull();
-  expect(byLabel("Detach from guide")).toBeNull();
-  expect(byLabel("Detach from horizontal guide")).toBeNull();
+// A guide is named by its line's direction, as the picker names it
+// ("Vertical guide at …"): guideX places on a vertical line, guideY on a
+// horizontal one.
+describe("LayerInspector guide badge names", () => {
+  it("names guideX the vertical guide and guideY the horizontal guide", () => {
+    const { onReset } = render(text({ guideX: "left", guideY: "top" }), {
+      overridden: { variant: new Set(), label: new Set(["guideX", "guideY"]) },
+    });
+    click(byLabel("Reset Vertical guide to this label's master value")!);
+    expect(onReset).toHaveBeenLastCalledWith("guideX", "label");
+    click(byLabel("Reset Horizontal guide to this label's master value")!);
+    expect(onReset).toHaveBeenLastCalledWith("guideY", "label");
+  });
+});
+
+describe("LayerInspector guide relationships", () => {
+  it("names legacy relationships and keeps offset resets separate from detaching", () => {
+    const { onChange, onResetGuide, onDetachGuide } = render(text({
+      guideX: "right", anchor: "right", x: 6,
+      guideY: "middle", vAnchor: "top", y: -4,
+    }));
+    expect(container.textContent).toContain("X: Right edge to Right guide");
+    expect(container.textContent).toContain("Y: Vertical center to Middle guide");
+    expect($('label[for="name-x"]')?.textContent).toBe("X offset");
+    expect($('label[for="name-y"]')?.textContent).toBe("Y offset");
+    // The parent resets only the selected layers anchored on that axis.
+    click(byLabel("Reset X offset to zero")!);
+    expect(onResetGuide).toHaveBeenLastCalledWith("x");
+    click(byLabel("Reset Y offset to zero")!);
+    expect(onResetGuide).toHaveBeenLastCalledWith("y");
+    const detachX = byLabel("Detach X from guide")!;
+    expect(detachX.getAttribute("title")).toBe("Detach X from guide");
+    click(detachX);
+    expect(onDetachGuide).toHaveBeenLastCalledWith("x");
+    click(byLabel("Detach Y from guide")!);
+    expect(onDetachGuide).toHaveBeenLastCalledWith("y");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("names custom guide coordinates from the trim origin in the active unit", () => {
+    render(text({
+      guideX: { line: { id: 3, point: SHIPPED_BLEED_IN * 72 + 72 }, edge: "right" }, x: 0,
+      guideY: { line: "top", edge: "middle" }, y: 2,
+    }), { unit: "in" });
+    expect(container.textContent).toContain("X: Right edge to Vertical guide at 1.000 in");
+    expect(container.textContent).toContain("Y: Vertical center to Top guide");
+    expect((byLabel("Reset X offset to zero") as HTMLButtonElement).disabled).toBe(true);
+    expect((byLabel("Reset Y offset to zero") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps label, variant and mixed guide resets even without an active guide", () => {
+    const { onReset, onMatchGuide } = render(text(), {
+      overridden: { variant: new Set(["guideX"]), label: new Set(["guideX"]) },
+      others: [{ layer: text({ id: "other", guideX: "right" }) }],
+    });
+    const variant = byLabel("Reset Vertical guide to the master")!;
+    const label = byLabel("Reset Vertical guide to this label's master value")!;
+    click(label);
+    expect(onReset).toHaveBeenLastCalledWith("guideX", "label");
+    click(variant);
+    expect(onReset).toHaveBeenLastCalledWith("guideX", "variant");
+    click(byLabel("Selected layers differ. Click to set Vertical guide on all of them.")!);
+    // The parent re-anchors each layer in place (useGuideAnchors.matchSelected).
+    expect(onMatchGuide).toHaveBeenLastCalledWith("x");
+    expect(byLabel("Detach X from guide")).toBeNull();
+  });
+
+  it("disables actions without their optional parent handlers", () => {
+    render(text({ guideX: "left", x: 4 }), { onPickGuide: undefined, onResetGuide: undefined, onDetachGuide: undefined, onBind: undefined });
+    const anchor = [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Anchor to guide")!;
+    expect(anchor.disabled).toBe(true);
+    expect((byLabel("Reset X offset to zero") as HTMLButtonElement).disabled).toBe(true);
+    expect((byLabel("Detach X from guide") as HTMLButtonElement).disabled).toBe(true);
+    expect((byLabel("Bind to layer…") as HTMLButtonElement).disabled).toBe(true);
+  });
 });
 
 // docs/plans/choice-input.md, Task 6. Authoring the vocabulary a filler picks
@@ -751,7 +1050,7 @@ it("keeps typography together and template-only settings in a closed disclosure"
   const details = $("details") as HTMLDetailsElement;
   expect(details.open).toBe(false);
   expect(details.querySelector("summary")?.textContent).toContain("Template field settings");
-  expect(details.querySelector("#name-placeholder")).not.toBeNull();
+  expect(details.textContent).toContain("Customize placeholder");
   expect(details.querySelector("#name-choice-0-value")).not.toBeNull();
   expect($("#name-size")!.parentElement?.closest("details")).toBeNull();
   expect(Array.from(container.querySelectorAll("h2")).map((el) => el.textContent))
@@ -858,6 +1157,34 @@ it("converts barcode and QR dimensions while preserving their point-based model"
   expect(($("#qr-size") as HTMLInputElement).value).toBe("25.4");
   type($("#qr-size")!, "12.7");
   expect(onChange).toHaveBeenLastCalledWith({ size: 36 });
+});
+
+// Stroke width follows the unit picker, but is saved in px at 600 DPI
+// (layout.ts PX): 15px is 1.8pt, 0.635mm.
+it("shows and edits stroke width in the picked unit, keeping the model in 600 DPI px", () => {
+  const stroked = { style: { ...STYLE, stroke: "#000000" as const } };
+  const { onChange } = render(text(stroked), { unit: "mm" });
+  const addon = $("#name-stroke-width")!.closest("[data-slot=input-group]")!
+    .querySelector("[data-slot=input-group-addon]")!.textContent;
+  expect(addon).toBe("mm");
+  expect(($("#name-stroke-width") as HTMLInputElement).value).toBe("0.635");
+  type($("#name-stroke-width")!, "1");
+  const stored = (vi.mocked(onChange).mock.lastCall?.[0] as { style: { strokeWidth: number } }).style.strokeWidth;
+  expect(stored).toBeCloseTo(23.62, 2);
+  // The 1 to 60 px clamp holds in the shown unit: 10mm is past 60px.
+  type($("#name-stroke-width")!, "10");
+  expect(onChange).toHaveBeenLastCalledWith({ style: { strokeWidth: 60 } });
+  render(text(stroked), { unit: "pt", onChange });
+  expect(($("#name-stroke-width") as HTMLInputElement).value).toBe("1.8");
+  // Pixels in the picker are output pixels, like every px field; the saved
+  // width stays 600 DPI px, so at 300 DPI 15 saved px read 7.5.
+  setOutputDpi(300);
+  try {
+    render(text(stroked), { unit: "px", onChange });
+    expect(($("#name-stroke-width") as HTMLInputElement).value).toBe("7.5");
+  } finally {
+    setOutputDpi(DESIGN_DPI);
+  }
 });
 
 it("changes only the selected layer's font and offers inheritance", async () => {
@@ -1031,5 +1358,110 @@ describe("FieldPair", () => {
     // Compact: the input group fills its cell, not a fixed w-24/w-28.
     const group = x.parentElement!;
     expect(group.className).not.toMatch(/\bw-2[48]\b/);
+  });
+});
+
+describe("on a touch screen", () => {
+  const overridden = { variant: new Set<string>(), label: new Set(["x"]) };
+  const resetX = () => $(`button[aria-label="Reset X to this label's master value"]`) as HTMLButtonElement;
+
+  // Review Focus 4
+  it("a reset acts on a click, never on a press that scrolls away", () => {
+    const { onReset } = render(text(), { overridden });
+    act(() => {
+      resetX().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+      resetX().dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerType: "touch" }));
+    });
+    expect(onReset).not.toHaveBeenCalled();
+    click(resetX());
+    expect(onReset).toHaveBeenCalledWith("x", "label");
+  });
+
+  // Review Focus 4
+  it("on touch a stacked row's reset sits beside its field, not over it", () => {
+    act(() => { root.render(createElement(Row, { badge: createElement("button", { id: "b" }), children: createElement("div", { id: "field" }) })); });
+    const classes = $("#field")!.parentElement!.className.split(" ");
+    for (const c of ["touch:flex", "touch:items-end", "touch:[&>:first-child]:min-w-0", "touch:[&>:first-child]:flex-1"]) {
+      expect(classes).toContain(c);
+    }
+    // Ungated, it would change the desktop.
+    expect(classes).not.toContain("flex");
+    const wrapper = $("#field")!.parentElement!;
+    // The badge's own span (BadgeSlot's sits inside it).
+    expect(wrapper.lastElementChild!.className).toBe("absolute right-0 top-0 touch:static");
+  });
+
+  // Base UI's scrub area blocks scrolling on any one-finger touchstart, so on
+  // touch the name takes no pointer input and the finger reaches the panel.
+  // A mouse still scrubs: see "a scrub moves one step per pixel…" above.
+  it("lets a finger scroll the inspector from a field's name", () => {
+    render(text());
+    const classes = ($('label[for="name-size"]') as HTMLElement).className.split(" ");
+    expect(classes).toContain("touch:pointer-events-none");
+    expect(classes).not.toContain("pointer-events-none");
+    expect(classes).toContain("cursor-ew-resize");
+  });
+
+  it("gives the differ mark a 44px target on touch, kept apart from the reset beside it", () => {
+    render(text(), { overridden: { variant: new Set<string>(), label: new Set(["size"]) }, others: [{ layer: text({ id: "tagline", size: 9 }) }] });
+    const mixed = $("[data-mixed]")!;
+    expect(mixed.className).toContain("touch:size-tap");
+    // Two always-shown 44px targets doing different edits: a gap on touch only.
+    const slot = mixed.parentElement!;
+    expect(slot.contains(byLabel("Reset Size to this label's master value"))).toBe(true);
+    const classes = slot.className.split(" ");
+    expect(classes).toContain("touch:gap-1");
+    expect(classes.some((c) => /^gap-/.test(c))).toBe(false);
+  });
+
+  // A switch's touch reach runs about 9px past its track; the wider gap on
+  // touch keeps it off the reset beside it (measured in the real-touch probe).
+  it.each(["Uppercase", "Outer stroke"])("on touch the %s switch's reach stays clear of the reset beside it", (name) => {
+    render(text());
+    const classes = byLabel(name)!.parentElement!.className.split(" ");
+    expect(classes).toContain("gap-1.5");
+    expect(classes).toContain("touch:gap-3");
+  });
+});
+
+// The floating inspector moves a control onto its toolbar and hides the panel
+// that held its status by default, so the status travels with the control.
+describe("floating toolbar status", () => {
+  const anchor = {
+    pane: { current: null }, page: () => null, layerId: "x",
+    liveView: { get: () => ({ z: 1, x: 0, y: 0 }), set: () => {}, subscribe: () => () => {} },
+  };
+  /** Shown text: in the document and under no hidden ancestor. */
+  const visible = (text: string) => [...container.querySelectorAll("p")]
+    .some((p) => p.textContent?.includes(text) && !p.closest("[hidden]"));
+
+  it("warns about a narrow barcode module beside the toolbar's Module width", () => {
+    render(barcode({ moduleW: 0.5 }), { anchor });
+    expect(visible("Use at least 0.72pt")).toBe(true);
+  });
+
+  it("shows a number layer's invalid value beside its edit button", () => {
+    const abv = text({ id: "abv", name: "ABV", input: "number", min: 0, max: 20 });
+    render(abv, { anchor, onEditText: () => true, content: <p>field</p>, error: "ABV must be at most 20" });
+    expect(byLabel("Edit abv text")).not.toBeNull();
+    expect(visible("ABV must be at most 20")).toBe(true);
+  });
+
+  // A disclosure says expanded; "pressed" as well announces the state twice.
+  it("names the section toggles' state once, as expanded", () => {
+    render(text(), { anchor, section: "position" });
+    const position = byLabel("Position")!;
+    expect(position.getAttribute("aria-expanded")).toBe("true");
+    expect(position.hasAttribute("aria-pressed")).toBe(false);
+    expect(position.hasAttribute("data-pressed")).toBe(true);
+  });
+
+  it("marks the toolbar's fill swatch and plate toggle when the selection differs", () => {
+    const other = { layer: text({ id: "b", style: { fill: "#000000", layer: "white" } }) } as Peer;
+    render(text(), { anchor, others: [other] });
+    const tools = container.querySelector('[data-slot="inspector-tools"]')!;
+    const marks = [...tools.querySelectorAll("[data-mixed]")].map((m) => m.getAttribute("aria-label"));
+    expect(marks.some((m) => m?.includes("Fill"))).toBe(true);
+    expect(marks.some((m) => m?.includes("Plate"))).toBe(true);
   });
 });

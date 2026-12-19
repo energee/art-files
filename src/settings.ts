@@ -9,6 +9,7 @@
 import { useSyncExternalStore } from "react";
 import { DESIGN_DPI, LABEL_SHORT_IN } from "@/layout";
 import { decimalsOf } from "@/numeric";
+import type { ProfileSelection } from "@/printerProfiles";
 
 /** The Document Settings layer's 3D-view knobs. One saved set, not a library:
  *  they describe how this shop's labels are die-cut and rendered, so there is
@@ -34,12 +35,26 @@ export interface RenderSettings {
    *  a fixed 8x5in die, so it changes the exported page size without moving a
    *  single element relative to the trim. */
   bleedIn: number;
-  /** Settings → Two-file export: ⌘E / ⇧⌘E save the art + mask PDF and PSD
+  /** Settings → Export as (Art + mask): ⌘E / ⇧⌘E save the art + mask PDF and PSD
    *  pairs (and the single PDF plates show) instead of one PDF / PSD with
    *  White Ink inside. ponytail: the key predates PSDs following it; kept so
    *  stored settings still load. */
   twoFilePdfExport: boolean;
+  /** Convert process colours and raster art on every PDF plate, not PSDs. */
+  cmykPdf: boolean;
+  /** Printer-supplied output profile. Only used when cmykPdf is enabled;
+   *  its bytes live in IndexedDB, never in settings or a label file. */
+  printerProfile?: ProfileSelection;
 }
+
+/** The groups on the Settings page, in order: the sidebar lists them
+ *  (SettingsNav) and RenderSettings renders each as `#settings-<id>`. Titles
+ *  are translation keys. */
+export const SETTINGS_GROUPS = [
+  { id: "language", title: "Language" },
+  { id: "output", title: "Output" },
+  { id: "can-preview", title: "Can preview" },
+] as const;
 
 // There is no labelSize/labelWidth here: how big the label sits on the can is
 // the trim's size over the can's, which layout.ts derives
@@ -67,7 +82,17 @@ export const DEFAULT_RENDER: RenderSettings = {
   // Only the page around it changes size. Nothing on the die moves.
   bleedIn: 0.0635,
   twoFilePdfExport: false,
+  cmykPdf: false,
 };
+
+// Like the live bleed and resolution, this is published by the active editor.
+// A hidden tab's Export again must not read its frozen Settings props.
+export let cmykPdf = DEFAULT_RENDER.cmykPdf;
+export let activePrinterProfile: RenderSettings["printerProfile"];
+export function setCmykPdf(enabled: boolean, profile?: RenderSettings["printerProfile"]) {
+  cmykPdf = enabled;
+  activePrinterProfile = enabled ? profile : undefined;
+}
 
 /** Typing granularity of the bleed field, in inches — and so the
  *  precision a committed value snaps to, and the precision it is displayed at.
@@ -119,13 +144,14 @@ export function addColor(list: string[], hex: string): string[] {
 // Persistence. Two keys rather than one blob, so a swatch save never has to
 // read-modify-write the render knobs (or vice versa). Reads are guarded — a
 // hand-mangled entry, or a test without localStorage, falls back to the
-// defaults rather than crashing boot — while writes are plain: there is
-// nothing useful to do about a failed localStorage write here. (masters.ts
-// guards its index writes, because Save Master awaits them after the file is
-// already written — #407.)
+// defaults rather than crashing boot. Writes are best-effort too: when the
+// browser refuses one (storage blocked or full), the value lasts this session
+// only. An unguarded write threw from the shell's mount effect and took the
+// whole app down to the error screen (#778). (masters.ts guards its index
+// writes as well — #407.)
 // ---------------------------------------------------------------------------
 
-const RENDER_KEY = "labellab.render";
+export const RENDER_KEY = "labellab.render";
 const SWATCHES_KEY = "labellab.swatches";
 
 /** A guarded JSON read of one localStorage key: null when the key is absent,
@@ -150,12 +176,20 @@ export function loadRenderSettings(): RenderSettings {
       (out[k] as number) = stored[k] as number;
     }
   }
-  if (typeof stored.twoFilePdfExport === "boolean") out.twoFilePdfExport = stored.twoFilePdfExport;
+  for (const key of ["twoFilePdfExport", "cmykPdf"] as const) {
+    if (typeof stored[key] === "boolean") out[key] = stored[key];
+  }
+  const profile = stored.printerProfile;
+  if (profile && typeof profile.id === "string" && profile.id.length > 0
+    && typeof profile.name === "string" && profile.name.length > 0) {
+    out.printerProfile = { id: profile.id, name: profile.name };
+  }
   return out;
 }
 
 export function saveRenderSettings(render: RenderSettings): void {
-  localStorage.setItem(RENDER_KEY, JSON.stringify(render));
+  try { localStorage.setItem(RENDER_KEY, JSON.stringify(render)); }
+  catch { /* full or blocked storage: the settings last this session only */ }
 }
 
 function loadSwatches(): string[] {
@@ -179,12 +213,17 @@ function subscribeSwatches(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-/** Replace the swatch list, persist it, and re-render every subscriber. */
+/** Replace the swatch list, persist it, and re-render every subscriber. Starts
+ *  from storage, not the shared copy: another browser window may have saved a
+ *  swatch since, and this write must not drop it (#701). A refused write still
+ *  re-renders the subscribers; the swatch then lasts this session only (#778). */
 export function setSwatches(update: (current: string[]) => string[]): void {
-  const next = update(currentSwatches());
-  if (next === swatches) return; // addColor's "already saved" — nothing to write
+  const stored = loadSwatches();
+  const next = update(stored);
+  if (next === stored) return; // addColor's "already saved" — nothing to write
   swatches = next;
-  localStorage.setItem(SWATCHES_KEY, JSON.stringify(next));
+  try { localStorage.setItem(SWATCHES_KEY, JSON.stringify(next)); }
+  catch { /* full or blocked storage: the swatches last this session only */ }
   for (const l of listeners) l();
 }
 

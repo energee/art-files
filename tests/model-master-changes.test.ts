@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { applyPromotions, bindingPatch, masterChanges, setValue, showVersion, addLayer, addVariant, removeVariant, renameVariant, setLayerIn, moveLayers, patchLayer, removeLayer, setLabelOverride } from "../src/model/edit";
 import { lolevMaster } from "./fixtures/lolevMaster";
 import { resolveLayers } from "../src/model/resolveLayers";
-import type { LabelFile, Master } from "../src/model/layers";
+import { hAnchorOf, vAnchorOf, type LabelFile, type Layer, type Master } from "../src/model/layers";
 
 const newLabel = (master: Master): LabelFile =>
   ({ formatVersion: 3, masterId: master.id, enabledVariants: [], values: {} });
@@ -125,6 +125,27 @@ describe("applyPromotions", () => {
     const label = setLabelOverride(newLabel(base), "name", { x: 300 });
     const r = applyPromotions(base, label, masterChanges(base, base, label));
     expect(r.label.overrides).toBeUndefined();
+  });
+
+  it.each([undefined, "collab"])("promotes a target and its hidden dependent together into %s", (target) => {
+    const base = patchLayer(lolevMaster(), "styleLine", { y: { below: "name", gap: 4 } });
+    const label = setLabelOverride(
+      setLabelOverride({ ...newLabel(base), enabledVariants: target ? [target] : [] }, "name", { enabled: false }),
+      "styleLine", { enabled: false },
+    );
+    const result = applyPromotions(base, label, masterChanges(base, base, label, target), target);
+    const resolved = resolveLayers(result.master, label.enabledVariants, {}, result.label.overrides);
+    expect(resolved.layers.some((l) => l.id === "name" || l.id === "styleLine")).toBe(false);
+    expect(result.label.overrides).toBeUndefined();
+    expect(base.layers.find((l) => l.id === "name")!.enabled).toBe(true);
+  });
+
+  it("still refuses a promotion that leaves an enabled dependent without its target", () => {
+    const base = patchLayer(lolevMaster(), "styleLine", { y: { below: "name", gap: 4 } });
+    const label = setLabelOverride(newLabel(base), "name", { enabled: false });
+    expect(() => applyPromotions(base, label, masterChanges(base, base, label))).toThrow(/disabled layer/);
+    expect(base.layers.find((l) => l.id === "name")!.enabled).toBe(true);
+    expect(label.overrides?.name).toEqual({ enabled: false });
   });
 
   it("promoting nothing changes nothing", () => {
@@ -278,6 +299,23 @@ describe("promoting an explicit unset", () => {
     expect(seen.width).toBeUndefined();
   });
 
+  // A variant-ADDED layer's entry is the whole layer, not a diff: nothing
+  // under it to inherit, so a null there is just a broken value that every
+  // raw read of the entry (rowBoxes over a switched-off version) trips on.
+  it("clears by deletion on a layer the target variant added", () => {
+    const base = patchLayer(lolevMaster(), "collabLeft", { guideX: { line: "left", edge: "left" }, x: 0 });
+    const label = setLabelOverride(collabOn(base), "collabLeft", { guideX: undefined });
+    const r = applyPromotions(base, label, masterChanges(base, base, label, "collab"), "collab");
+    const entry = r.master.variants.find((v) => v.id === "collab")!.layers.collabLeft as Layer;
+    expect(entry).not.toHaveProperty("guideX");
+    expect(hAnchorOf(entry)).toBe(entry.anchor);
+  });
+
+  it("reads a null guide as no guide", () => {
+    expect(hAnchorOf({ guideX: null as never, anchor: "right" })).toBe("right");
+    expect(vAnchorOf({ guideY: null as never, vAnchor: "bottom" })).toBe("bottom");
+  });
+
   it("still clears by deletion when the target is the base master", () => {
     const base = lolevMaster();
     const label = setLabelOverride(newLabel(base), "warning", { width: undefined });
@@ -303,6 +341,18 @@ describe("promoting a layer binding", () => {
     const r = applyPromotions(base, label, rows);
     expect(styleLine(r.master).binding).toEqual({ to: "name", side: "bottom", gap: 4 });
     expect(r.label.overrides).toBeUndefined();
+  });
+
+  it.each([undefined, "collab"])("promotes a legacy binding's axis switch into %s", (target) => {
+    const base = patchLayer(lolevMaster(), "styleLine", { y: { below: "name", gap: 3 } });
+    const patch = bindingPatch(styleLine(base), "name", "right", { x: 100, y: 200, w: 50, h: 12 });
+    const label = setLabelOverride(
+      { ...newLabel(base), enabledVariants: target ? [target] : [] }, "styleLine", patch,
+    );
+    const result = applyPromotions(base, label, masterChanges(base, base, label, target), target);
+    const layer = resolveLayers(result.master, label.enabledVariants, {}).layers.find((l) => l.id === "styleLine")!;
+    expect(layer).toMatchObject({ y: 200, x: 100, binding: { to: "name", side: "right", gap: 3 } });
+    expect(result.label.overrides).toBeUndefined();
   });
 
   it("treats a legacy `{below, gap}` y the same way", () => {

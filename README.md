@@ -1,12 +1,14 @@
-# Label Lab
+# Captiva
 
-You fill a master. Label Lab writes one print PDF with artwork and an
+You fill a master. Captiva writes one print PDF with artwork and an
 overprinting **White Ink** spot layer, and an editable Photoshop file with a
 **White Ink** spot channel. An optional two-file export writes art/mask
 pairs instead (**blue = white ink**, **white = knockout**).
 
 Installers for macOS, Windows and Linux are on
 [GitHub Releases](https://github.com/energee/art-files/releases).
+Captiva also runs in a browser at <https://energ.ee/art-files/app/>, updated
+with each release.
 
 **How to use the whole app:** [`docs-site/content/docs`](docs-site/content/docs),
 or run the Fumadocs site:
@@ -25,7 +27,7 @@ stable Rust toolchain (`rustup toolchain install stable`), plus
 ```bash
 npm ci
 npm run dev            # browser editor
-npm run desktop:dev    # Label Lab native window (needs a stable Rust toolchain)
+npm run desktop:dev    # Captiva native window (needs a stable Rust toolchain)
 npm test               # vitest
 npx tsc --noEmit
 npm run lint           # eslint: react-hooks rules, zero warnings
@@ -66,13 +68,18 @@ texture/mask/config argv, kept for golden re-baselines, is in
 
 ## CMYK for the printer
 
-PDF exports do not embed an output ICC profile or claim PDF/X compliance.
-Colour-profile embedding is deferred under
-[#675](https://github.com/energee/art-files/issues/675); the sRGB source
-profile is retained in `color-profiles/sRGB-v2-magic.icc` for later use.
-A fill typed as `cmyk(c,m,y,k)` writes those exact CMYK percentages.
-For a CMYK-only printer, `tools/to-cmyk.sh LUPULA.pdf` (Ghostscript)
-still converts an export.
+Choose **CMYK** in the fill or stroke picker to specify exact ink percentages.
+In **Settings → Output → PDF colors → CMYK**, use **Import profile…** to
+convert RGB artwork (from its embedded profile, or as sRGB) with the
+printer's CMYK ICC v2/v4 profile and embed it
+as the output intent in print and art PDFs. The separate mask is not colour
+managed. With no profile, CMYK conversion is unprofiled. **Original** (the
+default) bypasses conversion. Both preserve the White Ink spot. These PDFs
+do not claim PDF/X compliance.
+
+With a printer profile selected, toggle **Proof colors** beside the view
+controls to compare the original artwork with an on-screen print simulation.
+The preview doesn't change the label or exports, or replace a press proof.
 
 ## Layout
 
@@ -82,6 +89,9 @@ the PDF, canvas and PSD backends draw for both plates, keeping art and mask
 registered. Static assets (fonts, the 2025 laurel) are bundled in `src/assets/`.
 
 ## Design docs
+
+The [state-machine map](docs/state-machines.md) lists workflow owners, transition
+guards and the tests to start with when changing editor or desktop behavior.
 
 Specs and implementation plans live under `docs/superpowers/`. They are
 engineering history, not the operator guide.

@@ -2,7 +2,8 @@
 // the v3 display list (planLayers) by the canvas backend and stacked; a
 // resizable divider reveals the white-ink layer (left side) over the art
 // (right side). Click selects the layer under the cursor (hittestLayers);
-// double-clicking a text layer edits it IN PLACE over the artwork — the
+// clicking the selected text layer, double-clicking (or double-tapping) it,
+// Enter, the inspector's T button or Tab edits it IN PLACE — the
 // same rich-lines field the sidebar uses (TextEditor's useTextField), sized
 // to the drawn glyphs, a pill toolbar floating above it, or a plain box for
 // a number/code layer — applying live, one undo step per session. Pointer-
@@ -11,31 +12,40 @@
 // the drag into one undo step the same way.
 //
 // The overlay geometry (page-space boxes, trim guide, selection ticks) lives
-// in previewOverlay.ts and the rich-text in-place session in
-// InPlaceRichField.tsx (#433); this file owns the plates, hit-testing and the
-// pointer gestures.
+// in previewOverlay.ts, the rich-text in-place session in InPlaceRichField.tsx
+// (#433), and the presses (move, resize, tap, double-tap) in useSheetPress.ts;
+// this file owns the plates, hit-testing and the in-place session.
 import {
-  forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
+  forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
 } from "react";
+import { ChevronsLeftRight } from "lucide-react";
 import { useTranslation } from "@/i18n";
+import { useStableCallback } from "@/useStableCallback";
 import { drawPlate, type CanvasRenderSource } from "@/canvas/draw";
+import type { PaintedFrame } from "@/useOpeningFrame";
 import { planLayerScene } from "@/planLayers";
-import { hitBoxesFromLayout, hitTestBoxes, type LayerBox } from "@/hittestLayers";
+import { hitBoxesFromLayout, hitTestBoxes, selectionBounds, type LayerBox } from "@/hittestLayers";
 import type { ResizeHandle } from "@/model/edit";
 import type { Layer, TextLine } from "@/model/layers";
 import {
   ART, BLEED_SHIFT, PAGE, PREVIEW_MAX_W, PREVIEW_RASTER_MAX_EDGE, previewRasterScale,
 } from "@/layout";
 import { labelFontCss } from "@/fonts";
-import { modsOf, type SelectMods } from "@/selection";
+import type { SelectMods } from "@/selection";
 import { errMsg } from "@/lib/utils";
 import { lengthLabel, type LengthUnit } from "@/rulers";
 import {
-  BLEED, BLEED_STROKE, cornerRadius, dieRadius, GROUP_PAD, HANDLES, pageBox,
-  SEL_PAD,
+  BLEED, BLEED_STROKE, cornerRadius, dieRadius, GROUP_PAD, HANDLES, pageBox, pagePointOf,
+  SEL_PAD, snapColor, type SnapLines,
 } from "./previewOverlay";
 import { InPlaceRichField } from "./InPlaceRichField";
+import { paneBounds, toolbarPosition } from "./inspectorPlacement";
 import { InPlacePlainField } from "./InPlacePlainField";
+import { usesRichText } from "./TextEditor";
+import { useSheetPress } from "./useSheetPress";
+import { useHoveredLayer, type LayerHover } from "./layerHover";
+import type { LiveView } from "@/useZoomPan";
+import type { Patch } from "./LayerInspectorControls";
 
 /** The plates worth painting: the art always (it is the base the mask sits
  *  over), the mask only once the divider reveals any of it (split > 0) — at
@@ -44,34 +54,8 @@ import { InPlacePlainField } from "./InPlacePlainField";
 export const platesToPaint = (maskShown: boolean): ("art" | "mask")[] =>
   maskShown ? ["art", "mask"] : ["art"];
 
-/** Pointer travel (px) before a press becomes a drag; below it is a click. */
-const DRAG_THRESHOLD_PX = 3;
-
-
 /** Drag snap distance to a guide or another layer's edge/middle, in label points. */
 export const SNAP_PT = 6;
-
-/** Blue for a page guide (the master's margins/centre, or a manual one),
- *  fuchsia for another layer's edge or middle — the Photoshop/Sketch
- *  convention, and the only way to tell at a glance WHICH kind of alignment
- *  the drag caught. App classifies the line (SnapMark.guide); comparing
- *  coordinates here could not tell a manual guide from a layer edge, nor an
- *  X guide's value landing on a Y line. */
-const snapColor = (mark: SnapMark) => (mark.guide ? "bg-info" : "bg-primary");
-
-/** A snap that happened: the line (guide space), how far the indicator
- *  segment runs along it — from the moving box to the far end of what it
- *  lined up with — and whether a page guide, rather than another layer's
- *  edge, is the only thing that offered it. */
-export interface SnapMark { at: number; from: number; to: number; guide: boolean }
-
-export interface SnapLines {
-  x: SnapMark | null; y: SnapMark | null;
-  /** The distance the drag ACTUALLY travelled after snapping, in label
-   *  points — what the drag readout shows. */
-  dx: number; dy: number;
-}
-
 
 /** Wheel/pinch events arrive every frame. Keep the CSS transform immediate,
  *  then replace its backing bitmap once the gesture pauses. */
@@ -80,20 +64,35 @@ const RASTER_DEBOUNCE_MS = 160;
 export interface PreviewCompareHandle {
   showArt: () => void;
   showMask: () => void;
+  /** Open a layer from the inspector, unless it is outside the visible pane. */
+  editText: (id: string, pane: DOMRect) => boolean;
   /** The exact page box rulers measure; its client rect includes App's CSS transform. */
   getPageElement: () => HTMLDivElement | null;
+  /** A press is down on a layer (move) or a tick (resize), started or not. */
+  layerGestureArmed: () => boolean;
+  /** Ends that gesture exactly as Escape does: undoes its step if it had
+   *  moved (onDragCancel), clears the snap lines and readout, and drops it
+   *  so later moves do nothing. */
+  cancelLayerGesture: () => void;
+  /** A second finger landed: the first finger's press is no tap. */
+  endTap: () => void;
+  /** The tick resize's finger, if one is down, at its latest point: the pane
+   *  can pinch with it while the resize has not started. */
+  resizeFinger: () => { pointerId: number; x: number; y: number; started: boolean } | null;
 }
 
 export const PreviewCompare = forwardRef<
   PreviewCompareHandle,
   {
     /** The render source: fonts + decoded bitmaps for drawPlate. Null means
-     *  "not ready yet / a 3D view is up" — the canvases keep their last
-     *  frame, and hit-testing is skipped rather than guessed. */
+     *  "not ready yet / a 3D view is up / a hidden tab" — nothing shows, so
+     *  the canvases empty, and hit-testing is skipped rather than guessed. */
     canvasRender: CanvasRenderSource | null;
+    painted?: React.RefObject<PaintedFrame | null>;
     /** The resolved layers that draw (enabled, values applied), in draw
      *  order — what the display list, the hit boxes and the drag targets are
-     *  all computed from, so they cannot disagree. */
+     *  all computed from, so they cannot disagree. A QR's value trails the
+     *  typing (useSettledQr). */
     layers: Layer[];
     /** Maps a resolved layer to the one the in-place editor opens on (App:
      *  its stored value, if the resolver rejected it — see shownLayer). */
@@ -101,6 +100,7 @@ export const PreviewCompare = forwardRef<
     /** Which layers the list (or previous clicks here) have selected — one
      *  outline is drawn per id. */
     selected: readonly string[];
+    hover?: LayerHover;
     /** Called with the clicked layer's id (null for empty background) and
      *  the click's modifiers, so shift/⌘ on the canvas extend the selection
      *  exactly as they do in the Layers list. */
@@ -116,7 +116,11 @@ export const PreviewCompare = forwardRef<
      *  picker's commit rule). */
     onEditCommit: (id: string) => void;
     onEditUppercase: (id: string, uppercase: boolean, first: boolean) => void;
-    /** Drag-to-move: called on every pointermove past the 3px threshold with
+    /** The pill's font and size. False when the patch changed nothing (no
+     *  undo step), so the session's next edit still opens one. */
+    onEditType?: (id: string, patch: Patch, first: boolean) => boolean;
+    fontFamily?: string;
+    /** Drag-to-move: called on every pointermove past the threshold with
      *  the CUMULATIVE delta from the drag's start, in label points, `first`
      *  true on the movement that crosses the threshold — App applies moveBy
      *  against the layer as it was at the start (and every other selected
@@ -137,6 +141,10 @@ export const PreviewCompare = forwardRef<
      *  planLayers skips it (the render source's skip set) so the editor's
      *  live DOM text is the layer. */
     onEditSession: (id: string | null) => void;
+    onTransforming?: (active: boolean) => void;
+    liveView?: LiveView;
+    onOpenProperties?: () => void;
+    onTabOut?: (id: string) => boolean;
     /** Divider position as % of width showing white-ink, on every change. */
     onSplit?: (pct: number) => void;
     /** Draw the trim guide at the edge of the art box. One of the overlays
@@ -144,7 +152,8 @@ export const PreviewCompare = forwardRef<
     bleed?: boolean;
     /** Die-cut corner radius, % of the label's short side. */
     cornerRadiusPct: number;
-    /** Current CSS zoom. Rasterization follows it after a short debounce. */
+    /** The settled CSS zoom: it trails a gesture, so nothing here should
+     *  position against it. Rasterization follows it after a short debounce. */
     zoom: number;
     /** Repaint trigger only: the paint effect reads geometry from the live
      *  PAGE, which App's render already updated via setLayoutBleed. */
@@ -156,8 +165,8 @@ export const PreviewCompare = forwardRef<
   }
 >(function PreviewCompare(
   {
-    canvasRender, layers, editLayerOf, selected, onPick, onEditText, onEditCommit, onEditUppercase, onDrag,
-    onDragCancel, onResize, onEditSession, onSplit, bleed, cornerRadiusPct, zoom, bleedIn, onRenderError, unit,
+    canvasRender, painted, layers, editLayerOf, selected, hover, onPick, onEditText, onEditCommit, onEditUppercase, onEditType, fontFamily, onDrag,
+    onDragCancel, onResize, onEditSession, onTransforming, liveView, onOpenProperties, onTabOut, onSplit, bleed, cornerRadiusPct, zoom, bleedIn, onRenderError, unit,
   },
   ref,
 ) {
@@ -186,13 +195,7 @@ export const PreviewCompare = forwardRef<
     return () => window.clearTimeout(timeout);
   }, [zoom]);
 
-  useImperativeHandle(ref, () => ({
-    showArt: () => changeSplit(0),
-    showMask: () => changeSplit(100),
-    getPageElement: () => pageElement.current,
-  }), [changeSplit]);
-
-  // The display list and boxes, measured once per layers/source change. A throw here
+  // The display list and boxes, measured once per layers/source/Bleed change. A throw here
   // (a bad binding, an unparsable payload) is caught by the paint effect
   // below, so the last frame stays up.
   const plan = useMemo<ReturnType<typeof planLayerScene> | Error | null>(() => {
@@ -202,20 +205,30 @@ export const PreviewCompare = forwardRef<
     } catch (err) {
       return err instanceof Error ? err : new Error(String(err));
     }
-  }, [layers, canvasRender]);
+    // bleedIn is unused in here, but the plan reads the page size it sets (#789).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layers, canvasRender, bleedIn]);
 
   const hitBoxes = useMemo(() => plan && !(plan instanceof Error)
     ? hitBoxesFromLayout(layers, plan.boxes) : [], [layers, plan]);
   const boxesById = useMemo(() => new Map(hitBoxes.map((b) => [b.id, b])), [hitBoxes]);
+  // An invisible mask should never intercept a click on the artwork.
+  const artHits = useMemo(() => {
+    let masks: Set<string> | undefined;
+    for (const l of layers) {
+      if (l.kind === "image" && l.role === "printMask") (masks ??= new Set()).add(l.id);
+    }
+    return masks ? hitBoxes.filter((b) => !masks.has(b.id)) : hitBoxes;
+  }, [layers, hitBoxes]);
 
   // The one render path: repaint the visible plates (platesToPaint) straight from the display list
   // on every change, on a rAF so a burst of keystrokes coalesces into one
-  // paint per frame. null canvasRender (assets still assembling, or a 3D
-  // view is up) paints nothing and the canvases keep their last frame.
+  // paint per frame. null canvasRender paints nothing: see the effect below.
   useEffect(() => {
     if (!canvasRender || !plan) return;
     const raf = requestAnimationFrame(() => {
       try {
+        if (painted) painted.current = null;
         if (plan instanceof Error) throw plan;
         // Long-edge guard: rasterScale alone would let a user-expanded bleed
         // grow the backing store past PREVIEW_RASTER_MAX_EDGE. PAGE.w and
@@ -234,6 +247,10 @@ export const PreviewCompare = forwardRef<
           }
           drawPlate(canvas.getContext("2d")!, plan.items, canvasRender.drawAssets, mode, canvasRender.fontCss);
         }
+        if (painted && artCanvas.current) painted.current = {
+          source: canvasRender, layers, bleedIn, plan: plan.items, art: artCanvas.current,
+          mask: maskShown ? maskCanvas.current : null,
+        };
         onRenderError?.("");
       } catch (err) {
         // Routed to App's error strip; the canvases keep whatever frame
@@ -244,51 +261,27 @@ export const PreviewCompare = forwardRef<
     return () => cancelAnimationFrame(raf);
     // onRenderError is a useState setter in App — identity-stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasRender, plan, rasterScale, bleedIn, maskShown]);
-
-  // Click-to-select: the canvases fill the wrapper exactly and the wrapper's
-  // aspect ratio is locked to PAGE.w/PAGE.h, so a click maps to label-space
-  // points proportionally off the bounding rect.
-  function pagePointOf(
-    e: { clientX: number; clientY: number; currentTarget: HTMLDivElement },
-  ): { xPt: number; yPt: number } | undefined {
-    const r = e.currentTarget.getBoundingClientRect();
-    if (!r.width || !r.height) return undefined; // not laid out yet (e.g. display:none)
-    return {
-      xPt: ((e.clientX - r.left) / r.width) * PAGE.w,
-      yPt: ((e.clientY - r.top) / r.height) * PAGE.h,
-    };
-  }
+  }, [canvasRender, plan, rasterScale, bleedIn, maskShown, layers, painted]);
 
   // Which layer under the event, or null — undefined means "can't tell":
   // source not assembled, not laid out, or the click was really the divider.
-  function hitOf(e: React.MouseEvent<HTMLDivElement>): string | null | undefined {
+  function hitOf(e: React.MouseEvent): string | null | undefined {
     if (!canvasRender) return undefined;
     // The handle tracks the pointer while dragging, so at drag-end the
     // synthesized click still lands over it; ignore anything whose target
     // is the handle so finishing a drag can't change the selection.
     if (e.target instanceof Element && e.target.closest('[data-slot="resizable-handle"]')) return undefined;
-    const p = pagePointOf(e);
+    const p = pagePointOf(pageElement.current!, e.clientX, e.clientY);
     if (!p) return undefined;
-    return hitTestBoxes(p.xPt, p.yPt, hitBoxes);
+    return hitTestBoxes(p.xPt, p.yPt, p.xPt < PAGE.w * split / 100 ? hitBoxes : artHits);
   }
 
-  // A finished drag still fires a click at pointerup; swallow it so moving a
-  // multi-selection can't collapse the selection to the grabbed layer.
-  // (LayerList's suppressClick is the same guard for row reorders.)
-  const swallowClick = useRef(false);
-  function onClick(e: React.MouseEvent<HTMLDivElement>) {
-    if (swallowClick.current) { swallowClick.current = false; return; }
-    const id = hitOf(e);
-    if (id !== undefined) onPick(id, modsOf(e));
-  }
-
-  // Inline text editing: double-click a text layer to edit it IN PLACE over
-  // the artwork. Every keystroke goes straight to the document (see
-  // onEditText's doc), so the drawn render is the live feedback.
+  // Inline text editing: click the selected text layer (or double-click or
+  // double-tap one), or use Enter, the inspector's T button or Tab, to edit
+  // it IN PLACE over the artwork. Every keystroke goes straight to the
+  // document (see onEditText's doc), so the drawn render is the feedback.
   const [editing, setEditing] = useState<string | null>(null);
-  // The pill toolbar position (viewport px, captured at open).
-  const [toolbarPos, setToolbarPos] = useState({ left: 8, top: 8 });
+  const [startPoint, setStartPoint] = useState<{ x: number; y: number }>();
   // The open session's click-away boundary.
   const sessionRef = useRef<HTMLDivElement>(null);
   // The pill portals to <body>, so click-away must ask it separately.
@@ -297,117 +290,57 @@ export const PreviewCompare = forwardRef<
   // the undo step, and a session that typed nothing commits nothing.
   const edited = useRef(false);
 
-  // Drag-to-move: pointerdown on an unlocked layer arms a two-axis drag;
-  // crossing a 3px threshold starts the gesture (first=true); App folds every
-  // move into ONE undo step.
-  const drag = useRef<{
-    id: string; startClientX: number; startClientY: number;
-    pxPerPtX: number; pxPerPtY: number; started: boolean;
-  } | null>(null);
-
-  // Which lines (if any) the in-flight drag has snapped to, purely to drive
-  // the highlights below — the drag math itself is App's (snapDelta/moveBy),
-  // which reports back what it landed on.
-  const [snap, setSnap] = useState<SnapLines>({ x: null, y: null, dx: 0, dy: 0 });
-
-  // The live measurement badge: the layer it hangs off, and the distance
-  // travelled (a move) or nothing (a resize, which reads its size off the
-  // box the patch just produced). Null when no gesture is running.
-  const [readout, setReadout] = useState<{ id: string; moved: { dx: number; dy: number } | null } | null>(null);
-
-  /** Label points per CSS pixel for the page element, captured once per
-   *  gesture (the wrapper's aspect ratio is locked to the page). */
-  const pageScale = () => {
-    const r = pageElement.current!.getBoundingClientRect();
-    return { pxPerPtX: r.width / PAGE.w, pxPerPtY: r.height / PAGE.h };
-  };
-
-  // Drag-to-resize from any selection tick. Its own pointer session
-  // (capture on the tick) so it never competes with the move drag on the
-  // wrapper; the wrapper's move never starts because the tick stops
-  // pointerdown propagation.
-  const resize = useRef<{
-    id: string; handle: ResizeHandle; startClientX: number; startClientY: number;
-    pxPerPtX: number; pxPerPtY: number; started: boolean;
-  } | null>(null);
-  function onHandleDown(e: React.PointerEvent<HTMLSpanElement>, id: string, handle: ResizeHandle) {
-    if (e.button !== 0 || editing || boxesById.get(id)?.locked) return;
-    e.stopPropagation();
-    resize.current = { id, handle, startClientX: e.clientX, startClientY: e.clientY, ...pageScale(), started: false };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  }
-  function onHandleMove(e: React.PointerEvent<HTMLSpanElement>) {
-    const d = resize.current;
-    if (!d) return;
-    const dxPx = e.clientX - d.startClientX;
-    const dyPx = e.clientY - d.startClientY;
-    if (!d.started && Math.hypot(dxPx, dyPx) < DRAG_THRESHOLD_PX) return;
-    const first = !d.started;
-    d.started = true;
-    setSnap(onResize(d.id, d.handle, dxPx / d.pxPerPtX, dyPx / d.pxPerPtY, e.shiftKey, first));
-    setReadout({ id: d.id, moved: null }); // a resize reads its own W x H below
-  }
-  function onHandleUp(e: React.PointerEvent<HTMLSpanElement>) {
-    // A pointercancel fires no click, so only a real pointerup arms the swallow.
-    if (e.type === "pointerup") swallowClick.current ||= !!resize.current?.started;
-    resize.current = null;
-    setSnap({ x: null, y: null, dx: 0, dy: 0 }); setReadout(null);
-    e.stopPropagation();
-  }
-
-  function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    if (e.button !== 0 || editing || !canvasRender) return;
-    const id = hitOf(e);
-    if (!id) return;
-    const target = boxesById.get(id);
-    if (!target || target.locked) return; // locked, or draws nothing
-    drag.current = {
-      id, startClientX: e.clientX, startClientY: e.clientY,
-      ...pageScale(), started: false,
-    };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  }
-  function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
-    const d = drag.current;
-    if (!d) return;
-    const dxPx = e.clientX - d.startClientX;
-    const dyPx = e.clientY - d.startClientY;
-    if (!d.started && Math.hypot(dxPx, dyPx) < DRAG_THRESHOLD_PX) return; // plain click, no undo step
-    const first = !d.started;
-    d.started = true;
-    const dx = dxPx / d.pxPerPtX;
-    const dy = dyPx / d.pxPerPtY;
-    const snapped = onDrag(d.id, dx, dy, first);
-    setSnap(snapped);
-    setReadout({ id: d.id, moved: { dx: snapped.dx, dy: snapped.dy } });
-  }
-  function onPointerUp(e: React.PointerEvent<HTMLDivElement>) {
-    // A pointercancel fires no click, so only a real pointerup arms the swallow.
-    if (e.type === "pointerup") swallowClick.current ||= !!drag.current?.started;
-    drag.current = null; setSnap({ x: null, y: null, dx: 0, dy: 0 }); setReadout(null);
-  }
-
-  // Escape mid-drag: undo the single step the drag opened (if any) and drop the
-  // in-flight session so a further pointermove can't resume it. Capture
-  // phase + preventDefault marks the Escape as spent before the inspector
-  // Sheet's document listener sees it, so cancelling a drag doesn't also
-  // close the inspector and deselect (App's Sheet onOpenChange, #117).
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key !== "Escape") return;
-      if (drag.current?.started || resize.current?.started) {
-        e.preventDefault();
-        swallowClick.current = true;
-        onDragCancel();
-      }
-      drag.current = null; resize.current = null;
-      setSnap({ x: null, y: null, dx: 0, dy: 0 }); setReadout(null);
+  /** Opens text layer `id` in place, locked too (a lock stops moving, not typing). */
+  const startEditing = useStableCallback((id: string, from: React.MouseEvent | DOMRect) => {
+    const layer = layers.find((l) => l.id === id);
+    const b = boxesById.get(id);
+    if (layer?.kind !== "text" || !canvasRender || !b || !pageElement.current) return false;
+    const sheet = pageElement.current;
+    // Never hand keyboard focus to an editor clipped by the sheet or pane.
+    if (!("clientX" in from)) {
+      const r = sheet.getBoundingClientRect();
+      const sx = r.width / PAGE.w, sy = r.height / PAGE.h;
+      if (!sx || !sy || r.left + b.x * sx < Math.max(from.left, r.left)
+        || r.top + b.y * sy < Math.max(from.top, r.top)
+        || r.left + (b.x + b.w) * sx > Math.min(from.right, r.right)
+        || r.top + (b.y + b.h) * sy > Math.min(from.bottom, r.bottom)) return false;
     }
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [onDragCancel]);
+    setStartPoint("clientX" in from ? { x: from.clientX, y: from.clientY } : undefined);
+    hover?.set(null);
+    setEditing(id);
+    return true;
+  });
 
-  useEffect(() => { if (!canvasRender) setEditing(null); }, [canvasRender]);
+  // Presses on the sheet and its ticks: move, resize, tap, double-tap.
+  const press = useSheetPress({
+    pageElement, boxesById, editing, sessionRef, toolbarRef, endEditing: () => setEditing(null),
+    hitOf, startEditing: (e, id) => startEditing(id, e),
+    selected, onPick, onDrag, onResize, onDragCancel,
+  });
+  const { snap, readout, cancelLayerGesture } = press;
+  // The readout's lifetime covers a real drag/resize, not a click or tap.
+  const transforming = !!readout;
+  useLayoutEffect(() => { onTransforming?.(transforming); }, [onTransforming, transforming]);
+
+  useImperativeHandle(ref, () => ({
+    showArt: () => changeSplit(0),
+    showMask: () => changeSplit(100),
+    editText: startEditing,
+    getPageElement: () => pageElement.current,
+    ...press.gesture,
+  }), [changeSplit, press.gesture, startEditing]);
+
+  // No source, no preview: end the session and any armed move or resize (a
+  // hidden tab keeps no gesture), and free both plates' backing
+  // stores, up to 51MB each on a zoomed tab. The paint effect above resizes
+  // them when a source returns (#734).
+  useEffect(() => {
+    if (canvasRender) return;
+    hover?.set(null);
+    setEditing(null);
+    cancelLayerGesture();
+    for (const c of [artCanvas.current, maskCanvas.current]) if (c) c.width = c.height = 0;
+  }, [canvasRender, cancelLayerGesture, hover]);
 
   // Report the open session so App can skip the layer from the render for
   // its duration, and COMMIT the one that just ended if it changed anything.
@@ -417,6 +350,7 @@ export const PreviewCompare = forwardRef<
     const ended = openSession.current;
     openSession.current = editing;
     if (ended && ended !== editing && edited.current) onEditCommit(ended);
+    edited.current = false;
     onEditSession(editing);
     // onEditSession is a useState setter in App — identity-stable; this
     // render's onEditCommit already sees the session's last keystroke.
@@ -433,34 +367,15 @@ export const PreviewCompare = forwardRef<
         e.target instanceof Node
         && !sessionRef.current?.contains(e.target)
         && !toolbarRef.current?.contains(e.target)
+        && !(e.target instanceof Element && e.target.closest('[data-slot="inline-font-list"]'))
+        // Sheet presses close in useSheetPress, which remembers that a
+        // deliberate click should continue editing the next text layer.
+        && !pageElement.current?.contains(e.target)
       ) setEditing(null);
     };
     document.addEventListener("pointerdown", onDown, true);
     return () => document.removeEventListener("pointerdown", onDown, true);
   }, [editing]);
-
-  function onDoubleClick(e: React.MouseEvent<HTMLDivElement>) {
-    const id = hitOf(e);
-    const layer = id ? layers.find((l) => l.id === id) : undefined;
-    if (!id || !layer || layer.kind !== "text" || !canvasRender) return;
-    if (!layer.input && !layer.choices?.length) {
-      // Anchor the pill over the layer's box, mapped page → viewport px off
-      // the same rect the click math uses. Captured once, because the pill
-      // portals to <body>: App's CSS zoom can't scale it there.
-      const b = boxesById.get(id);
-      if (!b) return;
-      const r = e.currentTarget.getBoundingClientRect();
-      const boxLeft = r.left + (b.x / PAGE.w) * r.width;
-      const boxTop = r.top + (b.y / PAGE.h) * r.height;
-      // ponytail: fixed clamp for four toggles; measure if the toolbar grows.
-      setToolbarPos({
-        left: Math.max(8, Math.min(boxLeft, window.innerWidth - 188)),
-        top: Math.max(8, boxTop - 48),
-      });
-    }
-    edited.current = false;
-    setEditing(id);
-  }
 
   // Selection changes reuse the scene's boxes; they never remeasure text or codes.
   const boxes = useMemo(
@@ -474,21 +389,67 @@ export const PreviewCompare = forwardRef<
   );
   // A multi-selection's union box: the dashed group frame below, so a group
   // drag reads as one thing moving rather than several outlines drifting.
-  const groupBox = useMemo(() => {
-    if (selBoxes.length < 2) return null;
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const b of selBoxes) {
-      x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y);
-      x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h);
-    }
-    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-  }, [selBoxes]);
+  const groupBox = useMemo(() => selBoxes.length > 1 ? selectionBounds(selBoxes) : null, [selBoxes]);
   const editBox = useMemo(
     () => boxes.find((b) => b.id === editing) ?? null,
     [boxes, editing],
   );
   const found = editing ? layers.find((l) => l.id === editing) : undefined;
   const editLayer = found && editLayerOf(found);
+
+  // A change of input type can replace the portal mid-session.
+  const toolbarKind = editLayer?.kind !== "text" || !editBox ? null
+    : usesRichText(editLayer) ? "rich" : !editLayer.input && editLayer.choices?.length ? "choices" : null;
+  const position = useStableCallback(() => {
+    const tools = toolbarRef.current;
+    const sheet = pageElement.current;
+    if (!tools || !sheet || !editBox) return;
+    const bounds = paneBounds(sheet.closest<HTMLElement>('[data-slot="preview-pane"]'));
+    tools.style.maxWidth = `${bounds.right - bounds.left}px`;
+    const { width, height } = tools.getBoundingClientRect();
+    const { left, top } = toolbarPosition(sheet.getBoundingClientRect(), editBox, bounds, width, height);
+    tools.style.left = `${left}px`;
+    tools.style.top = `${top}px`;
+  });
+  useLayoutEffect(() => {
+    const tools = toolbarRef.current;
+    const sheet = pageElement.current;
+    if (!toolbarKind || !tools || !sheet) return;
+    const pane = sheet.closest<HTMLElement>('[data-slot="preview-pane"]');
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(pane ?? sheet.parentElement!);
+    observer.observe(sheet);
+    observer.observe(tools);
+    const unsubscribe = liveView?.subscribe(position);
+    window.visualViewport?.addEventListener("resize", position);
+    window.visualViewport?.addEventListener("scroll", position);
+    return () => {
+      observer.disconnect();
+      unsubscribe?.();
+      window.visualViewport?.removeEventListener("resize", position);
+      window.visualViewport?.removeEventListener("scroll", position);
+    };
+  }, [editing, toolbarKind, liveView, position]);
+
+  // Hold still while typing unless the text grows under the toolbar.
+  useLayoutEffect(() => {
+    const tools = toolbarRef.current;
+    if (!tools || !editBox || tools.contains(document.activeElement)) return;
+    const sheet = pageElement.current!.getBoundingClientRect();
+    const scale = sheet.width / PAGE.w;
+    const x = sheet.left + editBox.x * scale;
+    const y = sheet.top + editBox.y * scale;
+    const p = tools.getBoundingClientRect();
+    if (p.left < x + editBox.w * scale && p.right > x
+      && p.top < y + editBox.h * scale && p.bottom > y) position();
+  }, [editBox, position]);
+  const hovered = useHoveredLayer(hover);
+  const hoverBox = hovered && !transforming && !selected.includes(hovered) && hovered !== editing
+    ? boxesById.get(hovered) : undefined;
+  // Keep the same keyed frame from hover through press to click. Only the
+  // grips appear when selection lands; a drag still owns its usual threshold.
+  const frames = hoverBox ? [...selBoxes, hoverBox] : selBoxes;
   return (
     <div
       ref={pageElement}
@@ -498,28 +459,34 @@ export const PreviewCompare = forwardRef<
       className="relative m-auto w-full overflow-hidden border border-plate-edge bg-input"
       style={{
         // Width cap in the style object, not the class list, so the 3D scene
-        // can import the same number and frame its label to this sheet.
-        maxWidth: PREVIEW_MAX_W,
+        // can import the same rule (fitSheetWidth) and frame its label to
+        // this sheet: at most PREVIEW_MAX_W, and no wider than the zoom
+        // layer's height (cqh; App makes it the size container) allows, so
+        // 100% shows the whole label on a short pane.
+        maxWidth: `min(${PREVIEW_MAX_W}px, ${(100 * PAGE.w) / PAGE.h}cqh)`,
         aspectRatio: `${PAGE.w} / ${PAGE.h}`,
         // Query container, so the in-place editor can size its invisible
         // glyphs as a share of the page height (cqh) at any zoom.
         containerType: "size",
         ...cornerRadius(dieR + BLEED, PAGE.w, PAGE.h),
       }}
-      onClick={onClick}
-      onDoubleClick={onDoubleClick}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
+      {...press.sheet}
+      onPointerMoveCapture={(e) => {
+        if (!hover || e.buttons || e.pointerType === "touch") return;
+        // Portaled tools, the comparison divider and handles aren't artwork.
+        hover.set(e.target instanceof HTMLCanvasElement || e.target === e.currentTarget ? hitOf(e) ?? null : null);
+      }}
+      onPointerLeave={() => hover?.set(null)}
     >
-      <canvas ref={artCanvas} className="absolute inset-0 h-full w-full" />
-      <canvas
-        ref={maskCanvas}
-        className="absolute inset-0 h-full w-full"
-        style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}
-      />
-      <div role="separator" tabIndex={0} aria-label={t("White ink comparison")}
+      {(canvasRender || !painted) && <>
+        <canvas ref={artCanvas} className="absolute inset-0 h-full w-full" />
+        <canvas
+          ref={maskCanvas}
+          className="absolute inset-0 h-full w-full"
+          style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}
+        />
+      </>}
+      <div role="separator" tabIndex={0} aria-label={t("White ink comparison")} title={t("White ink comparison")}
         aria-orientation="vertical" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(split)}
         data-slot="resizable-handle"
         className="absolute inset-y-0 z-10 w-3 -translate-x-1/2 cursor-col-resize touch-none focus-visible:outline focus-visible:outline-ring"
@@ -542,10 +509,16 @@ export const PreviewCompare = forwardRef<
           e.preventDefault(); e.stopPropagation(); changeSplit(value);
         }}>
         <span className="absolute inset-y-0 left-1/2 w-px bg-border/60" />
-        {/* The grip: slid by -split% of its own width so it stays inside the
-            sheet at both ends (the sheet clips; at 0% a centred grip lost half). */}
-        <span data-divider-grip className="absolute top-1/2 left-1/2 h-8 w-1.5 rounded-full border border-background bg-foreground/70"
-          style={{ transform: `translate(-${split}%, -50%)` }} />
+        {/* The grip: a pill with a glyph, big enough to find on the label's
+            edge at split 0. Fixed dark fill, white glyph and edge, not theme
+            colours: it sits on label art, light or dark, whatever the theme.
+            A border, not a ring, so the sheet's clip can't cut it. Slid by
+            -split% of its own width so it stays inside the sheet at both ends
+            (the sheet clips; at 0% a centred grip lost half). */}
+        <span data-divider-grip className="absolute top-1/2 left-1/2 flex h-10 w-4 items-center justify-center rounded-full border border-white bg-neutral-900 text-white"
+          style={{ transform: `translate(-${split}%, -50%)` }}>
+          <ChevronsLeftRight className="size-3" aria-hidden="true" />
+        </span>
       </div>
       {/* Trim guide: the ART box. Percentages off PAGE so it tracks the
           wrapper at any size, same trick as the selection box below. */}
@@ -611,7 +584,7 @@ export const PreviewCompare = forwardRef<
       )}
       {groupBox && (
         <div
-          className="pointer-events-none absolute border border-dashed border-sky-400"
+          className="pointer-events-none absolute border border-dashed border-slate-500"
           style={pageBox(groupBox.x, groupBox.y, groupBox.w, groupBox.h, GROUP_PAD)}
         >
           <span className="absolute -top-5 left-0 rounded-sm bg-info-soft px-1 text-[10px] font-medium leading-4 text-info-text">
@@ -619,28 +592,24 @@ export const PreviewCompare = forwardRef<
           </span>
         </div>
       )}
-      {selBoxes.map((b) => (
-        // Figma's selection read: a 1px accent stroke with a dark outer halo
-        // so it stays visible over both the gold art and bare white stock,
-        // plus corner ticks. Outline, not border: it draws OUTSIDE the box.
-        <div
-          key={b.id}
-          className="pointer-events-none absolute outline-1 outline-sky-400 outline-solid [box-shadow:0_0_0_2px_rgba(0,0,0,0.45)]"
-          style={pageBox(b.x, b.y, b.w, b.h, SEL_PAD)}
-        >
-          {HANDLES.map((h) => (
-            // Every tick is a resize handle (shift = uniform); the grabbed
-            // edge follows the pointer and the opposite edge stays put.
-            // Locked layers keep inert ticks; onHandleDown re-checks the lock.
-            <span
-              key={h.key} aria-hidden="true" data-resize-handle={h.key}
-              title={t("Drag to resize (shift: keep proportions)")}
-              className={b.locked ? h.clsLocked : h.cls}
-              onClick={(e) => { e.stopPropagation(); swallowClick.current = false; }}
-              onPointerDown={(e) => onHandleDown(e, b.id, h.handle)}
-              onPointerMove={onHandleMove} onPointerUp={onHandleUp} onPointerCancel={onHandleUp}
-            />
-          ))}
+      {frames.map((b) => (
+        <div key={b.id} aria-hidden="true" className="pointer-events-none absolute"
+          style={pageBox(b.x, b.y, b.w, b.h, SEL_PAD)}>
+          <div data-layer-frame={b.id} data-layer-hover={b === hoverBox ? b.id : undefined}>
+            <svg width="100%" height="100%" className="absolute overflow-visible" fill="none">
+              <rect width="100%" height="100%" stroke="currentColor" shapeRendering="crispEdges" />
+            </svg>
+            {b !== hoverBox && !b.locked && !editing && HANDLES.map((h) => (
+              <span
+                key={h.key} data-resize-handle={h.key}
+                title={t("Drag to resize (shift: keep proportions)")}
+                className={`pointer-events-auto absolute grid size-[10px] -translate-1/2 touch-none place-items-center before:rounded-[2px] before:border before:border-slate-600 before:bg-white before:shadow-xs ${h.cls}`}
+                // The lift already picked on touch; a mouse resize mustn't pick.
+                onClick={(e) => e.stopPropagation()}
+                {...press.tick(b.id, h.handle)}
+              />
+            ))}
+          </div>
         </div>
       ))}
       {/* IN-PLACE editor — the one editor every text layer gets. The render
@@ -658,15 +627,25 @@ export const PreviewCompare = forwardRef<
           edited.current = true;
         };
         const close = () => setEditing(null);
-        // A layer with choices gets the plain box, as the sidebar's picker
-        // field is one plain line (TextEditor's PlainLineField rule).
-        if (!layer.input && !layer.choices?.length) {
+        const tabOut = () => {
+          if (!onTabOut?.(editing)) return false;
+          close();
+          return true;
+        };
+        if (usesRichText(layer)) {
           return (
             <InPlaceRichField
+              key={editing}
               layer={layer}
               fontCss={fontCss}
+              proof={canvasRender.drawAssets.proof}
+              fontFamily={fontFamily}
+              onEditType={onEditType && ((patch) => {
+                if (onEditType(editing, patch, !edited.current)) edited.current = true;
+              })}
               box={b}
-              toolbarPos={toolbarPos}
+              point={startPoint}
+              onTabOut={tabOut}
               onApply={apply}
               onUppercase={(uppercase) => {
                 onEditUppercase(editing, uppercase, !edited.current);
@@ -675,15 +654,20 @@ export const PreviewCompare = forwardRef<
               onClose={close}
               fieldRef={sessionRef}
               toolbarRef={toolbarRef}
+              onOpenProperties={onOpenProperties}
             />
           );
         }
         return (
           <InPlacePlainField
+            key={editing}
             layer={layer}
             fontCss={fontCss}
+            proof={canvasRender.drawAssets.proof}
             box={b}
             measure={canvasRender.m}
+            toolbarRef={toolbarRef}
+            onTabOut={tabOut}
             onApply={apply}
             onClose={close}
             fieldRef={sessionRef}

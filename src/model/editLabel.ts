@@ -5,14 +5,15 @@
 // the label-side twin of parseMaster's binding check.
 import type { LabelFile, Layer, LayerValue, Master } from "./layers";
 import { validateBindings } from "./layers";
-import { deepEqual, deepMerge, getPath, type DeepPartial } from "./merge";
-import { applyDiff, resolveLayers } from "./resolveLayers";
+import { deepEqual, getPath, type DeepPartial } from "./merge";
+import { applyDiff, mergeLayer, resolveLayers } from "./resolveLayers";
 import { validateFor } from "../barcode";
 import { upcDigits } from "../upc";
 import { fieldRefs } from "./format";
 import { without, type Doc, type Entry, type LayerPatch } from "./editRecords";
-import { clearEntry, isLabelOnly, leafPaths, patchLayer } from "./editLayers";
+import { clearEntry, clearOverride, isLabelOnly, leafPaths, patchLayer } from "./editLayers";
 import { enableBeneathVersion } from "./editVariants";
+import { guideValueTarget } from "./guideAnchor";
 import { t } from "@/i18n";
 
 // --- Label ------------------------------------------------------------------
@@ -39,7 +40,7 @@ export function setLabelOverride(label: LabelFile, id: string, patch: LayerPatch
   const withNulls = Object.fromEntries(
     Object.entries(p).map(([k, v]) => [k, v === undefined ? null : v]),
   ) as DeepPartial<Entry>;
-  return { ...label, overrides: { ...overrides, [id]: deepMerge(overrides[id] ?? {}, withNulls) } };
+  return { ...label, overrides: { ...overrides, [id]: mergeLayer(overrides[id] ?? {}, withNulls) } };
 }
 
 /** The FILL CONTRACT: the keys that declare what a filler may put in a layer.
@@ -85,6 +86,8 @@ const MASTER_PATHS: ReadonlySet<string> =
  *  An override path that lands back on the value the master (and the
  *  enabled variants) already give the layer is dropped, not stored: a layer
  *  dragged back where it started is no longer "set by this label" (#624).
+ *  Show and Lock go one step further: landing on the master's own value also
+ *  clears an enabled variant's override of it, since they have no reset.
  *
  *  Bindings are NOT checked here — see checkLabelBindings (#93). */
 export function patchLayers(doc: Doc, entries: [string, LayerPatch][]): Doc {
@@ -109,7 +112,16 @@ export function patchLayers(doc: Doc, entries: [string, LayerPatch][]): Doc {
     const pick = (ks: string[]) =>
       Object.fromEntries(ks.map((k) => [k, (patch as Record<string, unknown>)[k]])) as LayerPatch;
 
-    const master = contract.length ? patchLayer(d.master, id, pick(contract)) : d.master;
+    let master = contract.length ? patchLayer(d.master, id, pick(contract)) : d.master;
+    // Show and Lock have no reset badge: toggling one back to the master's
+    // own value is the reset, so it also clears an enabled variant's
+    // override of it instead of overriding that override.
+    const own = master.layers.find((l) => l.id === id);
+    for (const key of rest) {
+      if ((key !== "enabled" && key !== "locked") || !own || !!own[key] !== (patch as Record<string, unknown>)[key]) continue;
+      for (const v of master.variants)
+        if (d.label.enabledVariants.includes(v.id) && v.layers[id] && key in v.layers[id]) master = clearOverride(master, v.id, id, key);
+    }
     let label = d.label;
     if (patch.enabled === true && !masterIds.has(id)) {
       const owner = d.master.variants.find((v) => id in v.layers);
@@ -118,9 +130,12 @@ export function patchLayers(doc: Doc, entries: [string, LayerPatch][]): Doc {
         resolves = resolvable(label);
       }
     }
-    if (rest.length && resolves.has(id))
-      label = labelOnly ? setLabelOverride(label, id, pick(rest))
-        : dropRedundant(d.master, setLabelOverride(label, id, pick(rest)), id);
+    if (rest.length && resolves.has(id)) {
+      const overridden = setLabelOverride(label, id, pick(rest));
+      const next = labelOnly ? overridden : dropRedundant(master, overridden, id);
+      // Re-selecting the current value must not consume the next Undo.
+      if (!deepEqual(label.overrides?.[id], next.overrides?.[id])) label = next;
+    }
     return master === d.master && label === d.label ? d : { master, label };
   }, doc);
 }
@@ -128,6 +143,13 @@ export function patchLayers(doc: Doc, entries: [string, LayerPatch][]): Doc {
 /** `label` without the paths of its override for `id` that equal what the
  *  master and the label's enabled variants already give that layer. A null
  *  path (unset) is redundant where the base has no value either. */
+/** A guide's legacy string ("left") and the picker's object form
+ *  ({ line: "left", edge: "left" }) are one attachment; compare what they
+ *  place by, not how they are spelled. */
+function comparable(path: string, value: unknown): unknown {
+  return path === "guideX" || path === "guideY" ? guideValueTarget(path, value) : value;
+}
+
 function dropRedundant(master: Master, label: LabelFile, id: string): LabelFile {
   const own = label.overrides?.[id];
   if (!own) return label;
@@ -140,7 +162,8 @@ function dropRedundant(master: Master, label: LabelFile, id: string): LabelFile 
   leafPaths(own, "", paths);
   return [...paths].reduce((l, path) => {
     const value = getPath(own, path);
-    return deepEqual(value === null ? undefined : value, getPath(base, path)) ? clearLabelOverride(l, id, path) : l;
+    return deepEqual(comparable(path, value === null ? undefined : value), comparable(path, getPath(base, path)))
+      ? clearLabelOverride(l, id, path) : l;
   }, label);
 }
 
@@ -177,6 +200,12 @@ export function checkLabelBindings(doc: Doc, prev?: Doc): Doc {
 const drawnText = (value: LayerValue): string =>
   typeof value === "string" ? value : value.map((r) => r.text).join("");
 
+/** The layer's own fill contract, including a layer a variant adds. */
+function ownLayer(master: Master, id: string): Layer | undefined {
+  return master.layers.find((l) => l.id === id)
+    ?? master.variants.find((v) => Object.hasOwn(v.layers, id))?.layers[id] as Layer | undefined;
+}
+
 /** Teaches a layer's fill vocabulary a value it does not already offer
  *  (docs/plans/choice-input.md). Returns the master UNCHANGED — by identity,
  *  so callers make no history entry — when the value is blank, already
@@ -188,7 +217,7 @@ const drawnText = (value: LayerValue): string =>
  *  one that title stands for. */
 export function learnChoice(master: Master, id: string, text: string): Master {
   const value = text.trim();
-  const layer = master.layers.find((l) => l.id === id);
+  const layer = ownLayer(master, id);
   if (!value || !layer || layer.choices?.some((c) => c.value === value)) return master;
   // Never learn a literal barcode that cannot encode (#94); templates are
   // judged after expansion, by resolveLayers.
@@ -214,7 +243,7 @@ export function learnChoice(master: Master, id: string, text: string): Master {
 export function setContentIn(doc: Doc, id: string, value: LayerValue, learn = true): Doc {
   // A UPC typed as printed ("0 36000 29145 2") is stored as its bare digits,
   // the form the encoder draws; a {ref} template is left for expansion.
-  const layer = doc.master.layers.find((l) => l.id === id);
+  const layer = ownLayer(doc.master, id);
   if (layer?.kind === "barcode" && layer.symbology === "upc-a"
     && typeof value === "string" && !fieldRefs(value).length) value = upcDigits(value);
   return {
@@ -226,7 +255,7 @@ export function setContentIn(doc: Doc, id: string, value: LayerValue, learn = tr
 /** learnChoice for a layer that HAS a vocabulary; a layer without one never
  *  starts a list from its content (filling the beer name must not). */
 const learnVocabulary = (master: Master, id: string, value: LayerValue): Master =>
-  master.layers.some((l) => l.id === id && l.choices) ? learnChoice(master, id, drawnText(value)) : master;
+  ownLayer(master, id)?.choices ? learnChoice(master, id, drawnText(value)) : master;
 
 /** The COMMIT half of a value typed live — an in-place canvas session, whose
  *  keystrokes call setContentIn with `learn` off because every prefix would

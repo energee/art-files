@@ -29,6 +29,7 @@ vi.mock("../src/components/PreviewCompare", () => ({ SNAP_PT: 6, PreviewCompare:
 vi.mock("../src/components/CanView", () => ({ CanView: () => null }));
 vi.mock("../src/components/Rulers", () => ({ Rulers: () => null }));
 vi.mock("../src/fonts", () => ({
+  importedFamilies: () => new Map(), registerImportedFonts: async () => {}, importedFontBundle: () => undefined,
   loadLabelFaces: () => new Promise<never>(() => {}),
   labelFontCss: () => "sans-serif",
 }));
@@ -103,6 +104,23 @@ describe("the platform gate", () => {
     win.isFullscreen.mockResolvedValue(false);
     await act(async () => { await win.onResized.mock.calls[0][0](); });
     expect(root.hasAttribute("data-fullscreen")).toBe(false);
+  });
+
+  it("keeps the newest full screen reading when replies land out of order (#711)", async () => {
+    const root = html();
+    initTitlebar(root);
+    await vi.waitFor(() => expect(win.isFullscreen).toHaveBeenCalled()); // the boot read
+    const onResized = win.onResized.mock.calls[0][0] as () => Promise<void>;
+    let older = (_: boolean) => {};
+    let newer = (_: boolean) => {};
+    win.isFullscreen
+      .mockReturnValueOnce(new Promise<boolean>((resolve) => { older = resolve; }))
+      .mockReturnValueOnce(new Promise<boolean>((resolve) => { newer = resolve; }));
+    const syncs = [onResized(), onResized()];
+    newer(true);
+    older(false);
+    await Promise.all(syncs);
+    expect(root.hasAttribute("data-fullscreen")).toBe(true);
   });
 
   // The `titlebar:` classes only apply while the attributes src/titlebar.ts

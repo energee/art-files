@@ -24,6 +24,7 @@ import {
 import { markedWords, parseRuns, printableText } from "./description";
 import { strokeLayerOf } from "./strokes";
 import { parseLogo } from "./logo";
+import { t } from "@/i18n";
 import { qrPaths, qrShapes } from "./qr";
 import { upcDigits } from "./upc";
 import {
@@ -229,9 +230,14 @@ function prepareImage(l: ImageLayer, assets: PlanAssets): Prepared | null {
   if (l.role === "background" || l.role === "mask") {
     const entry = assets.custom?.[l.asset];
     if (!entry) return null;
-    const rect = L.coverFit(entry.aspect, 1);
     const role = l.role;
-    return { size: { w: rect.w, h: rect.h }, emit: () => [{ kind: "page", id, role, asset: l.asset, ...rect }] };
+    const size = L.coverFit(entry.aspect, 1);
+    // The rectangle is fitted in emit, which runs on every plan: the page
+    // size it reads changes with Bleed while layout()'s memo still hits (#789).
+    return {
+      size: { w: size.w, h: size.h },
+      emit: () => [{ kind: "page", id, role, asset: l.asset, ...L.coverFit(entry.aspect, 1) }],
+    };
   }
   const entry = assets.custom?.[l.asset];
   if (!entry) return null;
@@ -244,6 +250,11 @@ function prepareImage(l: ImageLayer, assets: PlanAssets): Prepared | null {
   const placeX = (box: Box, w: number) => box.x + anchorFraction(l.anchor) * (box.w - w);
   const size = { w: maxW, h: maxH };
   if (entry.art?.kind === "svg") {
+    // A hand-edited file may point at vector art. Keep layout usable so
+    // the operator can replace it, but never print the shape as artwork.
+    if (l.role === "printMask") return {
+      size, emit: () => { throw new Error(t("Import the mask as a transparent PNG.")); },
+    };
     const a = parseLogo(entry.art.svg, maxW, maxH);
     return {
       size,
@@ -256,8 +267,10 @@ function prepareImage(l: ImageLayer, assets: PlanAssets): Prepared | null {
   const s = Math.min(maxW / entry.aspect, maxH);
   const w = entry.aspect * s;
   const h = s;
-  const tint = l.tintRaster ? { tint: l.style.fill } : {};
-  return { size, emit: (box) => [{ kind: "image", id, asset: l.asset, x: placeX(box, w), y: box.y, w, h, ...tint }] };
+  const paint = l.role === "printMask"
+    ? { printMask: { effect: l.maskEffect ?? "metallic", invert: !!l.invertMask } }
+    : l.tintRaster ? { tint: l.style.fill } : {};
+  return { size, emit: (box) => [{ kind: "image", id, asset: l.asset, x: placeX(box, w), y: box.y, w, h, ...paint }] };
 }
 
 // --- barcode --------------------------------------------------------------
@@ -425,10 +438,20 @@ function prepare(l: Layer, m: MeasureFace, assets: PlanAssets): Prepared | null 
   }
 }
 
+/** The last pass, by identity of its inputs: App's past-the-die check and the
+ *  preview's plan ask for the same draw list in one render, so the second one
+ *  measures nothing (#730). Callers only read what comes back. */
+let lastLayout: {
+  layers: Layer[]; m: MeasureFace; assets: PlanAssets;
+  prepared: Map<string, Prepared | null>; boxes: Map<string, Box>;
+} | undefined;
+
 function layout(layers: Layer[], m: MeasureFace, assets: PlanAssets) {
+  if (lastLayout?.layers === layers && lastLayout.m === m && lastLayout.assets === assets) return lastLayout;
   const prepared = new Map(layers.map((l) => [l.id, prepare(l, m, assets)]));
   const boxes = placeLayers(layers, (l) => prepared.get(l.id)?.size ?? { w: 0, h: 0 }, assets.guides);
-  return { prepared, boxes };
+  lastLayout = { layers, m, assets, prepared, boxes };
+  return lastLayout;
 }
 
 /** Every layer's resolved box, keyed by id — what hittestLayers.ts draws its

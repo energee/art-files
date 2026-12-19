@@ -27,10 +27,15 @@ vi.mock("../src/masters", async (importOriginal) => {
   return { ...real, masterIndex: () => { counts.masterIndex++; return real.masterIndex(); } };
 });
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => false }));
-vi.mock("../src/components/PreviewCompare", () => ({ SNAP_PT: 6, PreviewCompare: () => null }));
+// The stub keeps its props so a test can open an in-place session.
+const preview = vi.hoisted(() => ({ props: null as null | { onEditSession: (id: string | null) => void } }));
+vi.mock("../src/components/PreviewCompare", () => ({
+  SNAP_PT: 6, PreviewCompare: (p: typeof preview.props) => { preview.props = p; return null; },
+}));
 vi.mock("../src/components/CanView", () => ({ CanView: () => null }));
 vi.mock("../src/components/Rulers", () => ({ Rulers: () => null }));
 vi.mock("../src/fonts", () => ({
+  importedFamilies: () => new Map(), registerImportedFonts: async () => {}, importedFontBundle: () => undefined,
   loadLabelFaces: () => {
     fonts.loads++;
     return fonts.fail ? Promise.reject(new Error("font file is gone")) : fonts.pending;
@@ -118,6 +123,46 @@ it("leaves the zoom keys to the tab behind an open dialog", async () => {
   expect(zoomPct(container)).toBe(100);
 });
 
+it.each([{ metaKey: true }, { ctrlKey: true }])("duplicates one selected layer with D and %o", async (mods) => {
+  const { container } = await mount();
+  const row = (id: string) => container.querySelector<HTMLElement>(`[data-layer-id="${id}"] [data-slot="sidebar-menu-button"]`)!;
+  const ids = () => [...container.querySelectorAll<HTMLElement>("[data-layer-id]")].map((el) => el.dataset.layerId!);
+  const original = ids();
+  const duplicate = () => press({ key: "d", ...mods });
+  await duplicate();
+  await act(async () => row("background").click());
+  await duplicate();
+  expect(ids()).toEqual(original);
+  await act(async () => row("name").click());
+  expect(await duplicate()).toBe(true);
+  const copy = ids().find((id) => !original.includes(id))!;
+  expect(ids().filter((id) => id !== copy)).toEqual(original);
+  expect(row(copy).textContent).toContain("Name copy");
+  expect(rowSelected(container, copy)).toBe(true);
+  await press({ key: "z", ...mods });
+  expect(ids()).toEqual(original);
+});
+
+it.each([{ metaKey: true }, { ctrlKey: true }])("renames, hides and locks the selected layer with %o", async (mods) => {
+  const { container } = await mount();
+  const row = container.querySelector<HTMLElement>('[data-layer-id="name"]')!;
+  await act(async () => row.querySelector<HTMLElement>('[data-slot="sidebar-menu-button"]')!.click());
+  await press({ key: "r", ...mods });
+  await vi.waitFor(() => expect(row.querySelector("input")).toBe(document.activeElement));
+  const input = row.querySelector("input")!;
+  input.value = "Brand";
+  await press({ key: "Enter" }, input);
+  expect(row.textContent).toContain("Brand");
+  for (const [key, label] of [["H", "Brand: enabled"], ["L", "Lock Brand"]]) {
+    const state = () => row.querySelector(`[aria-label="${label}"]`)!.getAttribute("aria-pressed");
+    const before = state();
+    expect(await press({ key, shiftKey: true, ...mods })).toBe(true);
+    expect(state()).toBe(before === "true" ? "false" : "true");
+    await press({ key, shiftKey: true, ...mods });
+    expect(state()).toBe(before);
+  }
+});
+
 it("removes the selected layer with Delete or Backspace, but not while typing", async () => {
   const { container } = await mount();
   const select = (id: string) => act(async () => {
@@ -147,10 +192,29 @@ it("removes the selected layer with Delete or Backspace, but not while typing", 
   expect(await press({ key: "Delete" })).toBe(false);
 });
 
+// An in-place session can lose focus to <body> (a press beside its box), but
+// the layer's keys still belong to the session: Backspace is not Remove Layer
+// and the arrows don't nudge the layer being typed into.
+it("leaves Delete and the arrows alone while an in-place session is open", async () => {
+  const { container } = await mount();
+  await act(async () => {
+    (container.querySelector('[data-layer-id="barcode"] [data-slot="sidebar-menu-button"]') as HTMLElement).click();
+  });
+  (document.activeElement as HTMLElement | null)?.blur();
+  expect(await press({ key: "ArrowLeft" })).toBe(true);
+  await act(async () => { preview.props!.onEditSession("barcode"); });
+  expect(await press({ key: "Backspace" })).toBe(false);
+  expect(await press({ key: "ArrowLeft" })).toBe(false);
+  expect(container.querySelector('[data-layer-id="barcode"]')).not.toBeNull();
+  await act(async () => { preview.props!.onEditSession(null); });
+  expect(await press({ key: "Backspace" })).toBe(true);
+  expect(container.querySelector('[data-layer-id="barcode"]')).toBeNull();
+});
+
 it("offers Add … Layer and Remove Layer in the palette", async () => {
   await mount();
   const rows = await paletteRows();
-  for (const label of ["Add Text Layer", "Add Image Layer", "Add Barcode Layer", "Add QR Layer", "Remove Layer"])
+  for (const label of ["Add Text Layer", "Add Image Layer", "Add Mask Layer", "Add Barcode Layer", "Add QR Layer", "Remove Layer"])
     expect(rows.some((r) => r.startsWith(label)), label).toBe(true);
 });
 
@@ -170,14 +234,15 @@ it("offers the combined PDF and its As… row while the preview is still renderi
   expect(items.some((el) => el.textContent?.startsWith("Export PSDs"))).toBe(false);
 });
 
-// Settings → Two-file export: ⌘E / ⇧⌘E move to the pairs, the single PDF
+// Settings → Export as (Art + mask): ⌘E / ⇧⌘E move to the pairs, the single PDF
 // plates show, and the one-file exports go.
 it("with two-file export on, ⌘E and ⇧⌘E export the pairs", async () => {
   await mount({ render: { ...DEFAULT_RENDER, twoFilePdfExport: true } });
   await paletteRows();
   const rows = paletteGroups().Export;
   expect(rows.map((r) => r.replace(/(⇧?⌘|Ctrl).*$/, ""))).toEqual([
-    "Export PDFs", "Export PDFs As…", "Export Artwork PDF", "Export Mask PDF", "Export PSDs", "Export PSDs As…",
+    "Export PDFs", "Export PDFs As…", "Export Label PDF", "Export Mask PDF", "Export PSDs", "Export PSDs As…",
+    "Use CMYK for PDFs",
   ]);
   expect(rows[0]).toMatch(/^Export PDFs.+E$/);
   expect(rows[4]).toMatch(/^Export PSDs.+E$/);
@@ -297,10 +362,12 @@ it("names palette rows as the menus do, grouped by menu, with a check for what i
     "Open Master…", "Save Master…", "Save Master As…",
   ]);
   expect(groups.Export.map((r) => r.replace(/(⇧?⌘|Ctrl).*$/, ""))).toEqual([
-    "Export PDF", "Export PDF As…", "Export PSD", "Export PSD As…",
+    "Export PDF", "Export PDF As…", "Export PSD", "Export PSD As…", "Use CMYK for PDFs",
   ]);
   expect(groups.Layer.map((r) => r.replace(/⌫$/, ""))).toEqual([
-    "Add Text Layer", "Add Image Layer", "Add Barcode Layer", "Add QR Layer", "Remove Layer",
+    "Add Text Layer", "Add Image Layer", "Add Mask Layer", "Add Barcode Layer", "Add QR Layer",
+    expect.stringMatching(/^Rename(⌘|Ctrl\+)R$/), expect.stringMatching(/^Duplicate Layer(⌘|Ctrl\+)D$/),
+    expect.stringMatching(/^Hide(⇧⌘|Ctrl\+Shift\+)H$/), expect.stringMatching(/^Lock(⇧⌘|Ctrl\+Shift\+)L$/), "Remove Layer",
   ]);
   expect(groups.View.slice(0, 9).map((r) => r.replace(/(⌘|Ctrl\+)?[0-9A-Z]$/, ""))).toEqual([
     "Label", "Mask", "Rendered", "Can", "One Can", "Four-Pack", "Layers", "Rulers", "Guides",

@@ -32,13 +32,13 @@ export function UncaughtErrors() {
       // A cancelled file picker rejects with AbortError; that is the operator
       // saying no, not a failure.
       if (isAbort(e.reason)) return;
-      console.error("Label Lab: unhandled promise rejection", e.reason);
+      console.error("Captiva: unhandled promise rejection", e.reason);
       report(e.reason);
     };
     const onError = (e: ErrorEvent) => {
       if (RESIZE_OBSERVER_NOTICE.test(e.message)) return;
       const reason = e.error ?? e.message;
-      console.error("Label Lab: uncaught error", reason);
+      console.error("Captiva: uncaught error", reason);
       report(reason);
     };
     window.addEventListener("unhandledrejection", onRejection);

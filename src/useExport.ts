@@ -3,30 +3,32 @@
 // the art + mask pairs, built on demand from the same layers the preview draws,
 // the export-in-flight state, the toast that reports each export's result
 // (saved, left half-saved, failed, or saved beside a stale mask — a cancel
-// reports nothing), where this tab's desktop exports were last written (so a
-// repeat export needs no dialog), and the batch of download URLs every save
-// (exports, Save Label, Save Master) hands its plain-download fallback through.
+// reports nothing), and where this tab's desktop exports were last written (so
+// a repeat export needs no dialog).
 import { useEffect, useId, useRef, useState } from "react";
+import { exportBegan, exportEnded } from "@/exportsRunning";
+import { activePrinterProfile, cmykPdf, type RenderSettings } from "@/settings";
+import { readPrinterProfile } from "@/printerProfiles";
 import { nativeExists, saveThrough, type FileTarget } from "@/files";
 import { baseName, errMsg } from "@/lib/utils";
 import { notify } from "@/notify";
 import { revealAction } from "@/reveal";
 import { t } from "@/i18n";
-import type { Fill } from "@/types";
+import { prepareRasterTints, type RasterTint } from "@/exportRasters";
 import { PAGE_ART_ID, type Layer } from "@/model/layers";
 import { planLayers, type PlacedLayer } from "@/planLayers";
 import type { PlanAssets } from "@/plan";
-import type { RenderSettings } from "@/settings";
-import { FONT_URLS, labelFontCss, loadFonts, loadLabelFaces } from "@/fonts";
+import { importedFamilies, labelFontCss, loadFonts, loadLabelFaces } from "@/fonts";
 import { drawPlate } from "@/canvas/draw";
-import { PSD_DOC } from "@/layout";
-import type { FontFamilyId } from "@/fontCatalog";
-// The builders are imported dynamically at export time (buildFull, exportPsd,
-// which runs buildPsd in a worker) so they stay out of the initial bundle;
-// only their types are needed up front.
+import { liveGeometry, PSD_DOC, withGeometry, type Geometry } from "@/layout";
+import { usedFontFamilies, type FontFamilyId } from "@/fontCatalog";
+// The builders are imported dynamically at export time (pdfInputs, psdInputs,
+// which run them in workers) so they stay out of the initial bundle; only
+// their types are needed up front.
 import type { Assets, CollabImage } from "@/pdf/build";
+import type { PdfJob } from "@/pdf/offThread";
 import type { PsdAssets, PsdOpts } from "@/psd/build";
-import { blobUrl, download, rasterPixelsNatural, tintedPng, type CustomFile } from "@/assets/io";
+import { bitmapPixels, rasterPixelsNatural, saveBytes, tintedPng, type CustomFile } from "@/assets/io";
 
 /** `path` with its extension (if any) replaced by `suffix`: the one rule for
  *  every export name derived from a .label or an art file. */
@@ -56,41 +58,32 @@ function pageImages(art: PageArt): Record<string, CollabImage> {
 
 type FlatPlate = NonNullable<PsdOpts["composite"]>;
 
-/** Both plates flattened by the preview's canvas renderer at `doc`, the
- *  export's PSD_DOC size: each PSD's composite (PsdOpts.composite), the image
- *  Finder and Preview show, and the mask the print PSD turns into White Ink.
- *  The full-resolution export images decode once for both plates, which draw
- *  one after the other on one canvas. SVG art plans as paths, so it needs no
- *  bitmap. Undefined without a 2D canvas.
+/** Both plates flattened by the preview's canvas renderer at the export's
+ *  `geometry`: each PSD's composite (PsdOpts.composite), the image Finder and
+ *  Preview show, and the mask the print PSD turns into White Ink.
+ *  Both plates draw one after the other on one canvas. SVG art plans as paths,
+ *  so `bitmaps` has no entry for it. Undefined without a 2D canvas.
  *  ponytail: draws on the main thread; an OffscreenCanvas in the PSD worker
  *  would free the UI if high-DPI exports stall it. */
-async function flattenPlates(
-  plan: readonly PlacedLayer[], images: Record<string, CollabImage>, fontCss: string, doc: { w: number; h: number },
-): Promise<Record<"art" | "mask", FlatPlate> | undefined> {
-  const bitmaps: Record<string, ImageBitmap> = {};
-  try {
-    for (const [id, image] of Object.entries(images))
-      if (image.kind !== "svg") bitmaps[id] = await createImageBitmap(new Blob([image.bytes as BlobPart]));
-    // The plan and the worker's page are this size; drawPlate reads the live
-    // page, which a Bleed or PSD resolution change mid-export would move.
-    if (PSD_DOC.w !== doc.w || PSD_DOC.h !== doc.h)
-      throw new Error(t("Bleed or PSD resolution changed during the export. Export again."));
+function flattenPlates(
+  plan: readonly PlacedLayer[], bitmaps: Record<string, ImageBitmap>, fontCss: string, geometry: Geometry,
+): Record<"art" | "mask", FlatPlate> | undefined {
+  return withGeometry(geometry, () => {
+    const { w, h } = PSD_DOC;
     const canvas = document.createElement("canvas");
-    canvas.width = doc.w;
-    canvas.height = doc.h;
+    canvas.width = w;
+    canvas.height = h;
     const ctx = canvas.getContext("2d");
     if (!ctx) return undefined;
     const flat = (mode: "art" | "mask"): FlatPlate => {
       ctx.resetTransform();
-      ctx.clearRect(0, 0, doc.w, doc.h);
+      ctx.clearRect(0, 0, w, h);
       drawPlate(ctx, plan, { images: bitmaps }, mode, fontCss);
-      const { data, width, height } = ctx.getImageData(0, 0, doc.w, doc.h);
+      const { data, width, height } = ctx.getImageData(0, 0, w, h);
       return { data, width, height };
     };
     return { art: flat("art"), mask: flat("mask") };
-  } finally {
-    for (const bitmap of Object.values(bitmaps)) bitmap.close();
-  }
+  });
 }
 
 type ExportInputs = {
@@ -106,8 +99,6 @@ type ExportInputs = {
   /** The document title the PDFs carry, and the base of every file name. */
   title: string;
   exportBase: string;
-  /** Bleed and DPI, handed to the PSD workers with each job. */
-  render: RenderSettings;
   /** What a warning's Export again does: App runs its own "Export … As…" pair
    *  command for `format`, so the export gate and the label's current state
    *  are the menu's, not this hook's. */
@@ -118,9 +109,10 @@ type ExportInputs = {
  *  only): a first export's dialog opens beside it, under its name. `ask`
  *  (Export … As…) opens the dialog even when a file is remembered. */
 type ExportRequest = { labelPath?: string | null; ask?: boolean };
+type PdfColors = { cmyk: boolean; profile?: RenderSettings["printerProfile"] };
 
 export function useExport({
-  drawLayers, family, liveImages, planAssets, pageArt, title, exportBase, render, exportAgain,
+  drawLayers, family, liveImages, planAssets, pageArt, title, exportBase, exportAgain,
 }: ExportInputs) {
   // The export in flight, if any: it blurs the preview under a note naming
   // the files being built (#401), and blocks a second export.
@@ -138,19 +130,31 @@ export function useExport({
   const toastBase = `${useId()}:export`;
   // exportFresh goes false on any edit (#400), so an export that an edit
   // overlapped confirms nothing: its files hold the label as it was when the
-  // export began.
+  // export began. Output settings live outside the document, so the run
+  // compares its snapshot with the live values before confirming a save.
   const exportFresh = useRef(false);
   // Bumped by every export start, so a slow check from an older export can't
   // replace a newer export's toast.
   const exportRun = useRef(0);
   const exportStale = () => { exportFresh.current = false; };
-  /** Begin an export run: retire the previous run's toast, mark the run fresh,
-   *  and return the id this run's toasts use. */
-  function startRun() {
+  /** Snapshot live settings before the first await, even for Export again
+   *  from a hidden tab whose render props are frozen (#688, #691). */
+  function startRun(format: "pdf" | "psd", maskOnly = false) {
     notify.dismiss(runToastId(toastBase, exportRun.current));
     exportFresh.current = true;
     exportRun.current++;
-    return runToastId(toastBase, exportRun.current);
+    const geometry = liveGeometry();
+    const colors: PdfColors = {
+      cmyk: format === "pdf" && cmykPdf,
+      profile: format === "pdf" && !maskOnly ? activePrinterProfile : undefined,
+    };
+    const isCurrent = () => {
+      const live = liveGeometry();
+      return exportFresh.current && live.bleedIn === geometry.bleedIn && live.dpi === geometry.dpi
+        && (format !== "pdf" || (colors.cmyk === cmykPdf
+          && (maskOnly || colors.profile?.id === activePrinterProfile?.id)));
+    };
+    return { toastId: runToastId(toastBase, exportRun.current), geometry, colors, isCurrent };
   }
   // A closed tab's export toasts go with it, and none offers Export again for a
   // label that no longer exists (see closed.current in exportPair).
@@ -178,20 +182,6 @@ export function useExport({
   }>({});
   const forgetExportPaths = () => { exportPaths.current = {}; };
 
-  // Revoking immediately can abort a large download, so each URL lives until
-  // the NEXT save batch — or until the tab closes, which releases them so
-  // they don't pin their bytes for the rest of the session (#85).
-  const lastSaved = useRef<string[]>([]);
-  useEffect(() => () => lastSaved.current.forEach((u) => URL.revokeObjectURL(u)), []);
-  function startSaveBatch() {
-    lastSaved.current.forEach((u) => URL.revokeObjectURL(u));
-    lastSaved.current = [];
-  }
-  function saveBytes(bytes: Uint8Array, name: string, type = "application/pdf") {
-    const url = blobUrl(bytes, type);
-    lastSaved.current.push(url);
-    download(url, name);
-  }
   /** Save one exported file through the platform's save dialog. Tauri uses
    *  the OS dialog; supported browsers use File System Access; Safari/Firefox
    *  keep the plain-download fallback. A `target` writes there with no
@@ -205,20 +195,16 @@ export function useExport({
     }, saveBytes);
   }
 
-  /** Every image asset's embed bytes, tinted where a layer asks
-   *  (`tintRaster`): what the exports embed. Async because a tinted raster
-   *  has to be decoded and re-encoded; SVG and untinted rasters pass through.
-   *  The preview decodes liveImages as-is and tints at draw time instead
-   *  (the plan's image items carry `tint`), so it never calls this (#414). */
-  async function imageAssets(): Promise<Record<string, CollabImage>> {
-    const tints = new Map<string, Fill>(drawLayers.flatMap((l) =>
-      l.kind === "image" && l.tintRaster && l.asset ? [[l.asset, l.style.fill] as const] : []));
+  /** Original images plus each placed source/fill pair's embed bytes.
+   *  Tinting belongs to a layer, never to its shared upload. The preview
+   *  instead tints the original bitmap at draw time (#414). */
+  async function imageAssets(tints: RasterTint[]): Promise<Record<string, CollabImage>> {
     const out: Record<string, CollabImage> = {};
-    for (const [id, c] of Object.entries(liveImages)) {
-      const fill = tints.get(id);
-      out[id] = c.image.kind !== "svg" && fill
-        ? { kind: "png", bytes: await tintedPng(c.image.bytes, fill) }
-        : c.image;
+    for (const [id, c] of Object.entries(liveImages)) out[id] = c.image;
+    for (const { source, target, fill } of tints) {
+      const image = liveImages[source]?.image;
+      if (image && image.kind !== "svg")
+        out[target] = { kind: "png", bytes: await tintedPng(image.bytes, fill) };
     }
     return out;
   }
@@ -226,37 +212,42 @@ export function useExport({
   /** The full-resolution display list for an export: the same layers the
    *  preview draws, planned with the pdf-lib widths the PDF draws with
    *  (pdfMeasureFace — unkerned, #86) and the full-size asset descriptors.
-   *  Every bundled family is loaded so a layer's own font measures true.
+   *  Only the families the layers use load and parse (#736), and a layer's
+   *  own font is one of them, so it measures true.
    *  An output plan: an empty field's placeholder is left out (#604). */
-  async function exportPlan(): Promise<{ plan: PlacedLayer[]; images: Record<string, CollabImage>; fontFamilies: Assets["fontFamilies"] }> {
+  async function exportPlan(geometry: Geometry): Promise<{ plan: PlacedLayer[]; images: Record<string, CollabImage>; fontFamilies: Assets["fontFamilies"] }> {
     const [{ pdfMeasureFace }, loaded] = await Promise.all([
       import("@/pdf/build"),
-      Promise.all((Object.keys(FONT_URLS) as FontFamilyId[]).map(async (id) => [id, await loadFonts(id)] as const)),
+      Promise.all(usedFontFamilies(family, drawLayers).map(async (id) => [id, await loadFonts(id)] as const)),
     ]);
     const packs = Object.fromEntries(loaded) as Record<FontFamilyId, Assets["fonts"]>;
-    const plan = planLayers(drawLayers, await pdfMeasureFace(packs, family), planAssets(), { output: true });
+    const measure = await pdfMeasureFace(packs, family);
+    const { plan, tints } = prepareRasterTints(
+      withGeometry(geometry, () => planLayers(drawLayers, measure, planAssets(), { output: true })),
+    );
     const families = new Set(plan.flatMap((run) => run.kind === "text" && run.fontFamily ? [run.fontFamily] : []));
     const fontFamilies = Object.fromEntries([...families].map((id) => [id, packs[id]]));
-    return { plan, images: await imageAssets(), fontFamilies };
+    return { plan, images: await imageAssets(tints), fontFamilies };
   }
 
   const exportRunning = useRef(false);
   async function exportPair(
     extension: "pdf" | "psd", type: string, { labelPath, ask }: ExportRequest,
-    build: () => Promise<[art: Uint8Array, mask: Uint8Array]>,
+    build: (geometry: Geometry, colors: PdfColors) => Promise<[art: Uint8Array, mask: Uint8Array]>,
   ) {
     if (exportRunning.current) return;
     exportRunning.current = true;
     setExporting(`${extension}s`);
-    const toastId = startRun();
-    startSaveBatch();
+    const { toastId, geometry, colors, isCurrent } = startRun(extension);
     // What the dialog suggests when no destination is remembered. It is also
     // the file an error is blamed on until the first save starts (a failed build).
     const defaultName = labelPath != null ? withSuffix(labelPath, `.${extension}`) : `${exportBase}.${extension}`;
     const saved: string[] = [];
     let pending = defaultName;
+    exportBegan(); // a quit waits for it, even once this tab is closed (#765)
+    let failed = false;
     try {
-      const pair = await build();
+      const pair = await build(geometry, colors);
       // The art file: the remembered one, written with no dialog unless
       // `ask`; otherwise the dialog opens on it, or beside the tab's .label
       // under its name, or (neither) on the bare export name. Memory belongs
@@ -296,10 +287,11 @@ export function useExport({
           maskPath = maskBeside(path, extension);
         }
       }
-      if (exportFresh.current) notify.success(t("Saved {{files}}", { files: saved.join(", ") }), {
+      if (isCurrent()) notify.success(t("Saved {{files}}", { files: saved.join(", ") }), {
         id: toastId, action: revealAction(artPath),
       });
     } catch (error) {
+      failed = true;
       notify.error(t("Couldn't save {{file}}", { file: baseName(pending) }), {
         id: toastId,
         description: saved.length ? `${t("Saved {{files}}.", { files: saved.join(", ") })} ${errMsg(error)}` : errMsg(error),
@@ -307,17 +299,33 @@ export function useExport({
     } finally {
       exportRunning.current = false;
       setExporting(null);
+      exportEnded(failed);
     }
   }
 
-  async function pdfInputs() {
+  /** Everything a PDF build needs, gathered on the main thread: the plan and
+   *  the file's assets. `build` runs one PDF in its own worker (#713), which
+   *  gets the run's `geometry` in the assets. */
+  async function pdfInputs(geometry: Geometry, { cmyk, profile }: PdfColors) {
     const art = pageArt(false);
-    const [{ plan, images, fontFamilies }, fonts] = await Promise.all([exportPlan(), loadFonts(family)]);
-    const assets: Assets = {
-      fonts, fontFamilies, title,
+    const [printerProfile, { buildPdfOffThread }, { plan, images, fontFamilies }, fonts] = await Promise.all([
+      profile && readPrinterProfile(profile),
+      import("@/pdf/offThread"), exportPlan(geometry), loadFonts(family),
+    ]);
+    const assets: PdfJob["assets"] = {
+      fonts, fontFamilies, title, geometry, cmyk,
       images: { ...images, ...pageImages(art) },
     };
-    return { art, plan, assets };
+    const build = (plate: PdfJob["plate"], transfer: ArrayBuffer[] = []) => {
+      // The mask is a coverage map, not press artwork. Only the art/print
+      // worker consumes this run's fresh IndexedDB copy of the profile.
+      if (printerProfile && plate !== "mask") {
+        transfer.push(printerProfile.bytes.buffer as ArrayBuffer);
+        return buildPdfOffThread({ plate, items: plan, assets: { ...assets, printerProfile } }, undefined, transfer);
+      }
+      return buildPdfOffThread({ plate, items: plan, assets }, undefined, transfer);
+    };
+    return { art, assets, build };
   }
 
   /** One file through one dialog: the print PDF or PSD (art with White Ink
@@ -325,13 +333,13 @@ export function useExport({
    *  makes it. Only the print files remember a destination; individual
    *  plates always ask. */
   async function exportSingle(
-    format: "pdf" | "psd", mode: "print" | "art" | "mask", request: ExportRequest, build: () => Promise<Uint8Array>,
+    format: "pdf" | "psd", mode: "print" | "art" | "mask", request: ExportRequest,
+    build: (geometry: Geometry, colors: PdfColors) => Promise<Uint8Array>,
   ) {
     if (exportRunning.current) return;
     exportRunning.current = true;
     setExporting(format);
-    const toastId = startRun();
-    startSaveBatch();
+    const { toastId, geometry, colors, isCurrent } = startRun(format, mode === "mask");
     const labelPath = request.labelPath ?? null;
     let remembered: string | undefined;
     const key = format === "pdf" ? "printPdf" : "printPsd";
@@ -342,12 +350,14 @@ export function useExport({
     const suffix = `${mode === "mask" ? "-mask" : ""}.${format}`;
     const type = format === "pdf" ? "application/pdf" : "image/vnd.adobe.photoshop";
     const name = remembered ?? (labelPath != null ? withSuffix(labelPath, suffix) : `${exportBase}${suffix}`);
+    exportBegan(); // a quit waits for it, even once this tab is closed (#765)
+    let failed = false;
     try {
       const target = !request.ask && remembered ? { path: remembered } : undefined;
-      const result = await saveVia(await build(), name, type, target);
+      const result = await saveVia(await build(geometry, colors), name, type, target);
       if (!result) return; // a cancel is the user's own choice: nothing to report
       const path = pathOf(result.target);
-      if (exportFresh.current) notify.success(t("Saved {{files}}", { files: baseName(result.name) }), {
+      if (isCurrent()) notify.success(t("Saved {{files}}", { files: baseName(result.name) }), {
         id: toastId, action: revealAction(path),
       });
       if (mode === "print" && path) {
@@ -355,10 +365,12 @@ export function useExport({
         if (format === "pdf") void warnIfStaleMask(path, result.name);
       }
     } catch (error) {
+      failed = true;
       notify.error(t("Couldn't save {{file}}", { file: baseName(name) }), { id: toastId, description: errMsg(error) });
     } finally {
       exportRunning.current = false;
       setExporting(null);
+      exportEnded(failed);
     }
   }
 
@@ -383,8 +395,8 @@ export function useExport({
 
   /** Build one combined print PDF by default; the retained pair is explicit. */
   async function buildFull(request: ExportRequest = {}, kind: "print" | "pair" = "print") {
-    if (kind === "print") return exportSingle("pdf", "print", request, async () => {
-      const [{ buildPrintPdf }, { art, plan, assets }] = await Promise.all([import("@/pdf/build"), pdfInputs()]);
+    if (kind === "print") return exportSingle("pdf", "print", request, async (geometry, colors) => {
+      const { art, assets, build } = await pdfInputs(geometry, colors);
       if (art.maskPng) {
         const pixels = await rasterPixelsNatural(art.maskPng);
         assets.maskPixels = {
@@ -392,46 +404,46 @@ export function useExport({
           width: pixels.width,
           height: pixels.height,
         };
+        // Only this job reads the mask pixels, so they move to the worker
+        // rather than copy (#780). The pair below must copy: two jobs share it.
+        return build("print", [pixels.data.buffer as ArrayBuffer]);
       }
-      return buildPrintPdf(plan, assets);
+      return build("print");
     });
-    await exportPair("pdf", "application/pdf", request, async () => {
-      const [{ buildArtPdf, buildMaskPdf }, { plan, assets }] = await Promise.all([
-        import("@/pdf/build"), pdfInputs(),
-      ]);
-      return await Promise.all([buildArtPdf(plan, assets), buildMaskPdf(plan, assets)]);
+    await exportPair("pdf", "application/pdf", request, async (geometry, colors) => {
+      const { build } = await pdfInputs(geometry, colors);
+      return await Promise.all([build("art"), build("mask")]);
     });
   }
 
   function exportPdfPlate(mode: "art" | "mask", request: ExportRequest = {}) {
-    return exportSingle("pdf", mode, request, async () => {
-      const [{ buildArtPdf, buildMaskPdf }, { plan, assets }] = await Promise.all([import("@/pdf/build"), pdfInputs()]);
-      return (mode === "art" ? buildArtPdf : buildMaskPdf)(plan, assets);
-    });
+    return exportSingle("pdf", mode, request, async (geometry, colors) => (await pdfInputs(geometry, colors)).build(mode));
   }
 
   /** Everything a PSD build needs, gathered on the main thread: the plan,
    *  ag-psd's decoded pixels, and both plates flattened (flattenPlates). Each
-   *  build then runs in its own worker (#415), which gets this editor's
-   *  bleed and DPI with the job — captured here, with the page size, before
-   *  anything awaits. */
-  async function psdInputs() {
-    const geometry = { bleedIn: render.bleedIn, dpi: render.dpi };
-    const doc = { w: PSD_DOC.w, h: PSD_DOC.h };
-    const [{ psdImages }, { buildPsdOffThread }, fonts, { plan, images, fontFamilies }] = await Promise.all([
-      import("@/psd/build"), import("@/psd/offThread"), loadFonts(family), exportPlan(),
+   *  image decodes once, for both uses (#723). Each build then runs in its own
+   *  worker (#415), which gets the run's `geometry` with the job. */
+  async function psdInputs(geometry: Geometry) {
+    const [{ buildPsdOffThread }, fonts, { plan, images, fontFamilies }] = await Promise.all([
+      import("@/psd/offThread"), loadFonts(family), exportPlan(geometry),
     ]);
     const art = pageArt(false);
-    const assets: PsdAssets = {
-      fonts, fontFamily: family,
-      images: await psdImages(images, { texture: art.texture?.bytes, mask: art.maskPng }, rasterPixelsNatural),
-    };
     // The flattened plates draw with the preview's registered faces.
     await loadLabelFaces(family, Object.keys(fontFamilies ?? {}) as FontFamilyId[]);
-    const flatten = () => flattenPlates(plan, { ...images, ...pageImages(art) }, labelFontCss(family), doc);
-    const build = (mode: "art" | "mask", opts: PsdOpts) =>
-      buildPsdOffThread({ items: plan, assets, mode, geometry, opts: { layers: drawLayers, ...opts } });
-    return { flatten, build };
+    const bitmaps: Record<string, ImageBitmap> = {};
+    try {
+      for (const [id, image] of Object.entries({ ...images, ...pageImages(art) }))
+        if (image.kind !== "svg") bitmaps[id] = await createImageBitmap(new Blob([image.bytes as BlobPart]));
+      const pixels = Object.fromEntries(Object.entries(bitmaps).map(([id, bmp]) => [id, bitmapPixels(bmp)]));
+      const plates = flattenPlates(plan, bitmaps, labelFontCss(family), geometry);
+      const assets: PsdAssets = { fonts, fontFamily: family, importedFamilies: importedFamilies(), images: pixels };
+      const build = (mode: "art" | "mask", opts: PsdOpts, transfer?: ArrayBuffer[]) =>
+        buildPsdOffThread({ items: plan, assets, mode, geometry, opts: { layers: drawLayers, ...opts } }, transfer);
+      return { plates, pixels, build };
+    } finally {
+      for (const bitmap of Object.values(bitmaps)) bitmap.close();
+    }
   }
 
   /** The one-file print PSD: the art layers with the White Ink plate as a
@@ -439,12 +451,13 @@ export function useExport({
    *  PDF reads it (embedWhiteInkMask): blue R=0 is full ink, white R=255 a
    *  knockout — already Photoshop's spot storage (0 = 100% ink). Without a
    *  canvas there is no White Ink to add, so it fails rather than save a
-   *  print file without it. */
-  async function printPsd(): Promise<Uint8Array> {
-    const { flatten, build } = await psdInputs();
-    const plates = await flatten();
+   *  print file without it. This job is the only reader of its pixels, so
+   *  they transfer to the worker instead of copying (#723). */
+  async function printPsd(geometry: Geometry): Promise<Uint8Array> {
+    const { plates, pixels, build } = await psdInputs(geometry);
     if (!plates) throw new Error(t("No canvas to draw the White Ink plate."));
-    return build("art", { composite: plates.art, whiteInk: plates.mask });
+    const buffers = [...Object.values(pixels), plates.art, plates.mask].map(({ data }) => data.buffer as ArrayBuffer);
+    return build("art", { composite: plates.art, whiteInk: plates.mask }, buffers);
   }
 
   /** Layered Photoshop files, built full-resolution on demand like the PDFs:
@@ -452,15 +465,14 @@ export function useExport({
    *  (see buildFull). */
   async function exportPsd(request: ExportRequest = {}, kind: "print" | "pair" = "print") {
     if (kind === "print") return exportSingle("psd", "print", request, printPsd);
-    await exportPair("psd", "image/vnd.adobe.photoshop", request, async () => {
-      const { flatten, build } = await psdInputs();
-      const plates = await flatten(); // no canvas: ag-psd's black previews
+    await exportPair("psd", "image/vnd.adobe.photoshop", request, async (geometry) => {
+      const { plates, build } = await psdInputs(geometry); // no canvas: ag-psd's black previews
       return await Promise.all([build("art", { composite: plates?.art }), build("mask", { composite: plates?.mask })]);
     });
   }
 
   return {
-    exporting, exportStale, forgetExportPaths, startSaveBatch, saveBytes,
+    exporting, exportStale, forgetExportPaths,
     buildFull, exportPdfPlate, exportPsd,
   };
 }

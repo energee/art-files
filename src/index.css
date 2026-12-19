@@ -26,6 +26,11 @@
 /* `titlebar:` applies only under the macOS desktop overlay title bar, outside
    full screen (no traffic lights there); src/titlebar.ts sets the attributes. */
 @custom-variant titlebar (:root[data-titlebar="overlay"]:not([data-fullscreen]) &);
+/* `touch:` applies where the PRIMARY pointer is a finger: phones and tablets,
+   in either layout. Never a mouse, whatever the window size, and not a touch
+   laptop, whose primary pointer is its trackpad. It pairs with the `tap` size
+   and text tokens below; the root stays 13px, so they are px, not rem. */
+@custom-variant touch (@media (pointer: coarse));
 
 /* The app chrome's heading face (h1-h3 via --font-heading), fetched only when
    a heading renders. Label text never uses it: label families load through
@@ -40,6 +45,13 @@
   /* Both schemes supported → light-dark() resolves, and native widgets
      (scrollbars, form controls) follow along. */
   color-scheme: light dark;
+  /* The inspector's height when it rises from the bottom (under 768px wide,
+     src/App.tsx). The sheet and the preview's bottom margin both read it, so
+     the toolbar always rests on the sheet. 45svh, but it yields on a short
+     screen so the preview keeps 150px above it, down to a 180px sheet: 345px
+     is the header and tab strip (102) plus a toolbar wrapped to two rows (up
+     to 93) plus that 150, all measured at 320-390px wide with touch. */
+  --bottom-sheet-height: clamp(180px, calc(100svh - 345px), 45svh);
   --background: light-dark(#fafaf7, #18191f);
   --foreground: light-dark(#1e1f1a, #ececf1);
   --muted: light-dark(#ece8df, #24252d);
@@ -136,6 +148,10 @@
 :root[data-theme="dark"] { color-scheme: dark; }
 
 @theme inline {
+  /* Finger sizes for `touch:`: a 44px tap target (min-h-tap, size-tap) and
+     16px field text (text-tap), below which iOS zooms into a focused field. */
+  --spacing-tap: 44px;
+  --text-tap: 16px;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-muted: var(--muted);
@@ -200,10 +216,26 @@
      an error message or path can be copied. Inputs need the explicit `text`:
      WebKit will not let you type into a field under user-select: none. */
   body { -webkit-user-select: none; user-select: none; }
+  /* One stroke weight for every icon. Lucide draws at 2, which is heavy at
+     the sizes the app uses; the app's own glyphs (src/components/icons.tsx)
+     are drawn at this same 1.5. */
+  .lucide { stroke-width: 1.5; }
   input, textarea, [contenteditable="true"], [data-sonner-toast] {
     -webkit-user-select: text;
     user-select: text;
   }
+}
+
+/* Match the transformed artwork's bounds, but draw the hairline and grips
+   in screen pixels. The SVG stroke and handle centers share the same edge. */
+[data-layer-frame] {
+  width: calc(100% * var(--preview-zoom, 1));
+  height: calc(100% * var(--preview-zoom, 1));
+  scale: calc(1 / var(--preview-zoom, 1));
+  transform-origin: top left;
+  position: relative;
+  color: #717b89;
+  box-shadow: 0 0 2px rgb(255 255 255 / 70%);
 }
 
 /* Every editable field gets the same fill (see --field). The components set
@@ -261,10 +293,9 @@ input[type="number"]::-webkit-inner-spin-button {
 :root[data-glass] [data-slot="sidebar-inset"] {
   background-color: transparent;
 }
-/* The inspector floats over the editor rather than beside it, so the tab
-   strip's and status bar's rules run on underneath it. Blurring what is
-   below the sheet hides them; the window's glass behind still shows. */
-:root[data-glass] [data-slot="sheet-content"] {
+/* Docked sheets obscure the chrome below. Leave the space between the
+   floating toolbar and its panel clear so it doesn't blur the artwork. */
+:root[data-glass] [data-slot="sheet-content"]:not([data-side="floating"]) {
   -webkit-backdrop-filter: blur(24px);
   backdrop-filter: blur(24px);
 }
@@ -285,8 +316,11 @@ h1, h2, h3 { font-family: var(--font-heading); }
    buttons in the tab order and the screen reader's reach: visibility:hidden
    takes it out of both, once Sonner's .4s fade-out has finished (the
    transition list is Sonner's own plus the delayed visibility). A toast that
-   comes back is visible at once. The visible toasts keep their animations. */
-[data-sonner-toaster][data-x-position="center"] {
+   comes back is visible at once. The visible toasts keep their animations.
+   Only the bottom stack is moved: the top one (under 768px wide, sonner.tsx)
+   keeps Sonner's own placement, full width inside its 16px phone margins,
+   with its top offset (below the header) set in sonner.tsx. */
+[data-sonner-toaster][data-x-position="center"][data-y-position="bottom"] {
   left: var(--toast-center-x, 50%) !important;
   bottom: var(--toast-bottom, 16px) !important;
 }
@@ -300,4 +334,44 @@ h1, h2, h3 { font-family: var(--font-heading); }
 [data-sonner-toast][data-visible="false"] {
   visibility: hidden;
   transition: transform .4s, opacity .4s, height .4s, box-shadow .2s, visibility 0s linear .4s;
+}
+
+/* Separate the hue rail from the colour field, leaving room for both handles. */
+.ink-picker.react-colorful {
+  width: 100%;
+  height: 164px;
+  min-height: 108px;
+  gap: 16px;
+  margin-bottom: 4px;
+}
+.ink-picker .react-colorful__saturation {
+  border: 0;
+  border-radius: 6px;
+}
+.ink-picker .react-colorful__hue {
+  flex: none;
+  height: 12px;
+  border-radius: 999px;
+}
+.ink-picker .react-colorful__pointer {
+  width: 16px;
+  height: 16px;
+  box-shadow: 0 0 0 1px #0004, 0 1px 3px #0005;
+}
+.ink-picker .react-colorful__interactive:focus-visible .react-colorful__pointer {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .ink-picker .react-colorful__hue { height: 24px; }
+}
+
+/* On a touch screen a toast's buttons take a fingertip: the action and cancel
+   buttons grow to at least 44px square (min-height beats Sonner's fixed
+   height; min-width keeps a short label like "Undo" wide enough), and the
+   20px close button gets an invisible 44px reach around it (13px past the
+   18px inside its 1px border, which is what the ::after is placed against). */
+@media (pointer: coarse) {
+  [data-sonner-toast] [data-button] { min-height: 44px; min-width: 44px; }
+  [data-sonner-toast] [data-close-button]::after { content: ""; position: absolute; inset: -13px; }
 }

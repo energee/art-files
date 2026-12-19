@@ -1,11 +1,9 @@
 # Print-ready CMYK export
 
-Status: CMYK fills are implemented. Colour-profile embedding and PDF/X-4
-output (task 2) are deferred by user decision on 2026-11-04 under
-[#675](https://github.com/energee/art-files/issues/675), not release blockers.
-Exports retain CMYK fills and White Ink without an output ICC profile or
-PDF/X declaration. The sRGB source profile is kept as a repository asset.
-Task 3 is skipped (not CMYK-only); task 4 remains open.
+Status: CMYK fills, CMYK PDF output and optional printer-supplied output
+profiles are implemented. See the [operator guide](../../docs-site/content/docs/(output)/export.mdx#cmyk)
+for current behaviour. PDF/X certification remains deferred under
+[#675](https://github.com/energee/art-files/issues/675). The original plan follows.
 
 ## Why
 

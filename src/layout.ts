@@ -42,6 +42,9 @@ export const SHIPPED_BLEED_IN = MEASURED_BLEED / 72;
  *  Exporting the raw bleed as well would invite a fourth boundary to re-derive
  *  its own shift from it, which is exactly the drift this design avoids. */
 let BLEED = MEASURED_BLEED;
+/** The same bleed as given, in inches: what liveGeometry hands back, so a
+ *  snapshot restores it exactly rather than through a points round trip. */
+let BLEED_IN = SHIPPED_BLEED_IN;
 
 /** How far a measured position has to move to keep its distance from the TRIM
  *  once the page grows or shrinks around it. Zero at the shipped bleed, which
@@ -84,8 +87,15 @@ export function coverFit(imgW: number, imgH: number) {
 /** Widest the 2D preview sheet is drawn on screen, in CSS px. It lives here
  *  rather than in PreviewCompare's class list because the 3D scene has to
  *  predict that sheet's on-screen height to frame its own label to match
- *  (see canScene's framingDistance) — two readers, one number. */
+ *  (see fitSheetWidth and canScene's framingDistance) — two readers, one
+ *  number. */
 export const PREVIEW_MAX_W = 900;
+/** The 2D sheet's on-screen width at 100% in a pane of that content size:
+ *  it fills the width up to PREVIEW_MAX_W, unless the pane is too short for
+ *  the label's height, so Fit always shows the whole label. PreviewCompare
+ *  states the same rule in CSS; canScene frames its label to it. */
+export const fitSheetWidth = (paneW: number, paneH: number): number =>
+  Math.min(paneW, PREVIEW_MAX_W, paneH * PAGE.w / PAGE.h);
 /** The zoom ceiling every view shares: App clamps the 2D zoom to it and
  *  canScene derives its closest orbit from it, so a view handoff is never
  *  silently clipped. (Raster density is previewRasterScale's job.) */
@@ -210,6 +220,13 @@ export function parseHexFill(fill: `#${string}` | "none"): { r: number; g: numbe
 const PCT = String.raw`\s*(\d{1,3}(?:\.\d+)?)\s*`;
 const CMYK = new RegExp(`^cmyk\\(${PCT},${PCT},${PCT},${PCT}\\)$`, "i");
 
+/** Keep small percentages in the decimal syntax accepted by the file format. */
+export function formatInk(value: number): string {
+  return value > 0 && value < 1e-6
+    ? value.toLocaleString("en-US", { useGrouping: false, maximumSignificantDigits: 21 })
+    : String(value);
+}
+
 /** A typed or stored colour in its canonical form: "#rrggbb" (see
  *  normalizeHex) or "cmyk(c,m,y,k)" with each ink a 0-100 percentage and no
  *  spaces; undefined when it is neither. */
@@ -217,7 +234,7 @@ export function normalizeFill(value: string): Fill | undefined {
   const m = CMYK.exec(value.trim());
   if (!m) return normalizeHex(value);
   const inks = m.slice(1).map(Number);
-  return inks.every((v) => v <= 100) ? `cmyk(${inks.join(",")})` : undefined;
+  return inks.every((v) => v <= 100) ? `cmyk(${inks.map(formatInk).join(",")})` : undefined;
 }
 
 /** Parse any Fill. `rgb` (0-1) is what the screen, the PSD and tinted
@@ -233,6 +250,31 @@ export function parseFill(fill: Fill): { rgb: { r: number; g: number; b: number 
     rgb: { r: (1 - c / 100) * w, g: (1 - mg / 100) * w, b: (1 - y / 100) * w },
     cmyk: [c, mg, y, k],
   };
+}
+
+/** A grey: equal RGB channels. Neutral HEX vectors (text, shapes, strokes)
+ *  print on the K plate alone, never through the printer profile, so the
+ *  PDF and the proof both route them by this test. */
+export function isNeutral({ r, g, b }: { r: number; g: number; b: number }): boolean {
+  return r === g && g === b;
+}
+
+/** Inverse of the unprofiled screen approximation above. Use the maximum
+ *  black component so neutral colours print on the K plate alone. */
+export function rgbToCmyk({ r, g, b }: { r: number; g: number; b: number }): [number, number, number, number] {
+  const peak = Math.max(r, g, b);
+  if (peak === 0) return [0, 0, 0, 100];
+  return [(1 - r / peak) * 100, (1 - g / peak) * 100, (1 - b / peak) * 100, (1 - peak) * 100];
+}
+
+/** A fill in the CMYK format: a CMYK recipe unchanged (never round an
+ *  operator's ink recipe), a HEX colour through rgbToCmyk. Two decimals
+ *  preserve every 8-bit RGB channel without filling a small input with
+ *  repeating digits. */
+export function toCmykFill(value: Fill): Fill {
+  const parsed = parseFill(value);
+  if (parsed.cmyk) return value;
+  return `cmyk(${rgbToCmyk(parsed.rgb).map((ink) => formatInk(Math.round(ink * 100) / 100)).join(",")})`;
 }
 
 /** A Fill as a CSS "#rrggbb" for the canvas, picker and swatches: "none"
@@ -309,7 +351,7 @@ export const PX = 72 / DESIGN_DPI;
  *  readout. Live-bound, so importers see the current value.
  *
  *  ponytail: one module-level output resolution, because the app edits one
- *  document at a time. The PSD worker (psd/offThread.ts) has its own copy of
+ *  document at a time. An export worker (offThread.ts) has its own copy of
  *  this module, so its job carries the DPI and bleed and re-applies them
  *  there. If two documents open at once, pass it as a parameter instead. */
 export let OUTPUT_DPI = 0; // set by setOutputDpi(DESIGN_DPI) below
@@ -345,13 +387,14 @@ setOutputDpi(DESIGN_DPI);
  *  one label at a time. If it ever opens two, thread a Geometry through the
  *  renderers instead of reading module state.
  *
- *  NOTE for callers: this affects only the current JS realm. The PSD worker
- *  has its own copy and re-applies the bleed from its job (psd/offThread.ts).
+ *  NOTE for callers: this affects only the current JS realm. An export worker
+ *  has its own copy and re-applies the bleed from its job (offThread.ts).
  *  `npm run
  *  generate`'s Node harness (scripts/generate.ts) imports this module in a
  *  separate process with its own state. It calls setBleed with the master’s
  *  physical.bleedIn and does not read the app’s local Settings. */
 export function setBleed(inches: number) {
+  BLEED_IN = inches;
   BLEED = inches * 72;
   BLEED_SHIFT = BLEED - MEASURED_BLEED;
   PAGE.w = TRIM.w + 2 * BLEED;
@@ -363,6 +406,31 @@ export function setBleed(inches: number) {
   TRIM_UV.w = ART.w / PAGE.w;
   TRIM_UV.h = ART.h / PAGE.h;
   publishPsdDoc();
+}
+
+/** The Settings values every geometry above derives from. */
+export type Geometry = { bleedIn: number; dpi: number };
+
+/** The bleed and DPI in force now: what an export snapshots when it starts. */
+export const liveGeometry = (): Geometry => ({ bleedIn: BLEED_IN, dpi: OUTPUT_DPI });
+
+/** Run `read` at `geometry`, then put the live geometry back. An export reads
+ *  this module for seconds across awaits, while App's render moves it whenever
+ *  Settings changes (#688), so every read an export makes on this thread goes
+ *  through here with the export's snapshot.
+ *
+ *  `read` must be synchronous: nothing else can run during it, so neither the
+ *  preview nor a second tab's export ever sees the swap. */
+export function withGeometry<T>(geometry: Geometry, read: () => T): T {
+  const live = liveGeometry();
+  setBleed(geometry.bleedIn);
+  setOutputDpi(geometry.dpi);
+  try {
+    return read();
+  } finally {
+    setBleed(live.bleedIn);
+    setOutputDpi(live.dpi);
+  }
 }
 
 /** Default per-element outer-stroke width, in px at 600dpi (≈1.8pt). */

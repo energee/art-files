@@ -12,6 +12,7 @@ vi.mock("../src/components/PreviewCompare", () => ({ PreviewCompare: () => null 
 vi.mock("../src/components/CanView", () => ({ CanView: () => null }));
 vi.mock("../src/components/Rulers", () => ({ Rulers: () => null }));
 vi.mock("../src/fonts", () => ({
+  importedFamilies: () => new Map(), registerImportedFonts: async () => {}, importedFontBundle: () => undefined,
   loadLabelFaces: async () => (text: string, size: number) => text.length * size * 0.55,
   labelFontCss: () => "sans-serif",
 }));
@@ -46,6 +47,7 @@ it("offers Uppercase once in the inspector: the Typography switch, not a toolbar
   // The inspector is a Sheet portalled to document.body.
   expect(document.querySelector("#name-content")).not.toBeNull();
   expect(document.querySelector('[aria-label="Toggle uppercase"]')).toBeNull();
-  const toggle = document.querySelector('[role="switch"][aria-label="Uppercase"]');
-  expect(toggle).not.toBeNull();
+  await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label$=": Layer properties"]')!.click(); });
+  const toggle = document.querySelector('[role="switch"][aria-label="Uppercase"]')!;
+  expect(toggle.closest("[hidden]")).toBeNull();
 }, 30_000);

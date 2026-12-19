@@ -6,7 +6,7 @@ import type { LabelFile, Layer, Master, Variant } from "./layers";
 import { isPlain, deepEqual, deepMerge, getPath, unsafePath } from "./merge";
 import { valueOf, valuePath, widenValue } from "./resolveLayers";
 import { variantOf, withEntries, type Entry, type LayerPatch } from "./editRecords";
-import { labelOverriddenPaths, leafPaths, ownsBytes, patchLayer, patchLayerIn } from "./editLayers";
+import { labelOverriddenPaths, leafPaths, ownsBytes, reparse, setLayer, setLayerIn, unsetLayerKeys } from "./editLayers";
 import { clearLabelOverride, clearValue, setLabelOverride } from "./editLabel";
 
 /** Dot-path write, creating intermediate objects on the way down. An unsafe
@@ -173,9 +173,13 @@ export function masterChanges(
     if (!was) continue;
     if (was.name !== l.name)
       out.push({ kind: "renamed", layerId: l.id, layerName: l.name, from: was.name, to: l.name });
-    for (const path of changedPaths(was, l))
+    for (const path of changedPaths(was, l)) {
+      // A linked placeholder is part of the rename, not another decision.
+      if (path === "placeholder" && was.kind === "text" && l.kind === "text"
+        && was.placeholder === was.name && l.placeholder === l.name) continue;
       out.push({ kind: "property", layerId: l.id, layerName: l.name, path,
                  from: getPath(was, path), to: getPath(l, path) });
+    }
   }
 
   // The variants live in the same .master file, so an edit inside one is just
@@ -281,14 +285,17 @@ export function pinPromoted(label: LabelFile, promote: readonly MasterChange[]):
  *
  *  `target` is the working version, as in masterChanges: undefined writes the
  *  base master, a variant id writes that variant's diff (Task 12).
+ *  `importedFonts` are the imported font ids the tab carries, so a label's
+ *  imported font can be promoted onto a master layer.
  *
  *  ponytail: a `null` value (setLabelOverride's wire spelling of "unset this
  *  key") only unsets a TOP-LEVEL key, matching patchLayer's own clear rule —
  *  the inspector clears nothing deeper. */
 export function applyPromotions(
   master: Master, label: LabelFile, promote: readonly MasterChange[], target?: string,
+  importedFonts?: ReadonlySet<string>,
 ): { master: Master; label: LabelFile } {
-  return promote.reduce((acc, c) => {
+  const result = promote.reduce((acc, c) => {
     if (c.kind !== "promote" || c.path === undefined) return acc;
     // An own-property `undefined` is patchLayer's "delete this key"; null is
     // setLabelOverride's wire spelling of the same thing, and only ever sits
@@ -299,17 +306,25 @@ export function applyPromotions(
     // only holds a diff, where a missing key means "inherit from the master" —
     // deleting there would hand back the very value the clear removed — so the
     // variant keeps the null tombstone and resolveLayers' applyDiff strips the
-    // key after merging.
+    // key after merging. A layer the variant ADDED is the exception: its entry
+    // is the whole layer, with nothing under it to inherit, so it clears by
+    // deletion like the base master (unsetLayerKeys routes there).
     const clears = c.to === null && !c.path.includes(".");
+    const owned = target === undefined || !acc.master.layers.some((l) => l.id === c.layerId);
     const patch: Record<string, unknown> = {};
-    setPath(patch, c.path, clears && target === undefined ? undefined : c.to);
+    setPath(patch, c.path, clears && owned ? undefined : c.to);
+    let nextMaster: Master;
+    if (clears && owned) nextMaster = unsetLayerKeys(acc.master, c.layerId, [c.path]);
+    else if (target !== undefined) nextMaster = setLayerIn(acc.master, target, c.layerId, patch as LayerPatch);
+    else nextMaster = setLayer(acc.master, c.layerId, patch as LayerPatch);
     return {
-      master: target === undefined
-        ? patchLayer(acc.master, c.layerId, patch as LayerPatch)
-        : patchLayerIn(acc.master, target, c.layerId, patch as LayerPatch),
+      master: nextMaster,
       label: c.source === "value"
         ? clearValue(acc.label, c.layerId)
         : clearLabelOverride(acc.label, c.layerId, c.path),
     };
   }, { master, label });
+  // Rows can depend on one another: a binding switch clears its old axis,
+  // and hiding a bound target requires hiding its dependents in the same edit.
+  return result.master === master ? result : { ...result, master: reparse(result.master, master, importedFonts) };
 }

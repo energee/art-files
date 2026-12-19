@@ -13,6 +13,7 @@
 // DOM, no rendering. Converters for v1/v2 files live in model/convert.ts.
 import type { Style, StyledLine } from "../types";
 import type { Anchor } from "./position";
+import type { CustomLine, GuideTarget } from "./guideAnchor";
 import { FONT_FAMILIES, type FontFamilyId } from "../fontCatalog";
 import { deepMerge, type DeepPartial } from "./merge";
 import { normalizeFill } from "../layout";
@@ -25,6 +26,8 @@ export const PAGE_ART_ID = { background: "texture", mask: "mask" } as const;
 
 export type Symbology = "upc-a" | "ean-13" | "code-128";
 export type LayerKind = "text" | "image" | "barcode" | "qr";
+/** A new mask is a positioned image, not another full-page mask slot. */
+export type AddLayerKind = LayerKind | "mask";
 
 /** Vertical binding: this layer's top edge sits at layer `below`'s resolved
  *  bottom edge plus `gap` points (positive = down). Chains resolve in
@@ -36,23 +39,23 @@ export interface LayerBinding { to: string; side: BindingSide; gap: number }
 
 /** The guide a layer's numeric x/y is measured from, or undefined for a
  *  legacy absolute position ("none" and absent mean the same thing). */
-export function guideOf<G extends string>(g: G | "none" | undefined): Exclude<G, "none"> | undefined {
+export function guideOf<G extends string | object>(g: G | "none" | undefined): Exclude<G, "none"> | undefined {
   return g && g !== "none" ? g as Exclude<G, "none"> : undefined;
 }
 
-/** The edge a layer's numeric x places: its horizontal guide when it has one
- *  (the guide names the edge), else its anchor. The ONE precedence rule,
+/** The edge a layer's numeric x places: its guide attachment's edge when it
+ *  has one (a legacy string names both line and edge), else its anchor. The ONE precedence rule,
  *  shared by placement and resize — the y axis has had `vAnchorOf` all along,
  *  and resize reading `anchor` raw instead is what made the two disagree. */
 export function hAnchorOf(l: { guideX?: LayerBase["guideX"]; anchor: Anchor }): Anchor {
-  return guideOf(l.guideX) ?? l.anchor;
+  return l.guideX && typeof l.guideX === "object" ? l.guideX.edge : guideOf(l.guideX) ?? l.anchor;
 }
 
-/** The edge a layer's numeric y places: its vertical guide when it has one
- *  (the guide names the edge), else its vAnchor, else the top. The ONE
+/** The edge a layer's numeric y places: its guide attachment's edge when it
+ *  has one, else its vAnchor, else the top. The ONE
  *  precedence rule, shared by placement and resize. */
 export function vAnchorOf(l: { guideY?: LayerBase["guideY"]; vAnchor?: LayerBase["vAnchor"] }): "top" | "middle" | "bottom" {
-  return guideOf(l.guideY) ?? l.vAnchor ?? "top";
+  return l.guideY && typeof l.guideY === "object" ? l.guideY.edge : guideOf(l.guideY) ?? l.vAnchor ?? "top";
 }
 
 /** Legacy below bindings and new edge bindings share one placement path. */
@@ -105,11 +108,13 @@ export interface LayerBase {
    *  right-hand column hangs from the bottom margin. Ignored when `y` is a
    *  binding (a bound layer's top follows the layer above). */
   vAnchor?: "top" | "bottom";
-  /** Numeric x is an offset from a horizontal guide (`anchor` names the
-   *  same edge). none/absent = legacy absolute x. */
-  guideX?: "none" | "left" | "center" | "right";
-  /** Numeric y is an offset from this margin guide; none keeps absolute y. */
-  guideY?: "none" | "top" | "middle" | "bottom";
+  /** Offset from a vertical guide line (left, center, right or a custom
+   *  vertical line). A string attaches its matching edge;
+   *  an object chooses the line and edge independently. none/absent = absolute x. */
+  guideX?: "none" | Anchor | Omit<Extract<GuideTarget, { axis: "x" }>, "axis">;
+  /** Offset from a horizontal guide line (top, middle, bottom or a custom
+   *  horizontal line); none/absent keeps absolute y. */
+  guideY?: "none" | "top" | "middle" | "bottom" | Omit<Extract<GuideTarget, { axis: "y" }>, "axis">;
   /** 90 = rotated counter-clockwise, reading bottom-to-top (a
    *  right-hand column). Absent = 0. */
   rotation?: 0 | 90;
@@ -186,10 +191,13 @@ export interface ImageLayer extends LayerBase {
   fit?: "contain" | "cover";
   /** Raster art only: repaint non-transparent pixels in `style.fill`. */
   tintRaster?: boolean;
-  /** The background texture ("background") and the metallic mask ("mask")
-   *  are ordinary image layers drawn by their special roles; every other
-   *  image is `art`. Absent = art. */
-  role?: "background" | "mask" | "art";
+  /** `background` and `mask` use the shared page slots. `printMask` uses
+   *  this image's own asset and geometry on the White Ink plate only. */
+  role?: "background" | "mask" | "art" | "printMask";
+  /** A print mask paints through its alpha, or its complement inside the
+   *  fitted rectangle. By default it knocks out White Ink. */
+  maskEffect?: "metallic" | "white";
+  invertMask?: boolean;
   style: Style;
 }
 
@@ -286,6 +294,26 @@ const SYMBOLOGIES = new Set<Symbology>(["upc-a", "ean-13", "code-128"]);
 const ANCHORS = new Set<Anchor>(["left", "center", "right"]);
 const PLATES = new Set(["white", "metallic"]);
 
+const VERTICAL_EDGES = new Set<string>(["top", "middle", "bottom"]);
+
+function validCustomLine(value: unknown): value is CustomLine {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const line = value as Record<string, unknown>;
+  return Number.isSafeInteger(line.id) && (line.id as number) > 0 && Number.isFinite(line.point)
+    && Object.keys(line).every((key) => key === "id" || key === "point");
+}
+
+function validGuide(value: unknown, axis: "x" | "y"): boolean {
+  // guideX's lines and edges are the layer anchors.
+  const edges: ReadonlySet<string> = axis === "x" ? ANCHORS : VERTICAL_EDGES;
+  if (typeof value === "string") return value === "none" || edges.has(value);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const guide = value as Record<string, unknown>;
+  return typeof guide.edge === "string" && edges.has(guide.edge)
+    && (typeof guide.line === "string" ? edges.has(guide.line) : validCustomLine(guide.line))
+    && Object.keys(guide).every((key) => key === "line" || key === "edge");
+}
+
 /** What is wrong with the colours and ink plates of a style or a text run,
  *  or undefined. A 3-digit hex is widened to "#rrggbb" IN PLACE, because the
  *  PDF and PSD read exactly six digits (layout.ts's parseHexFill) while the
@@ -322,12 +350,22 @@ function styleProblem(s: Record<string, unknown>, complete: boolean): string | u
  *  replace the layer's whole, so they must be complete. Normalizes in place
  *  like styleProblem, so the stored diff is what prints. */
 export function patchProblem(p: Record<string, unknown>): string | undefined {
+  const mask = maskProblem(p);
+  if (mask) return mask;
+  if (p.guideX != null && !validGuide(p.guideX, "x")) return t("has invalid guideX");
+  if (p.guideY != null && !validGuide(p.guideY, "y")) return t("has invalid guideY");
   if (p.style != null) {
     if (typeof p.style !== "object" || Array.isArray(p.style)) return t("has a style that is not an object");
     const s = styleProblem(p.style as Record<string, unknown>, false);
     if (s) return t("style {{problem}}", { problem: s });
   }
   return p.lines == null ? undefined : linesProblem(p.lines);
+}
+
+function maskProblem(layer: { maskEffect?: unknown; invertMask?: unknown }): string | undefined {
+  if (layer.maskEffect != null && layer.maskEffect !== "metallic" && layer.maskEffect !== "white")
+    return t("has {{key}} {{value}}, which is not white or metallic", { key: "maskEffect", value: JSON.stringify(layer.maskEffect) });
+  if (layer.invertMask != null && typeof layer.invertMask !== "boolean") return t("has invalid invertMask");
 }
 
 /** What is wrong with a text layer's lines (or a stored value of lines), or
@@ -346,21 +384,24 @@ export function linesProblem(lines: unknown): string | undefined {
 const layerMessage = (context: string, id: unknown, detail: string) =>
   t("{{context}} layer \"{{id}}\" {{detail}}", { context, id, detail });
 
-export function validateLayer(l: Layer, ctx: string): void {
+/** Throws on a malformed layer. A text layer's fontFamily must be bundled or
+ *  one of `importedFonts` — the imported ids the file being opened (or, for
+ *  a label, it and its master) carries. */
+export function validateLayer(l: Layer, ctx: string, importedFonts?: ReadonlySet<string>): void {
   if (!l || typeof l !== "object") fail(t("{{context}} layer is not an object", { context: ctx }));
   if (!l.id || typeof l.id !== "string") fail(t("{{context}} layer missing id", { context: ctx }));
   const detail = (message: string) => layerMessage(ctx, l.id, message);
   if (!l.name || typeof l.name !== "string") fail(detail(t("missing name")));
   if (!KINDS.has(l.kind)) fail(detail(t("has unknown kind \"{{kind}}\"", { kind: l.kind })));
   if (typeof l.enabled !== "boolean") fail(detail(t("missing enabled")));
-  if (typeof l.x !== "number") fail(detail(t("missing x")));
+  if (!Number.isFinite(l.x)) fail(detail(t("missing x")));
   if (!ANCHORS.has(l.anchor)) fail(detail(t("has unknown anchor \"{{anchor}}\"", { anchor: l.anchor })));
   const y = l.y as unknown;
   const relOk = !!y && typeof y === "object"
-    && typeof (y as RelativeY).below === "string" && typeof (y as RelativeY).gap === "number";
-  if (typeof y !== "number" && !relOk) fail(detail(t("has invalid y")));
-  if (l.guideX !== undefined && !["none", "left", "center", "right"].includes(l.guideX)) fail(detail(t("has invalid guideX")));
-  if (l.guideY !== undefined && !["none", "top", "middle", "bottom"].includes(l.guideY)) fail(detail(t("has invalid guideY")));
+    && typeof (y as RelativeY).below === "string" && Number.isFinite((y as RelativeY).gap);
+  if (!Number.isFinite(y) && !relOk) fail(detail(t("has invalid y")));
+  if (l.guideX !== undefined && !validGuide(l.guideX, "x")) fail(detail(t("has invalid guideX")));
+  if (l.guideY !== undefined && !validGuide(l.guideY, "y")) fail(detail(t("has invalid guideY")));
   if (guideOf(l.guideY) && typeof y !== "number") fail(detail(t("cannot bind to both a guide and a layer")));
   if (l.binding != null) {
     const b = l.binding;
@@ -372,7 +413,7 @@ export function validateLayer(l: Layer, ctx: string): void {
   if (l.rotation !== undefined && l.rotation !== 0 && l.rotation !== 90) fail(detail(t("has invalid rotation")));
   const typed = (kind: string, message: string) => layerMessage(kind, l.id, message);
   if (l.kind === "text") {
-    if (l.fontFamily !== undefined && !Object.hasOwn(FONT_FAMILIES, l.fontFamily)) fail(typed("text", t("has unknown font family \"{{family}}\"", { family: l.fontFamily })));
+    if (l.fontFamily !== undefined && !Object.hasOwn(FONT_FAMILIES, l.fontFamily) && !importedFonts?.has(l.fontFamily)) fail(typed("text", t("has unknown font family \"{{family}}\"", { family: l.fontFamily })));
     if (!Array.isArray(l.lines)) fail(typed("text", t("missing lines")));
     const lines = linesProblem(l.lines);
     if (lines) fail(detail(lines));
@@ -382,6 +423,8 @@ export function validateLayer(l: Layer, ctx: string): void {
   } else if (l.kind === "image") {
     if (typeof l.asset !== "string") fail(typed("image", t("missing asset")));
     if (typeof l.w !== "number") fail(typed("image", t("missing w")));
+    const mask = maskProblem(l);
+    if (mask) fail(typed("image", mask));
   } else if (l.kind === "barcode") {
     if (!SYMBOLOGIES.has(l.symbology)) fail(typed("barcode", t("has unknown symbology \"{{symbology}}\"", { symbology: l.symbology })));
     if (typeof l.value !== "string") fail(typed("barcode", t("missing value")));
@@ -452,7 +495,9 @@ export function foldScale(p: ScaledSize, base?: ScaledSize): void {
   else if (pin && p.h === undefined && typeof base?.h === "number") p.h = base.h * s;
 }
 
-export function parseMaster(json: unknown): Master {
+/** Validates a v3 master.json. `importedFonts` are the imported font ids the
+ *  .master carries; a layer naming any other non-bundled family is refused. */
+export function parseMaster(json: unknown, importedFonts?: ReadonlySet<string>): Master {
   const m = json as Master;
   if (!m || typeof m !== "object") fail(t("not an object"));
   if (m.formatVersion !== 3) fail(t("unsupported formatVersion (expected 3)"));
@@ -466,7 +511,7 @@ export function parseMaster(json: unknown): Master {
   if (!Array.isArray(m.variants)) fail(t("missing variants"));
   const ids = new Set<string>();
   for (const l of m.layers) {
-    validateLayer(l, "master");
+    validateLayer(l, "master", importedFonts);
     if (ids.has(l.id)) fail(t("duplicate layer id \"{{id}}\"", { id: l.id }));
     ids.add(l.id);
   }
@@ -486,8 +531,11 @@ export function parseMaster(json: unknown): Master {
       if (problem) fail(t("variant \"{{variant}}\" layer \"{{id}}\" {{problem}}", { variant: v.id, id, problem }));
       const i = merged.findIndex((l) => l.id === id);
       const layer = i >= 0 ? deepMerge(merged[i], patch) : { ...patch, id } as Layer;
+      // A variant can promote a label's cleared optional guide.
+      if (patch.guideX === null) delete layer.guideX;
+      if (patch.guideY === null) delete layer.guideY;
       if (layer.id !== id) fail(t("variant \"{{variant}}\" cannot change layer id \"{{id}}\"", { variant: v.id, id }));
-      validateLayer(layer, t("variant \"{{id}}\"", { id: v.id }));
+      validateLayer(layer, t("variant \"{{id}}\"", { id: v.id }), importedFonts);
       if (i >= 0) merged[i] = layer;
       else merged.push(layer);
     }

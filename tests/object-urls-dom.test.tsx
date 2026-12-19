@@ -1,5 +1,5 @@
 // object-urls-dom.test.tsx — a DocumentEditor must release every blob URL it
-// mints: a closed tab (unmount) revokes its thumbnails and export URLs, and a
+// mints: a closed tab (unmount) revokes its thumbnails, and a
 // custom image that fails to decode never leaves its preview URL behind (#85).
 // Decoders mint no URL; one is minted only as a decode commits to state, so a
 // decode that is discarded (a sibling failed, or the slot was already
@@ -29,6 +29,7 @@ vi.mock("../src/components/Rulers", () => ({ Rulers: () => null }));
 const menu = vi.hoisted(() => ({ actions: [] as Command[] }));
 vi.mock("../src/components/AppMenu", () => ({ AppMenu: (p: { actions: Command[] }) => { menu.actions = p.actions; return null; } }));
 vi.mock("../src/fonts", () => ({
+  importedFamilies: () => new Map(), registerImportedFonts: async () => {}, importedFontBundle: () => undefined,
   loadLabelFaces: async () => (text: string, size: number) => text.length * size * 0.55,
   labelFontCss: () => "sans-serif",
 }));

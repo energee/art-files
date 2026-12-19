@@ -5,8 +5,9 @@
 // — but no y-flip (canvas and the plan are both top-left origin). Text
 // strokes DO carry the same cavity bridge the PDF backend uses; Skia
 // underpaints a wide stroke's interior just as pdf.js does (see
-// bridgeOffsets in strokes.ts). Fonts arrive through the fonts.ts
-// gate: callers must have awaited loadLabelFaces() for the
+// bridgeOffsets in strokes.ts). Font names (labelFontCss, FACE_WEIGHT) come
+// from fontCatalog.ts, which is Node-safe; the faces themselves still arrive
+// through the fonts.ts gate: callers must have awaited loadLabelFaces() for the
 // same family as the `fontCss` passed in, plus every family a text layer
 // overrides with (only those load, #411), so each CSS family resolves — a
 // missing face would silently measure wrong, which is exactly what the gate
@@ -14,8 +15,9 @@
 import { digitStartX, type Mode, type MeasureFace, type PlacedBarcode, type PlacedText, type PlanAssets } from "../plan";
 import { pageDrawsOn, type PlacedLayer, type PlacedPage } from "../planLayers";
 import type { Fill, Style } from "../types";
+import type { SoftProof } from "../softProof";
 import { bridgeOffsets } from "../strokes";
-import { FACE_WEIGHT, labelFontCss } from "../fonts";
+import { FACE_WEIGHT, labelFontCss } from "../fontCatalog";
 import * as L from "../layout";
 
 // TypeScript note: some lib.dom versions lack `letterSpacing` on the 2D
@@ -26,12 +28,13 @@ type Ctx = (CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D) & Ctx2
 /** Whether the engine's 2D context implements letterSpacing (Safari/WKWebView
  *  gained it in 17.4). Older engines silently IGNORE the assignment, so
  *  tracked text would paint narrower than the plan placed it — drawText
- *  falls back to per-glyph advances there instead. Detected once; in Node
- *  (vitest hands in fake contexts, nothing rasterizes) the normal path is
- *  fine and `document` doesn't exist, so absence of DOM means "supported". */
-const CANVAS_LETTER_SPACING =
-  typeof document === "undefined"
-  || "letterSpacing" in (document.createElement("canvas").getContext("2d") ?? {});
+ *  falls back to per-glyph advances there instead. Probe the actual canvas
+ *  implementation: workers may support a different subset than the DOM.
+ *  In Node's recording tests neither canvas exists and nothing rasterizes. */
+const CANVAS_LETTER_SPACING = typeof document !== "undefined"
+  ? "letterSpacing" in (document.createElement("canvas").getContext("2d") ?? {})
+  : typeof OffscreenCanvas === "undefined"
+    || "letterSpacing" in (new OffscreenCanvas(1, 1).getContext("2d") ?? {});
 
 export interface CanvasAssets {
   /** Decoded bitmaps by asset id — the id every `image` and `page` item
@@ -44,6 +47,10 @@ export interface CanvasAssets {
    *  identity (pageLayer, #412): pass a new object for new pixels, never a
    *  canvas repainted in place. */
   images?: Record<string, CanvasImageSource | null | undefined>;
+  /** Display-only, alpha-preserving transforms of the original bitmaps. */
+  proofImages?: CanvasAssets["images"];
+  /** Display-only art paint conversion; never used by the mask plate. */
+  proof?: Pick<SoftProof, "color">;
 }
 
 /** Everything a view needs to render label plates from the display list:
@@ -65,11 +72,9 @@ export interface CanvasRenderSource {
  *  they hand the plan, so the same array comes back plan after plan and
  *  re-parsing it was the repaint's fixed cost. Keyed by the array itself so
  *  each entry lives exactly as long as the upstream cache keeps the array:
- *  qrPaths drops a resize drag's intermediate sizes, but parseLogo's cache is
- *  unbounded (its ponytail note), so each logo width it keeps pins its
- *  Path2Ds too. A plan whose arrays are built fresh (not memoized upstream —
- *  e.g. two QR layers alternating through qrShapes' one-slot memo) just
- *  misses, as before this cache. */
+ *  qrPaths and parseLogo both drop a resize drag's intermediate sizes, and
+ *  their Path2Ds go with them. A plan whose arrays are built fresh (not
+ *  memoized upstream) just misses, as before this cache. */
 const path2dCache = new WeakMap<readonly string[], Path2D[]>();
 const path2ds = (paths: readonly string[]): Path2D[] => {
   let p = path2dCache.get(paths);
@@ -111,30 +116,64 @@ const cssMask = (layer: Style["layer"]) =>
   layer === "metallic" ? L.WHITE_HEX : L.MASK_BLUE_HEX;
 /** An element's paint for the plate — psd/build.ts's paint() and
  *  pdf/build.ts's ink(), in CSS. Art-mode "none" is white, CMYK its RGB
- *  approximation (layout.ts's cssFill). */
-const ink = (mode: Mode, fill: Fill, layer: Style["layer"]) =>
-  mode === "art" ? L.cssFill(fill) : cssMask(layer);
+ *  approximation (layout.ts's cssFill); with Proof colors on, the art
+ *  colour comes from `proof` instead (useSoftProof.ts). */
+const ink = (mode: Mode, fill: Fill, layer: Style["layer"], proof?: CanvasAssets["proof"]) =>
+  mode === "art" ? (proof?.color(fill) ?? L.cssFill(fill)) : cssMask(layer);
 
 /** A bitmap repainted in `fill`, keeping its alpha — tintRgba's color
  *  overlay done by the compositor (source-in) instead of a pixel loop, so a
  *  fill edit costs a draw, not a decode/re-encode (#414). One entry per
  *  bitmap per plate (the art tint, the mask's blue), so painting both plates
- *  redraws neither: repaints at the same fill reuse it; a new fill redraws it. */
-const tintCaches: Record<Mode, WeakMap<ImageBitmap, { fill: Fill; canvas: HTMLCanvasElement }>> =
+ *  redraws neither. Cache the resolved display color so a proof/profile
+ *  switch invalidates the art tint even when its document fill is unchanged. */
+type TintCanvas = HTMLCanvasElement | OffscreenCanvas;
+const tintCaches: Record<Mode, WeakMap<ImageBitmap, { color: string; canvas: TintCanvas }>> =
   { art: new WeakMap(), mask: new WeakMap() };
-function tinted(bmp: ImageBitmap, fill: Fill, mode: Mode): HTMLCanvasElement {
+function tinted(bmp: ImageBitmap, color: string, mode: Mode): TintCanvas {
   const tintCache = tintCaches[mode];
   const hit = tintCache.get(bmp);
-  if (hit?.fill === fill) return hit.canvas;
-  const canvas = hit?.canvas ?? document.createElement("canvas");
-  canvas.width = bmp.width;
-  canvas.height = bmp.height;
+  if (hit?.color === color) return hit.canvas;
+  const canvas = paintAlpha(bmp, color, false, hit?.canvas);
+  tintCache.set(bmp, { color, canvas });
+  return canvas;
+}
+
+/** Keep all four print-mask variants separate from ordinary bitmap tints. */
+const printMaskCache = new WeakMap<ImageBitmap, Map<number, TintCanvas>>();
+function printMaskBitmap(bmp: ImageBitmap, effect: "metallic" | "white", invert: boolean): TintCanvas {
+  let variants = printMaskCache.get(bmp);
+  if (!variants) printMaskCache.set(bmp, (variants = new Map()));
+  const key = (effect === "white" ? 2 : 0) + (invert ? 1 : 0);
+  let canvas = variants.get(key);
+  if (!canvas) {
+    canvas = paintAlpha(bmp, cssMask(effect), invert);
+    variants.set(key, canvas);
+  }
+  return canvas;
+}
+
+/** Inversion is bounded by the fitted bitmap, including in the plate worker. */
+function paintAlpha(bmp: ImageBitmap, color: string, invert: boolean, canvas?: TintCanvas): TintCanvas {
+  if (!canvas && typeof document === "undefined") {
+    canvas = new OffscreenCanvas(bmp.width, bmp.height);
+  } else {
+    canvas ??= document.createElement("canvas");
+    canvas.width = bmp.width;
+    canvas.height = bmp.height;
+  }
   const c = canvas.getContext("2d")!;
-  c.drawImage(bmp, 0, 0);
-  c.globalCompositeOperation = "source-in";
-  c.fillStyle = L.cssFill(fill);
-  c.fillRect(0, 0, canvas.width, canvas.height);
-  tintCache.set(bmp, { fill, canvas });
+  if (invert) {
+    c.fillStyle = color;
+    c.fillRect(0, 0, canvas.width, canvas.height);
+    c.globalCompositeOperation = "destination-out";
+    c.drawImage(bmp, 0, 0);
+  } else {
+    c.drawImage(bmp, 0, 0);
+    c.globalCompositeOperation = "source-in";
+    c.fillStyle = color;
+    c.fillRect(0, 0, canvas.width, canvas.height);
+  }
   return canvas;
 }
 
@@ -158,6 +197,7 @@ export function drawPlate(
   c.setTransform(scale, 0, 0, scale, 0, 0);
   c.lineJoin = "round";
   c.lineCap = "round";
+  c.globalCompositeOperation = "source-over";
   // This backend owns text alignment: the plan's x/baseline are start-of-run
   // and alphabetic-baseline coordinates, so a caller-mutated ctx (canvas
   // contexts persist state between frames) must not be able to shift every
@@ -172,7 +212,9 @@ export function drawPlate(
   // Plate background — mirrors buildArtPdf / buildMaskPdf.
   c.fillStyle = L.WHITE_HEX;
   c.fillRect(0, 0, L.PAGE.w, L.PAGE.h);
+  const proof = mode === "art" ? assets.proof : undefined;
   const bitmapOf = (asset: string) => assets.images?.[asset] ?? null;
+  const proofImages = mode === "art" ? assets.proofImages : undefined;
   const hasMask = plan.some((r) => r.kind === "page" && r.role === "mask" && bitmapOf(r.asset));
   if (mode === "mask" && !hasMask) {
     // No mask loaded: flood white ink ("print as a white label"); metallic
@@ -189,7 +231,7 @@ export function drawPlate(
   const ring: Ring = (w) => bridgeOffsets(w, 1 / scale);
 
   for (const r of plan) {
-    if (r.kind === "text") drawText(c, r, mode, fontCss, ring);
+    if (r.kind === "text") drawText(c, r, mode, fontCss, ring, proof);
     else if (r.kind === "paths") {
       c.save();
       c.translate(r.x, r.y);
@@ -203,11 +245,11 @@ export function drawPlate(
       // tips never fold the stroke over itself. Re-measure with strokecap
       // before assuming otherwise.
       if (r.stroke) {
-        c.strokeStyle = ink(mode, r.stroke.fill, r.stroke.layer);
+        c.strokeStyle = ink(mode, r.stroke.fill, r.stroke.layer, proof);
         c.lineWidth = 2 * r.stroke.w;
         for (const p of paths) c.stroke(p);
       }
-      c.fillStyle = ink(mode, r.fill, r.layer);
+      c.fillStyle = ink(mode, r.fill, r.layer, proof);
       for (const p of paths) c.fill(p);
       c.restore();
     } else if (r.kind === "page") {
@@ -215,7 +257,7 @@ export function drawPlate(
       // at planLayers' cover-fit rect, in PAGE space — outside the bleed
       // shift, like the PDF's withoutBleedShift — composited from the cached
       // pageLayer rather than resampled per repaint.
-      const bmp = pageDrawsOn(r, mode) ? bitmapOf(r.asset) : null;
+      const bmp = pageDrawsOn(r, mode) ? (proofImages?.[r.asset] ?? bitmapOf(r.asset)) : null;
       if (!bmp) continue;
       c.save();
       if (typeof document === "undefined") {
@@ -230,17 +272,29 @@ export function drawPlate(
       }
       c.restore();
     } else if (r.kind === "image") {
+      if (r.printMask && mode === "art") continue;
       // The plan places this rect from a stored aspect alone before its
       // bytes ever loaded, or when it never had any — so a missing bitmap
       // stays a quiet no-op on EITHER plate, matching the plan's own
       // missing-asset contract: no asset means no ink and no mask footprint.
-      const bmp = r.asset ? bitmapOf(r.asset) : null;
-      if (!bmp) continue;
-      // Raster art prints on white ink: the mask paints the image's own
-      // alpha blue, so transparent pixels get none (#668).
-      const fill = mode === "art" ? r.tint : L.MASK_BLUE_HEX;
-      c.drawImage(fill ? tinted(bmp as ImageBitmap, fill, mode) : bmp, r.x, r.y, r.w, r.h);
-    } else drawBarcode(c, r, mode, fontCss, ring);
+      if (!r.asset) continue;
+      const original = bitmapOf(r.asset);
+      if (!original) continue;
+      if (r.printMask) {
+        c.drawImage(
+          printMaskBitmap(original as ImageBitmap, r.printMask.effect, r.printMask.invert),
+          r.x, r.y, r.w, r.h,
+        );
+        continue;
+      }
+      // Raster art prints on white ink: the mask paints the original alpha
+      // blue. Tinted art needs only that same alpha, not proofed RGB pixels.
+      let bmp: CanvasImageSource = original;
+      if (mode === "mask") bmp = tinted(original as ImageBitmap, L.MASK_BLUE_HEX, mode);
+      else if (r.tint) bmp = tinted(original as ImageBitmap, proof?.color(r.tint, true) ?? L.cssFill(r.tint), mode);
+      else bmp = proofImages?.[r.asset] ?? original;
+      c.drawImage(bmp, r.x, r.y, r.w, r.h);
+    } else drawBarcode(c, r, mode, fontCss, ring, proof);
   }
 }
 
@@ -251,7 +305,7 @@ export function drawPlate(
  *  than at each painter. */
 type Ring = (w: number) => { dx: number; dy: number }[];
 
-function drawText(ctx: Ctx, r: PlacedText, mode: Mode, fontCss: string, ring: Ring) {
+function drawText(ctx: Ctx, r: PlacedText, mode: Mode, fontCss: string, ring: Ring, proof?: CanvasAssets["proof"]) {
   ctx.font = `${FACE_WEIGHT[r.face]} ${r.size}px ${r.fontFamily ? labelFontCss(r.fontFamily) : fontCss}`;
   // Tracking in points: under the pt-scaled transform, user-space px ARE
   // points. Canvas letterSpacing also gaps after the final glyph, but that
@@ -283,7 +337,7 @@ function drawText(ctx: Ctx, r: PlacedText, mode: Mode, fontCss: string, ring: Ri
   ctx.translate(r.x, r.y);
   if (r.rotated) ctx.rotate(-Math.PI / 2); // y-down CCW = PDF's degrees(90)
   if (r.stroke) {
-    const strokeInk = ink(mode, r.stroke.fill, r.stroke.layer);
+    const strokeInk = ink(mode, r.stroke.fill, r.stroke.layer, proof);
     // Bridge the cavities first, in the stroke's own ink, then stroke over
     // them: the copies sit inside the true envelope, so the stroke keeps the
     // outer edge.
@@ -292,7 +346,7 @@ function drawText(ctx: Ctx, r: PlacedText, mode: Mode, fontCss: string, ring: Ri
     ctx.lineWidth = 2 * r.stroke.w; // outer half is the w-wide stroke; fill covers the inner
     paint("strokeText");
   }
-  ctx.fillStyle = ink(mode, r.fill, r.layer);
+  ctx.fillStyle = ink(mode, r.fill, r.layer, proof);
   paint("fillText");
   ctx.restore();
   ctx.letterSpacing = "0px";
@@ -300,7 +354,7 @@ function drawText(ctx: Ctx, r: PlacedText, mode: Mode, fontCss: string, ring: Ri
 
 /** Both plates of the barcode — the same paint logic as pdf/build.ts's
  *  drawBarcode, from the same item. */
-function drawBarcode(ctx: Ctx, item: PlacedBarcode, mode: Mode, fontCss: string, ring: Ring) {
+function drawBarcode(ctx: Ctx, item: PlacedBarcode, mode: Mode, fontCss: string, ring: Ring, proof?: CanvasAssets["proof"]) {
   const digit = (
     d: { text: string; x: number; y: number; w: number },
     paint: "fill" | "stroke",
@@ -331,8 +385,8 @@ function drawBarcode(ctx: Ctx, item: PlacedBarcode, mode: Mode, fontCss: string,
   // Same bars and digit glyphs as the PDF. Mask mode only swaps plate
   // colours, so the preview's white-ink shape matches the stroke.
   const bars = item.geo.bars;
-  const strokeInk = ink(mode, item.stroke, item.strokeLayer);
-  const fillInk = ink(mode, item.fill, item.fillLayer);
+  const strokeInk = ink(mode, item.stroke, item.strokeLayer, proof);
+  const fillInk = ink(mode, item.fill, item.fillLayer, proof);
   if (item.S > 0 && item.stroke !== "none") {
     // Halo only: the ink pass below repaints every bar body and digit, so
     // this pass strokes without filling (dead paint otherwise).

@@ -458,7 +458,7 @@ no status, no attempts, no delta.
 
 ## 2026-10-11 open-recent-menu-symbols
 - finding: [UX/low] src/components/AppMenu.tsx:495 — set_menu_symbols is not re-applied after the Open Recent submenu rebuilds, so rebuilt rows can lose their SF Symbols
-- status: open
+- status: wontfix — moot: menu icons removed (feat/menu-no-icons, 2026-11-13)
 - attempts: 0/3
 - observed-at: 0bb506c
 - evidence: review leftover from #506 (45c726e)
@@ -936,3 +936,1050 @@ no status, no attempts, no delta.
 - evidence: actual 0.1.117 CLI exports succeeded for a CMYK/White Ink synthetic master and the Lolev master. Read-only PDF inspection confirms producer Label Lab 0.1.117, no OutputIntents, no PDF/X declaration/XMP, exact 0.1 0.2 0.3 0.4 k, named White Ink separation and fill/stroke overprint. Ghostscript tiffsep emits Cyan, Magenta, Yellow, Black and White Ink plates. pdfinfo reports PDF 1.7, one 585.12 x 369.12pt page and no metadata stream. This is functional output proof, not PDF/X certification.
 - evidence: on release/0.1.117, all 1940 tests across 186 files pass (--maxWorkers=4), zero-warning lint, TypeScript/production app build, Knip 6.38.0, both release metadata gates (origin/main and --release label-lab-v0.1.116), runtime npm audit (0 vulnerabilities), and docs production build pass. Existing happy-dom fetch-abort diagnostics, Vite chunk-size advisory and docs CSS warnings remain.
 - release: binary-impacting; all five version files synchronized at 0.1.117 and Unreleased renamed to the dated 0.1.117 section. Release candidate validated for the user-authorized merge/publication after CI. Colour-profile embedding remains explicitly out of this release; CMYK fills and White Ink are retained.
+- publication verification (2026-11-04) @ main c029e3d7ad4424c04184e9f6f2474d40c2312eeb: PR #677 merged after all seven checks passed. No automatic release run appeared; explicit user-authorized workflow_dispatch run 41881478442 succeeded for macOS Apple Silicon, macOS Intel, Windows x64, Linux x64 and Pages deployment. Latest published release is label-lab-v0.1.117, published 2026-11-04T17:57:30Z, with 10 uploaded assets.
+- evidence: public latest.json reports 0.1.117 with darwin-aarch64, darwin-x86_64, linux-x86_64 and windows-x86_64. Downloaded all four public updater payloads (8114556, 8411687, 87403000 and 6081782 bytes respectively); their sizes and SHA-256 hashes match GitHub Release asset metadata. Public signature files match their release-asset SHA-256 hashes and the feed signatures. This verifies publication/integrity, not a live installed-updater installation or cryptographic signature validation with the updater public key.
+- evidence: https://github.com/energee/art-files/releases/tag/label-lab-v0.1.117 ; https://github.com/energee/art-files/actions/runs/41881478442 ; handoff recorded on PR #677. Final verification adds agent memory only, non-binary-impacting; no additional version bump or release operation required.
+
+## 2026-11-06 issue-queue-run
+- finding: 63 open issues at the start of the run: the 59-finding audit (#682-#740) plus #597, #629, #649, #675. #682-#685 already had PRs (#741, #742, #748, #749).
+- status: in-progress
+- attempts: 1/3
+- attempted-in: PRs #751-#763, one per code area. Base is main except: #752 on #742; #755 on #749; #756 and #763 on #748; #759 on #741; #760 on #756.
+- delta: 58 issues remain open, and 55 of them carry a `Fixes` line across open PRs (#741, #742, #748, #749 and #751-#763). #697 closes through #763, and #755 is its other half. Closed as won't-fix by maintainer decision: #707, #709, #712, #729, #738. Accepted as done on merge: #733 (#758) and #695 (#755). Left open by maintainer decision: #629 (unhosted), #675 (no printer ICC), #597 (dropped from this queue; plan PR #661 needs real Illustrator).
+- evidence: CI passes on the head of every PR #751-#763 (6 or 7 checks each, read from GitHub). Local gates per PR are in each PR body. #763: tsc, lint, knip, build and check-release exit 0; vitest 189 files, 1970 tests.
+- evidence: nothing in this run was checked on real WKWebView, Tauri, or by hand; race tests use controlled promises, perf proof is counts. #761's two-record snapshot write ran only against a stubbed IndexedDB. #760 moves PDF builds to a worker; its bytes matched base in Chromium, not in the desktop app.
+- open: tests/save-races-dom.test.tsx "Open Master keeps art the label already has" is flaky on origin/main (the file failed 6 of 15 runs under heavy load, and that test failed with the same error on a further run). No issue is filed and the cause is untraced.
+- release: nothing merged and no version bumped. Recommend a release once the data-loss fixes land (release-steward.md section 3); that is the user's call.
+
+## 2026-11-06 issue-682-overwrite-check
+- finding: [race/high] #682 — Save Master in one tab silently erased another tab's saved master edits; the same blind write applied to a bound .label rewritten outside the app; found by the 2026-11-05 performance and race audit (#682-#740)
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/fix-682 @ fix/682-overwrite-check, based on dda449b9
+- delta: user chose stop-and-ask, covering .label too. confirmOverwrite (files.ts) compares a bound file's mtime with the tab's baseline before an in-place write and shows a native alert: Save As, Overwrite, Cancel. useFileBaseline replaces useProjectSave's own mtime logic and also serves masters through bindMasterPath, which replaces five direct writes of masterFilePath. A native alert, not a React dialog, because the close prompt's Save would otherwise stack two modals. NSAlert's first button answers Return, so that is Save As; anything but the Overwrite label means cancel. Adds the dialog:allow-message capability.
+- evidence: tests/confirm-overwrite.test.ts and #682 tests in tests/save-races-dom.test.tsx were red before the fix (blind writes on cancel and Save As) and green after. Custom-button results read from tauri-plugin-dialog 2.8.3 and rfd 0.17.2 source. Full Vitest 188 files / 1968 tests (--maxWorkers=4), 13 Rust tests (compiling the new capability), tsc, lint, knip@6.38.0 and check-release vs origin/main pass. Not driven in the live desktop app, so the alert itself has not been seen on screen. Desktop only: browser File System Access saves keep today's behaviour.
+## 2026-11-06 issue-684-field-draft-commit
+- finding: [race/high] #684 — ⌘ commands ran before a focused field's draft committed, so a file omitted what the field showed; found by the 2026-11-05 performance and race audit (#682-#740)
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/fix-684 @ fix/684-choicebox-flush, based on 2f065d08
+- delta: fields that hold typing until Enter or blur (ChoiceBox, layer name, hex box, layer-row rename, variant name) mark themselves data-draft; commitFieldDraft (keys.ts) blurs that field inside flushSync, called by App's ⌘ key handler, AppMenu's native run, and the window close. A field with no draft keeps focus; ⌘Z stays the field's own undo. The audit's suggested blur-before-every-command was rejected because it would take focus from every plain field on ⌘S.
+- evidence: on fix/684-choicebox-flush, new tests in save-races-dom, close-save-master-dom, appmenu-tab-switch-dom and tabs-close-draft-dom were red before the fix (draft missing from the file, no close prompt, window destroyed) and green after; full Vitest 188 files / 1961 tests (--maxWorkers=4), tsc, lint, knip@6.38.0 and check-release vs origin/main pass. Not driven in the live desktop app. Dock Quit is not covered: Rust answers from the set_unsaved flag without asking the webview, so a draft there is lost; it belongs with #683.
+
+## 2026-11-06 issue-685-decode-doc-guard
+- finding: [race/high] #685 — a texture, mask or image still decoding landed on the label opened into the same tab; found by the 2026-11-05 performance and race audit (#682-#740)
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/fix-685 @ fix/685-decode-doc-guard, based on 2f065d08
+- delta: docRun (App.tsx) is bumped when an open installs a document; onTexture, onMask and onLayerImage capture it before their await and drop the result, including an error toast, if it moved. The audit suggested bumping in resetDocument; boot restore calls that on the same untitled document, so art dropped just after launch would be lost, and the bump sits at the open install instead.
+- evidence: on fix/685-decode-doc-guard, four #685 tests in tests/save-races-dom.test.tsx were red before the fix and green after. "art dropped during the boot restore survives it" passes before and after, and fails when the bump is moved into resetDocument (mutation check). Full Vitest 187 files / 1958 tests (--maxWorkers=4), tsc, lint, knip@6.38.0 and check-release vs origin/main pass. Not driven in the live desktop app. Two drops on one slot (#686) and adoptMasterAssets (#687) stay open: their decodes are on the same document.
+- release: binary-impacting; bullet queued under Unreleased, no version bump.
+
+## 2026-11-06 issue-686-687-706-decode-slots
+- finding: [race/medium] #686, #687, #706 — an older decode could replace a newer drop on one slot, a master's art could land on a filled slot or the wrong master, and a legacy v1 open read customImages from a stale render; found by the 2026-11-05 performance and race audit (#682-#740)
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/decode-slots @ fix/decode-slot-races, stacked on fix/685-decode-doc-guard
+- delta: each drop takes a per-slot run and only the newest commits or reports an error, and clearLoaded bumps the run. An adopt commits through fillEmpty under its own adopt run. A v1 open reads savedAssetsRef.current.customImages. Image layers keep the two-drop race, which #686 does not name.
+- evidence: at 35c4d29c, tsc, lint, knip 6.38.0, build and check-release exit 0, and vitest passed 187 files and 1967 tests. New tests in tests/save-races-dom.test.tsx were red before their fixes, except one stated guard. Nothing ran in WKWebView or Tauri. The #706 fix relies on React rendering the restored images before the open reads the ref, which nothing enforces.
+- release: binary-impacting; bullets queued under Unreleased, no version bump.
+## 2026-11-06 issue-683-hold-quit-during-export
+- finding: [race/med] #683 — Quit, Dock Quit and Restart Now during an export were not held back: the export was lost, or the print file could be left truncated; found by the 2026-11-05 performance and race audit (#682-#740)
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/fix-683 @ fix/683-hold-quit-during-export, stacked on fix/684-choicebox-flush (same onCloseRequested lines)
+- delta: user chose wait-then-quit. Tabs report exporting and exportFailures through onMeta. TabsShell.readyToExit sweeps unsaved tabs, then waits for exports; the window close and DesktopUpdater's beforeRestart both use it, and set_unsaved reports a running export so a Dock Quit is held and routed through the close. If an export fails during the wait the app stays open, because the error is the only sign the file wasn't written. A close during the wait is ignored, so a repeated ⌘Q can't cut a file off; Dock Quit's 5-second repeat still forces through. beforeunload also covers a running export.
+- evidence: tests/tabs-exit-export-dom.test.tsx and the use-export-dom failure count were red before the fix and green after. Exit paths audited: w.destroy() and both relaunch_app calls all follow readyToExit. Full Vitest 189 files / 1969 tests (--maxWorkers=4), 13 Rust tests, tsc, lint, knip@6.38.0 and check-release vs the stack parent pass. Not driven in the live desktop app; terminate.rs is a comment change only, and the Dock path is proven only as far as set_unsaved.
+- release: binary-impacting; bullet queued under Unreleased, no version bump.
+
+## 2026-11-12 web-app-base-path
+- finding: [user request] prove the web build loads and works from the GitHub Pages path /art-files/app/ before it publishes with the next release (phone layout plan, Task 1.3)
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/web-app-pages @ build/web-app-pages, measured at 4f7ab4db
+- delta: `npm run build -- --base=/art-files/app/`, then `npx vite preview --base=/art-files/app/ --port 4173`, driven in Chrome through chrome-devtools in a fresh isolated tab at http://localhost:4173/art-files/app/. The Starter master renders. Typing in the Name layer's Text field repaints the label and the tab title. File → Export → Export PDF and Export PSD each wrote a file (148,033 bytes starting %PDF-1.7; 2,361,973 bytes starting 8BPS), with the native save dialog replaced in the page by an in-memory stand-in because DevTools cannot drive it. Three workers loaded from assets/ (PDF worker, PSD worker, metalnessMask worker). The Can view renders the can with the edited label; Can.gltf, studio.hdr and buffer.bin returned 200 from /art-files/app/. The tab icon assets/32x32-*.png returned 200 as image/png.
+- evidence: 32 requests, every one under /art-files/app/; 30 returned 200 and 2 returned 304 (a repeat fetch of Poppins-SemiBold and of the tab icon, both cache revalidations of files already loaded with 200); no 404. Console: no errors; one Chrome warning (Canvas2D getImageData without willReadFrequently) and three DevTools form-field issues (missing id/name, missing label, interactive element in summary), none related to the base path. Not measured: the real GitHub Pages host, Safari, Firefox, or a phone.
+- note: `origin/main` was merged into the branch afterwards (bb63f51f, bringing #790, #792 and #795); the browser measurement was not repeated at the merged HEAD.
+- release: non-binary-impacting (README, docs site and agent memory); no bullet queued.
+## 2026-11-12 multi-layer-edit
+- finding: [UX/med] src/App.tsx, src/components/LayerInspector.tsx — with several layers selected the inspector changed only the last-picked layer ("Editing Brand only (3 selected)"), while drag, nudge, reorder and Delete acted on all of them; user request 2026-11-12
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/multi-edit @ feat/multi-layer-edit, from origin/main 8f245105
+- delta: user chose "only shared controls" and "same value for all" for X/Y. src/model/multiEdit.ts holds the rule (sharedPatch): a patch reaches every selected layer that has the control it came from; kind settings reach same-kind layers; name and binding never fan out. App sends inspector changes, label-override resets and Layers-row power/lock through it as one patchLayers edit. In a multi-selection LayerInspector heads the sheet with the count, hides content, binding rows and template settings, shows the kind section only for a same-kind selection, and puts a mixed mark (isMixed) in the badge slot that sets the shown value on all. The sheet passes over page art while another layer is selected. Horizontal guide icons now match Vertical guide's arrows (user request, same session). A variant-source reset still clears one layer, because it rewrites the master.
+- evidence: tests/multi-edit.test.ts (13), four tests in tests/layerinspector-dom.test.tsx and one in tests/app-v3-dom.test.tsx were red before their code; the app test was also confirmed red with the fan-out disabled. Driven in the Vite dev build in Chrome: match mark, header lock on two layers, one undo step each. Not driven in the Tauri desktop app.
+- release: binary-impacting; bullets queued under Unreleased, no version bump.
+## 2026-11-12 quiet-layers
+- finding: [UX/med] src/components/LayerList.tsx, LayerInspector*.tsx — audit at the user's request: three look-alike 6px dots on a row (label change, variant change, invalid); a fill value counted as "changed"; a 24px reset slot beside every field; an always-on Changed filter; a 32px trash column empty on unselected rows and repeated on every selected one; eye in the list but power in the sheet for one setting; a right-click menu that repeated Lock and Remove and lacked Hide and reorder; right-click not selecting the row
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/quiet-layers @ feat/quiet-layers, stacked on feat/multi-layer-edit (#773)
+- delta: user's framing (2026-11-12): the app is for making labels, so "changed from the master" gets no standing UI. Chosen from mockups: "nothing at rest" and "eye only, full menu". LayerList drops the changed ring, the variant dot and the Changed filter; rows are name, lock-when-locked, eye; the trash column is gone. The row menu selects the row and lists Rename, Hide, Lock, Bring Forward, Send Backward, Reset to Master, Remove. LayerRow.changed became LayerRow.overridden (a label design override on a layer the master defines; not a fill value, not a label-only layer), which enables Reset to Master. The inspector header shows Eye/EyeOff and gains Remove. Badge draws an Undo2 reset that shows while its `group/reset` row is hovered or focused; BadgeSlot reserves width only beside a compact (FieldPair) input. Reverses the 2026-10-28 fixed-layer-control-columns choice with the user's agreement.
+- evidence: tests rewritten red-first in tests/layerlist-dom.test.tsx, tests/layerinspector-dom.test.tsx, tests/model-rows.test.ts and tests/app-v3-dom.test.tsx. Driven in the Vite dev build in Chrome at 1280x900: clean rows, lock-only-when-locked, the row menu on one line, right-click selecting the row, header eye/lock/trash, reset revealed on focus. Not driven in the Tauri desktop app.
+- release: binary-impacting; bullets queued under Unreleased, no version bump.
+## 2026-11-12 phone-shell
+- finding: [user request] phone shell (phone layout plan, Phase 2)
+- status: done (Task 2.7 measured the whole shell; the Phase 2 fix wave closed its three open defects, see below)
+- attempts: 1/3
+- attempted-in: .agents/worktrees/web-app-pages @ feat/phone-shell, baseline measured at 457e6ead, after measured at 93ac0cd3 (8d918ffd landed mid-run: a touch-only change to the reset buttons, which no measured state shows)
+- delta: baseline. Procedure from the plan's Task 2.1 Step 2, run on `npm run dev -- --port 5181 --strictPort` in Chrome through chrome-devtools in a new isolated tab: emulate light scheme and the viewport, clear localStorage, reload, wait for the label, set the state by script, run the measure script. During the run 5cf94e39 landed (src/usePhoneLayout.ts and two test files, imported by nothing), so the measured app is the same at either revision.
+- evidence (phone 390x844x3,mobile,touch, fresh): `{"viewport":"390x844","preview":"113x71","pane":"134x756","layers":"256x844","layersState":"expanded","inspectorSide":null,"pageScroll":"390/390","smallestTarget":{"px":13,"what":"Untitled"},"under44":29,"under44List":[{"px":13,"what":"Untitled"},{"px":15,"what":"Add layer"},{"px":16,"what":"Label"},{"px":16,"what":"Mask"},{"px":18,"what":"Zoom percentage"},{"px":20,"what":"Layers"},{"px":20,"what":"File"},{"px":20,"what":"Edit"},{"px":20,"what":"Layer"},{"px":20,"what":"New tab"},{"px":20,"what":"Ruler settings, current unit in"},{"px":23,"what":"Master"},{"px":23,"what":"Warning"},{"px":23,"what":"Style"},{"px":23,"what":"Name"}],"smallestFieldFont":9.75}`
+- evidence (phone, selected, first Layers row "Warning"): `{"viewport":"390x844","preview":"2x2","pane":"1x756","layers":"256x844","layersState":"expanded","inspectorSide":"right","pageScroll":"390/390","smallestTarget":{"px":13,"what":"Untitled"},"under44":67,"under44List":[{"px":13,"what":"Untitled"},{"px":15,"what":"Add layer"},{"px":15,"what":"Uppercase"},{"px":15,"what":"Outer stroke"},{"px":16,"what":"Label"},{"px":16,"what":"Mask"},{"px":18,"what":"Zoom percentage"},{"px":20,"what":"Layers"},{"px":20,"what":"File"},{"px":20,"what":"Edit"},{"px":20,"what":"Layer"},{"px":20,"what":"New tab"},{"px":20,"what":"Ruler settings, current unit in"},{"px":20,"what":"<input id=\"warning-size\" data-slot=\"input-group-control\" inp"},{"px":20,"what":"<input id=\"warning-min-character-height\" data-slot=\"input-gr"}],"smallestFieldFont":9.75}`
+- evidence (phone, menu, File menubar trigger open): `{"viewport":"390x844","preview":"113x71","pane":"134x756","layers":"256x844","layersState":"expanded","inspectorSide":null,"pageScroll":"390/390","smallestTarget":{"px":13,"what":"Untitled"},"under44":38,"under44List":[{"px":13,"what":"Untitled"},{"px":15,"what":"Add layer"},{"px":16,"what":"Label"},{"px":16,"what":"Mask"},{"px":18,"what":"Zoom percentage"},{"px":20,"what":"Layers"},{"px":20,"what":"File"},{"px":20,"what":"Edit"},{"px":20,"what":"Layer"},{"px":20,"what":"New tab"},{"px":20,"what":"Ruler settings, current unit in"},{"px":20,"what":"New Tab⌘N"},{"px":20,"what":"Open Label…⌘O"},{"px":20,"what":"Close Tab⌘W"},{"px":20,"what":"Save Label⌘S"}],"smallestFieldFont":9.75}`
+- evidence (desktop 1280x800x1 screenshots, each pair two full runs, compared with the Task 2.7 Step 3 script): before-fresh vs before-fresh-2: 0 differing pixels; before-selected vs before-selected-2: 0 differing pixels. Noise floor 0. Files in .agents/mockups/phone-shell/ (gitignored), plus before-phone-{fresh,selected,menu}.png for reference.
+- note: on the phone the inspector covers the pane: with a layer selected the preview is 2x2 and the pane 1px wide. The smallest field font is 9.75px. No sideways page scroll in any state.
+- release (baseline commit): non-binary-impacting (agent ledger only); no bullet queued.
+- delta (after, 93ac0cd3, same procedure, same port and tab setup): preview 113x71 → 369x233 (390x844 fresh), 2x2 → 369x233 (selected); pane with a layer selected 1x756 → 390x315; smallest target 13 → 44; under44 29/67/38 → 0/0/0 (fresh/selected/menu); page scroll 390/390 → 390/390; smallest field font 9.75 → 16.
+- evidence (after, table): 390x844 fresh: Layers collapsed, page 390/390, under44 0, font 16 (met). Fresh then Layers opened by script: Layers 256x844 (met). Fresh with `sidebar_width` 520 saved: Layers 331.5px = exactly 85% of 390, the cap (met; the plan's "331" is that cap rounded down). Selected: sheet bottom, pane 390x315, preview 369x233, Layers collapsed, under44 0 (met). Menu (☰ then File): under44 0 (met). 320x568 selected: pane 320x163 (met). 844x390 selected: sheet right, page 844/844, under44 0, pane 544x241 (met). 820x1180 mobile,touch selected: Layers expanded, sheet right, font 16, under44 2 (missed: the Uppercase and Outer stroke switches, drawn 26x15 with a 44x45 tap box the script cannot see; the box hits 64 of 81 grid points, the misses being its outer column at the sheet's padding).
+- evidence (desktop 1280x800x1, mouse, Task 2.7 Step 3 script): before-fresh vs before-fresh-2 0; before-selected vs before-selected-2 0; before-fresh vs after-fresh 0; before-selected vs after-selected 350. After run-to-run: fresh 0; selected run 1 vs run 3 0, run 2 an outlier (2,825 pixels, guide lines and toolbar edges a subpixel apart, a capture before layout settled). The 350 are all outside the label canvas, in x 980-1279, y 774-799 (the strip where the preview toolbar used to run under the inspector), at most 21 grey levels; 0 inside the canvas. Removing only the toolbar's `margin-right: 300px` in the live page gives 0 differing pixels against before-selected, so #794 (merged from main after the baseline) explains all 350.
+- evidence (stacking, 390x844, layer selected, by elementFromPoint): Layers open over the sheet: 442/442 grid points in the sheet's region inside the Layers panel hit Layers (z 40 over the sheet's 30); 781/781 points right of the panel hit the backdrop; a backdrop tap closes Layers and keeps the sheet. Closed Layers (with or without the 520 saved width) sits at x -256..0 (or -520..-188), inert, 0 grid hits, 0 focusable. The row menu (6 items, 429-722, over the sheet), the Master and Font select popups, and every ☰ submenu (File to 531, View to 670) are on top at each enabled item's centre; disabled items have pointer-events none.
+- evidence (toolbar, 390x844 selected): toolbar 417-464, sheet from 464.2; every toolbar control hits itself at its centre; no gap. 844x390 selected: Undo and Redo at x 117-209, clear of the sheet (544+), each hits itself when enabled and Undo works by a tap at its centre.
+- evidence (tablet 1024x768 mobile,touch): fresh under44 0, font 16; selected, sheet scrolled top to bottom: only the two switches, 0 clipped fields of 25, sheet 300/300, page 1024/1024.
+- defect (fixed in the fix wave below): select options are 23px tall on touch (`select-item` in src/components/ui/select.tsx has no `touch:min-h-tap`): Master picker and Font popups. The measure script does not count role=option.
+- defect (fixed in the fix wave below): View-menu check items (Label, Mask, Rendered, Can, One Can, Four-Pack, Layers, Rulers, Guides) are 19.5px tall on touch (`menubar-checkbox-item` and `menubar-radio-item` in src/components/ui/menubar.tsx have no `touch:min-h-tap`).
+- defect (fixed in the fix wave below): at 320x460 (an iPhone SE's small viewport) with a layer selected the pane is 320x104, under the 150 floor. At 320x568 it is 163.
+- note: the 100% preview fits the label to the pane's width, so at 320x568 (label 189 tall in a 163 pane) and 844x390 (330 in 241) the bottom of the label is out of view until you zoom or pan.
+- left under 44px: the two switches (44x45 tap box), reset buttons when shown (sized in Phase 4), inactive tabs' hover-only close button.
+- not measured (needs a real phone): the on-screen keyboard over a focused field in the bottom sheet (iOS and Android), whether iOS zooms on focus in the rich-text field, Safari's toolbars against `svh`, real long-press and drag.
+- release: binary-impacting; two bullets queued under [Unreleased].
+- fix wave (Phase 2 final review), measured on the working tree over 61cba490 with `npm run dev -- --port 5184 --strictPort`, Chrome through chrome-devtools in a new isolated tab, same procedure, mobile+touch emulation:
+- evidence (A, preview pane with a layer selected, before → after, px): header and tab strip 102 at every size; toolbar 47 (Label) and 91 (Rendered, Can; 93 for Can at 320 wide, wrapped to two rows). 390x664: sheet 298.8 → 298.8, pane Label 216.2 → 216.2, Rendered 172.2 → 172.2, Can 172.2 → 172.2 (45svh still wins). 375x553: sheet 248.8 → 208, pane Label 155.2 → 196, Rendered 111.2 → 152, Can 111.2 → 152. 320x460: sheet 207 → 180 (the floor), pane Label 104 → 131, Rendered 60 → 87, Can 58 → 85. Toolbar bottom equals sheet top in every cell; page scroll equal to the width in every cell.
+- change (A): one custom property on :root, `--bottom-sheet-height: clamp(180px, calc(100svh - 345px), 45svh)` (345 = 102 + 93 + 150); the sheet's `data-[side=bottom]:h-(--bottom-sheet-height)` and the section's `mb-(--bottom-sheet-height)` both read it.
+- evidence (B, 390x844 touch, the measure script now counting button, a[href], input, select, textarea and the roles button, tab, menuitem, menuitemcheckbox, menuitemradio, option, switch, checkbox, combobox, slider): fresh under44 0 (12 counted), font 16, page 390/390; selected under44 0 (19), font 16, pane 390x315, preview 369x233; ☰ → File under44 0 (25, 14 menuitems); ☰ → View under44 0 (30; 10 menuitem, 9 menuitemcheckbox, every check item 44 tall); Font select open under44 0 (27, 3 options at 44). Also measured: Style field suggestions 44 (were about 22); command palette items 44 (40 items); Save Master review with two overrides: "Promote all" and both rows 44, 0 of 6 dialog controls under 44.
+- defect found and fixed in the wave: with 44px rows the ☰ View submenu (652 tall) no longer fit Base UI's fallback below its trigger and was placed to the right, 225-394 on a 390 screen, scrolling the page sideways (395/390). Submenus on a phone now keep their side and shift back on screen (`collisionAvoidance: { side: "shift" }` on DropdownMenuSubContent while usePhoneLayout says phone; a desktop keeps Base UI's flip, so Bind to layer… submenus at the window's right edge still open to the left): View 60-229, File/Edit/Layer 216-385, page 390/390 with each open; every enabled View row hits itself at its centre (12 of 14; the 2 misses are the disabled One Can and Four-Pack).
+- evidence (toasts, 390x844, layer selected): before, the bottom stack followed the pane's centre (left 195px) inside Sonner's full-width phone layout and ran off the right edge (toast 195-546 of 390). After, under 768px wide it sits at the top centre with Sonner's own placement: toast 16-367 x 16-70, clear of the sheet (top 464).
+- evidence (desktop 1280x800x1, mouse, screenshots of HEAD 61cba490 before the wave vs the finished tree): fresh 0 differing pixels; selected 0. Both runs in the browser's own (dark) scheme. Files fw-before-*.png, fw-after-*.png in .agents/mockups/phone-shell/.
+- accepted limits: the preview is under 150px where the 180px sheet floor wins (320x460: 131 Label, 87 Rendered, 85 Can); visible reset buttons stay under 44px until Phase 4; the ruler corner covers the first 24px of each ruler on touch; double-click rename is unavailable in the phone layout; 100% zoom fits the label's width only (Phase 3); content behind the Layers overlay stays in the Tab order (the inspector sheet portals to <body>, outside any one wrapper, and the Layers toggle lives in the header inert would cover).
+- fix wave re-review: submenu shifting is phone-only (desktop keeps Base UI's flip). Desktop 1280x800 mouse, Warning selected, Bind to layer… → Background open: on 61cba490 (a detached worktree on port 5185) and on the fix both menus at the same rects (root 1102-1206 x 600-782, submenu flipped left 1009-1105 x 600-685); screenshots 0 differing pixels in the sheet and menu column (x 980 and right) against a second baseline run, the rest is the canvas pane's run-to-run noise (2685 pixels between two baseline runs, 2122 baseline vs fix, at most 16 grey levels). Phone 390x844 touch: Add layer → Text leaves Layers closed, the sheet at the bottom and focus on the Layers toggle; Escape closes the overlay and keeps the sheet; ☰ View submenu 60-229, page 390/390. Escape is now heard on <html> as it bubbles, so a list drag's cancel, a field, a menu or a modal dialog keeps its Escape.
+- not measured (needs a real phone): the on-screen keyboard over a focused field in the bottom sheet (iOS and Android); whether iOS zooms on focus in the rich-text field; Safari's toolbars against `svh`; real long-press and drag; tapping a showing reset actually resets on iOS.
+
+## 2026-11-12 phone-gestures
+- finding: [user request] canvas touch gestures (phone layout plan, Phase 3)
+- status: done (one open defect: the double-tap word selection below)
+- attempted-in: .agents/worktrees/web-app-pages @ feat/phone-gestures, measured at 0d3575b4 (both probe runs finished before f638c464 landed; it adds `pinchView` to src/useZoomPan.ts, called by nothing, so the app is the same at either revision; the Step 4 measures ran at f638c464)
+- delta: baseline. `npm run dev -- --port 5190 --strictPort`, then `node .agents/mockups/phone-gestures/probe.mjs http://localhost:5190/ .agents/mockups/phone-gestures before` (and again with label `before-2`). The probe is the plan's Task 3.1 Step 2 script verbatim (headless Chrome at /Applications/Google Chrome.app over CDP on port 9333, real Input.dispatchTouchEvent); each run took 67s. Outputs in .agents/mockups/phone-gestures/ (gitignored).
+- evidence (fresh, 390x844 touch): coarse true; transform `translate(0px, 0px) scale(1)`; corner34 `BUTTON[Ruler settings, current unit in][popover-trigger]`; sheet [21, 343.1, 369, 232.8] in pane [0, 102, 390, 695].
+- evidence (pan, one finger on the pasteboard at 195,132 at 200%): before.transform `translate(-195px, -347.5px) scale(2)`; after.transform the same; pointercancel 1; down `touch:DIV@195,132`; pageZoom 1; undo 0.
+- evidence (pinch, two fingers spread 80 → 200px over the sheet): after.transform `translate(0px, 0px) scale(1)` (unchanged); after.pageZoom 4.614 (the page zoomed), pageScroll [0,0,136,258]; pointercancel 2; undo 0.
+- evidence (drag, description selected, finger at its centre 47.7,197.3 moved +30,+20): down `touch:SPAN[tick 1,0]@48,197`; outline [36,186,23.3,22.6] → [36,186,53.2,22.6] (a resize, x unchanged, not a move); undo 1.
+- evidence (secondFinger): midDrag outline width 45.3; after a second finger lands on the sheet and the first moves back, outline [36,186,8.8,22.6]; downs `touch:SPAN[tick 1,0]@48,197`, `touch:CANVAS@206,310`; transform scale 1; undo 1.
+- evidence (pinchOnLayer): downs `touch:SPAN[tick -1,0]@38,197`, `touch:SPAN[tick 1,0]@58,197`; outline 23.3 → 8.8 wide; transform scale 1; undo 1.
+- evidence (liftOne): pinched pageZoom 5, pageScroll [0,0,121,240]; after lifting one finger and moving the other, pageZoom 5, pageScroll [0,0,156,128]; end pageZoom 5, [0,0,182,128]; transform scale 1 throughout.
+- evidence (doubleTap-description): dblclick 1, click 2 → 4, editing false, both downs `touch:SPAN[tick 1,0]@48,197`.
+- evidence (doubleTap-warning): dblclick 1, editing true, focus `DIV[contenteditable]`, downs `touch:CANVAS@336,270` ×2.
+- evidence (resize, bottom-right tick): tickSize [6.5, 6.5]; tickPlus14 `CANVAS`; down `touch:SPAN[tick 1,1]@59,208`; outline 23.3 → 45.3 wide; undo 1.
+- evidence (guide, drag from the top ruler at x+150): guides 0 → 0; pointercancel 1; down `touch:DIV@150,114`.
+- evidence (split, drag from the sheet's left edge +100): split "0" → "28"; down `touch:SPAN@23,460`.
+- evidence (corner, tap at pane 34,34): popover true; down `touch:BUTTON[popover-trigger]@34,136`.
+- evidence (can): orbitChanged true, pinchChanged true, panChanged true; zoom ["100", "250"]; pageZoom 1.
+- evidence (fit, description selected): 390x844 whole true, pane [0,102,390,315.2], sheet [21,153.2,369,232.8]; 320x568 whole false, pane [0,102,320,196], sheet [21,122,299,188.6]; 844x390 whole false, pane [0,102,544,241], sheet [21,122,523,329.9].
+- evidence (desktop 1280x800 mouse): coarse false; wheel.transform `translate(-768px, -532.875px) scale(2.5)`, zoomField 250; rightDrag.transform `translate(-828px, -572.875px) scale(2.5)`, contextmenu 1; doubleClick.editing true, focus `DIV[contenteditable]`, dblclick 1.
+- evidence (run to run, before.json vs before-2.json, every field compared): identical except the browser's own page zoom after a pinch: pinch.after.pageZoom 4.614 vs 4.979, pageScroll [136,258] vs [144,269]; liftOne pageZoom 5 vs 4.614 in all three readings, pageScroll offsets differ by up to 44px. Every app reading (transform, zoomField, outline, undo, events, split, guides, popover, fit, can, desktop) matched exactly. Noise floor: the browser pinch-zoom level (about 4.6 to 5) and its visual-viewport offsets.
+- evidence (desktop screenshots, Task 3.7 Step 4 script): before-desktop-fresh vs before-2-desktop-fresh 0 differing pixels; before-desktop-selected vs before-2-desktop-selected 8 differing pixels. Noise floor 0 and 8.
+- evidence (Step 4, Phase 2 Task 2.1 procedure, chrome-devtools in a new tab, 390x844x3 mobile touch, light, port 5190, fresh): `{"viewport":"390x844","preview":"369x233","pane":"390x695","layers":"256x844","layersState":"collapsed","inspectorSide":null,"pageScroll":"390/390","smallestTarget":{"px":44,"what":"Layers"},"under44":0,"under44List":[],"smallestFieldFont":16}`
+- evidence (Step 4, selected, first Layers row): `{"viewport":"390x844","preview":"369x233","pane":"390x315","layers":"256x844","layersState":"collapsed","inspectorSide":"bottom","pageScroll":"390/390","smallestTarget":{"px":44,"what":"Layers"},"under44":0,"under44List":[],"smallestFieldFont":16}`
+- release (baseline commit): non-binary-impacting (agent ledger only); no bullet queued.
+- measured at 89f25c4b (Task 3.7; app code identical to d2bf0f11, the last code commit). Same server (`npm run dev -- --port 5190 --strictPort`) and the same probe, label `after-final`; the baseline scenarios are unchanged in it, and the scenarios Tasks 3.2 to 3.6 added ran too. Task 3.7 added three: `layout-fresh` and `layout-selected` (the Phase 2 Task 2.1 measure script verbatim, inside the probe's tab, which also clears IndexedDB) and `desktop.short` (1440x560, mouse, 100%). Run took 118s. Output .agents/mockups/phone-gestures/after-final.json.
+- delta (before → after, 390x844 touch):
+  - pan: transform unchanged `translate(-195px, -347.5px) scale(2)`, pointercancel 1 → `translate(-255px, -427.5px) scale(2)` (exactly −60, −80), pointercancel 0; pageZoom 1; undo 0.
+  - pinch: transform scale 1, pageZoom 4.614 (the page zoomed) → zoomField 250, `translate(-308.25px, -536.25px) scale(2.5)` (capped), pageZoom 1; undo 0.
+  - drag (description, +30,+20): resized to 53.2 wide → moved, outline [36,186,23.3,22.6] → [65.7,205.8,23.3,22.6] (+29.7, +19.8, size unchanged); undo 1.
+  - secondFinger: outline 8.8 wide, scale 1, undo 1 → layer back where it was (outline [-23.9,189.5,32.5,31.5] is [36,186,23.3,22.6] at the new view), scale 1.39271, undo 0, pageZoom 1, selected [description].
+  - liftOne: page zoom 5 and app scale 1 → pinched `translate(-308.25px, -536.25px) scale(2.5)`, after lifting one finger and moving the other 60 left `translate(-368.25px, ...) scale(2.5)`; pageZoom 1.
+  - pinchOnLayer (fingers at the 23.3px layer's centre ±10): both fingers on the side ticks, outline → 8.8 wide, undo 1 → still both on the side ticks (`SPAN[tick -1,0]`, `SPAN[tick 1,0]`), outline → [-33.6,186,93,22.6] (the first finger's resize), scale 1, undo 1. Not the brief's expectation (undo 0, scale above 1): a first finger on a resize tick keeps its gesture and an extra finger is ignored by design (`useZoomPan.ts` `onTouchDown`, OWNS_ITS_FINGER). A pinch that starts on the layer's body is `pinchSecondOnLayer`: undo 0, scale 2, both layers unmoved.
+  - doubleTap-description: editing false (both taps landed on a tick) → editing true, focus `DIV[contenteditable]`, but selectionText "HOPS" (the first word of "HOPS\n..." is selected). OPEN DEFECT, present since the Task 3.6 runs (task36.json, task36-fix.json); doubleTap-warning and doubleTap-name read "", and desktop double-click reads "".
+  - doubleTap-warning: editing true → editing true, selectionText "".
+  - doubleTap-name (added): editing true, selectionText "", edited "Edit name text".
+  - slowTaps-description, doubleTapPasteboard, sloppyTap-name-5 and -8 (added): editing false; the sloppy taps do not move Name, undo 0. tapThenDrag-description: moved +29.7, +19.8, editing false. pinchThenTap-warning: editing false. tenTaps-name: Name selected after all ten.
+  - tapAfterPan (added): the pan's own click is swallowed (pane 0, sheet 0); a later tap reaches the pane, then the sheet.
+  - secondFingerMove (added): undo 0, view pinched to 2.00905, nothing selected. pinchSecondOnLayer (added): undo 0, Name and Description outlines unchanged, scale 2.
+  - resize: tickPlus14 `CANVAS` → `SPAN[tick 1,1]`; tickSize [6.5,6.5] both; outline 23.3 → 45.3 wide both; undo 1.
+  - guide: guides 0, pointercancel 1 → guides 1, pointercancel 0.
+  - split: "28" → "28". corner: popover true → popover true (deferred, unchanged).
+  - can: unchanged, orbit/pinch/pan all changed the view, zoom ["100","250"], pageZoom 1.
+  - fit (description selected): 390x844 whole true → true, sheet [21,153.2,369,232.8] both; 320x568 false, sheet [21,122,299,188.6] → true, sheet [31,122,279,176] in pane [0,102,320,196]; 844x390 false, sheet [21,122,523,329.9] → true, sheet [107.3,122,350.3,221] in pane [0,102,544,241].
+- delta (phone layout, Phase 2 Task 2.1 script, 390x844): fresh and selected identical to the Step 4 baseline above (preview 369x233; pane 390x695 fresh, 390x315 selected; pageScroll 390/390; under44 0; smallestFieldFont 16; inspector bottom when selected).
+- delta (desktop 1280x800, mouse): wheel `translate(-768px, -532.875px) scale(2.5)`, rightDrag `translate(-828px, -572.875px) scale(2.5)`, doubleClick editing true, focus `DIV[contenteditable]`, outline [308.4,271.6,37.3,36], selectionText "": all identical to before.json. coarse false.
+- delta (desktop screenshots, Step 4 script): before vs before-2: fresh 0, selected 8 (noise, at 910..911,76..81). before vs after-final: fresh 0, selected 0.
+- delta (short desktop window 1440x560, mouse, 100%, the one intended desktop change): whole label in the pane, sheet [500.1,81.8,716.9,452.2] in pane [256,61.8,1184,472.3]. Not measured at the baseline revision (the probe gained this scenario in Task 3.7); the 320x568 and 844x390 fit rows show the before.
+- not built (open): the compare divider and the ruler guide handles keep their small size on touch (a 44px band took presses from small layers); on touch the ruler corner still covers the first 24px of each ruler (corner34 still the Ruler settings button); a tap on empty sheet inside a handle's 44px reach does nothing.
+- not measured (needs a real phone): real finger slop against the 10px drag threshold and the 300ms double-tap; palm rejection and system gesture cancels (pointercancel from the OS); pinch feel and the zoom limits under a real hand; whether the on-screen keyboard opening shifts the label or strands the in-place editor's toolbar; iOS Safari's own double-tap-to-zoom and edge-swipe navigation against `touch-action: none`; a real finger's touch radius (larger than the probe's 4px); rotating mid-pinch; the Can view by finger on a real GPU.
+- release blocker (needs a real iPhone): double-tap now opens the editor from our own tap counter only (a touch `dblclick` is ignored), so it must be confirmed on a real iPhone that BOTH pointerups of a double-tap reach the sheet under `touch-action: none`; if iOS Safari drops one, double-tap opens nothing. Emulation cannot show this.
+- known limits (phase review fix wave): a selected layer flush with the label edge loses the part of its handles' outward touch reach that falls outside the sheet (the sheet is `overflow-hidden`); a layer whose every handle reach lies over another layer cannot be resized by finger (the inspector's size fields are the fallback); Redo re-applies a drag that Escape or a second finger cancelled (existing Escape behaviour, easier to reach on touch); Review Focus 2, a resting finger while another taps, is built (a pinch waits for a finger to leave the 10px slop) but must be checked on a real phone.
+- release: binary-impacting (src/App.tsx, src/components/PreviewCompare.tsx, src/components/touchPress.ts (was doubleTap.ts), src/components/previewOverlay.ts, src/layout.ts, src/three/canScene.ts, src/useZoomPan.ts); four bullets queued under [Unreleased] in 89f25c4b; no version bump. `node scripts/check-release.mjs feat/phone-shell` passes.
+- checks at 89f25c4b (app code as d2bf0f11): `npx tsc --noEmit`, `npm run lint`, `npx --yes knip@6.38.0` clean; `npm test` 215 files, 2364 tests passed; docs-site `types:check` and `build` pass.
+- checks re-run at 241a7ce9 (after the touch-press fixes 57a224da, 1e01c38e, 241a7ce9): `npx tsc --noEmit`, `npm run lint`, `npx --yes knip@6.38.0` clean; `node scripts/check-release.mjs feat/phone-shell` passes; `npm test` 215 files, 2374 tests passed. The docs-site checks were not re-run. The probe was not re-run either: every probe reading above was taken at the commit it names (0d3575b4 for the baseline, 89f25c4b for `after-final`). The pinch slop added in 1e01c38e changes the probe's pinch readings: the pinch now starts where the fingers are when one leaves the 10px slop, so the normal `pinch` scenario reads about 2.04x instead of the 2.5 cap; not re-measured here.
+
+## 2026-11-13 phone-gestures-remeasure
+- finding: [user request] re-measure the canvas touch gestures after the review fixes (57a224da, 1e01c38e, 241a7ce9, aa232141..fcaee3d1)
+- status: done (measure only; no product code, tests or docs changed)
+- attempted-in: .agents/worktrees/web-app-pages @ feat/phone-touch-paths, measured at fcaee3d1 (= feat/phone-gestures)
+- delta: `npm run dev -- --port 5197 --strictPort`, then `node .agents/mockups/phone-gestures/probe.mjs http://localhost:5197/ .agents/mockups/phone-gestures remeasure` (169s). Every scenario compared field by field against the newest earlier file holding it (after-final.json, task36-r3.json or task36-wave.json). Output .agents/mockups/phone-gestures/remeasure.json (gitignored).
+- delta (identical to the last reading): fresh, pan, tapAfterPan, drag, slowTaps-description, doubleTapPasteboard, tapThenDrag-description, sloppyTap-name-5/-8, tenTaps-name (Name after all ten), doubleTapEdited-name, resize, resizeOutside, restingTap, guide, split, corner, can, fit, layout-fresh, layout-selected, pinch (2.04082, as task36-wave), pinchOnLayer (2.5, undo 0, as task36-wave); doubleTap-description, -name and -warning: editing true, editors 1, focus `DIV[contenteditable]`, selectionText "", that layer selected (the "HOPS" word selection above stays fixed).
+- delta (changed, the pinch now starts from where the fingers are once one leaves the 10px slop, so the zoom is smaller; layers and undo unchanged): secondFingerMove 2.00905 → 1.81647 (undo 0); pinchSecondOnLayer 2 → 1.90476 (undo 0, both layers unmoved); secondFinger 1.39271 → 1.31294 (Description back at its start fraction, undo 0); liftOne 2.5 → 2.04082 (then pans 60px with the one finger, as before); pinchThenTap-warning 1.15123 → 1.0877 (editing false).
+- delta (added scenarios): secondFingerStill (Name selected, dragged 30px, a second finger touches the pasteboard at 195,132 and lifts still, then the first lifts): view unchanged, Name moved +29.8,0, undo 1. pinchDuringDrag (Name dragged 20px, second finger on the pasteboard, fingers spread 20px each): the drag carried on until the frame where the fingers had travelled 10px (Name displaced +23.7,+8.1 the frame before; the drag snaps), then Name went back (shift under 0.1 sheet px), undo 0, view 1.08363. restingTapLayer (finger resting on the pasteboard, second finger taps Name): view unchanged, nothing selected (the extra finger is ignored), undo 0. lockedDrift-name / -none (press on locked Warning, 12px drift): selection [name] / [] unchanged, undo 0. tapHandleTap-name (tap Name, tap its top-middle tick over bare stock, tap Name, 246ms): editing false; the tick took its tap (pointerup on the tick), Chrome's dblclick ignored. rendered (Rendered view): one-finger, pinch and two-finger drags each change the pane, zoom 100 → 250 → 238, pageZoom 1, page scroll 0. canPage: pageZoom 1 and page scroll 0 after every gesture, zoom 100 → 250 → 236 (a parallel two-finger drag also moves the Can camera's distance; canScene.ts untouched since 89f25c4b).
+- delta (desktop 1280x800 mouse): wheel `translate(-768px, -532.875px) scale(2.5)`, rightDrag `translate(-828px, -572.875px) scale(2.5)`, doubleClick editing true, selectionText "", short whole true: identical to before.json and task36-r3.json. Added: a click on Description selects it; a click on the pasteboard deselects. Screenshots vs before.json's: fresh 0 px, selected 0 px (noise floor 0 and 8).
+- unexpected: none.
+- not measured (needs a real phone): the list under phone-gestures above still stands (finger slop and the 300ms window under a real hand, palm rejection and OS cancels, pinch feel, the on-screen keyboard, iOS double-tap-zoom and edge swipes, real touch radius, rotating mid-pinch, the Can view on a real GPU), plus the release blocker that both pointerups of a double-tap reach the sheet on iOS Safari, and a resting finger while another taps.
+- release: non-binary-impacting (agent ledger only); no bullet queued.
+## 2026-11-13 phone-touch-paths
+- finding: [user request] touch paths for hover, right-click, double-click and keyboard actions (phone layout plan, Phase 4)
+- status: done (Task 4.7 measured the finished phase at 3f17a084; app code as 66e1bbe4)
+- attempted-in: .agents/worktrees/web-app-pages @ feat/phone-touch-paths, measured at 0b65513c (baseline) and 3f17a084 (after)
+- delta: baseline. `npm run dev -- --port 5191 --strictPort`, then `node .agents/mockups/phone-touch-paths/probe.mjs http://localhost:5191/ .agents/mockups/phone-touch-paths before` (and again with label `before-2`). The probe is the plan's Task 4.1 Step 2 script verbatim, assembled from phone-gestures/probe.mjs lines 1–233 (first five comment lines replaced) and 643–681; headless Chrome over CDP on port 9333, real Input.dispatchTouchEvent at 390x844 (844x390 where named), mouse and keys at 1280x800. Each run took 102s. Outputs in .agents/mockups/phone-touch-paths/ (gitignored).
+- evidence (longPress, 800ms hold on Name): during.menu the seven items (Rename, Hide, Lock, Bring Forward, Send Backward, Reset to Master, Remove); during.selected [] (not ["name"] as predicted); during.overlay "expanded", click 1, contextmenu 0; after the lift: selected ["name"], overlay "collapsed", click 2, menu still open.
+- evidence (longPressDrag, hold then +100px): moved.menu the seven items; order unchanged; reordered false (predicted true); undo 0.
+- evidence (dragReorder, swipe +100px): order name moved two places down (warning, styleLine, description, abv, name, …); reordered true; undo 1.
+- evidence (gripReorder): grip null (no [data-grip]).
+- evidence (listScroll, 844x390, row Name, swipe −150px): list [0, 466, 390] (scrolls, 76px of travel); byName scrolled 0, reordered false (predicted true), menu 0; byEye scrolled 76 (the whole travel), reordered false, menu 0.
+- evidence (rename, long-press then tap Rename): opened.renaming true, renameFocused false, overlay "collapsed", click 3; `name` absent (the typed "X" and Enter reached no field; the row was still renaming).
+- evidence (selectMode): menu has no "Select" (the seven items).
+- evidence (masterRemove): [] (no library entries in a fresh browser).
+- evidence (inspectorScroll): byLabel scrolled 0; byInput scrolled 0; touchAction "none"; undo 1. Probe artefact on byInput: the X field's centre is at y 1275, below the 844 viewport, so that finger lands on HTML (scratch diagnostic, below). byLabel is a real reading: the first scrub label (Size, at 23,777) takes the drag, and its scrub is the undo step.
+- evidence (reset, Name, X/Y/title/placeholder set; no #name-suffix field): two resets (X, Y), 20x20 (rect 19.5x19.5), opacity "0", pointerEvents "none", hitsItself false, overlaps []; xBefore "1", xAfter "1" (the tap did nothing).
+- evidence (fieldPair-390x844): sheet 390/390; X [52,633,124], Y [237,633,124] side by side; resetX [26,645,20]. fieldPair-844x390: sheet 300/300; X [596,173,79], Y [736,173,79]; resetX [570,186,20].
+- evidence (guideRemove): × 11.4x11.4, opacity "0", pointerEvents "none", hitsItself false; guides 1, after 1.
+- evidence (metallic): Metallic 44x44 opacity "1", Stroke: metallic 44x44 opacity "0.4"; both hitsItself false and before = after "true". Probe artefact: both sit at y 1484 and 1601, below the viewport inside the scrolled sheet, so the tap missed; not a reading of the control.
+- evidence (tabClose, two tabs): inactive × 13x13 (::after 26x26) opacity "0", pointerEvents "none"; active × 13x13 (::after 26x26) opacity "0.4", hitsItself true; rightOf (23px right) null; the tap 10px right of the active × closed the tab: before 2, after 1 (predicted unchanged); dialog null.
+- evidence (toast): Close 20x20, Act 35.5x24; closedByNearTap false.
+- evidence (suggestion, styleLine): options 44 tall (355.5x44), hitsItself true; before "" focused open; afterScroll "" focused open; afterTap "Hazy Pale Ale", focused true, open false.
+- evidence (toolbar, Description): focused true; html has `data-bold="true"` on the HOPS run.
+- evidence (inspectorActions): outline x 186.9 → 71.1 (moved); removed false. Probe artefact: after the X field's focus the sheet sits at scrollTop 620 and Remove layer is at y −123, off-screen, so the tap missed (scratch diagnostic).
+- evidence (tabOrder, 40 Tabs): outside 20; kinds layers, toggle, header buttons, New tab, White ink comparison, Ruler settings, Zoom percentage, Layer name, Enabled, Locked, Remove layer, Close inspector, Font, …
+- evidence (layout-fresh): preview 369x233, pane 390x695, page 390/390, under44 0, smallest field font 16. layout-selected: preview 369x233, pane 390x315, inspector bottom, page 390/390, under44 0, font 16.
+- evidence (desktop 1280x800 mouse): coarse false; resetHidden opacity "0" (pointerEvents auto, hitsItself true), resetHover opacity "1"; rightClick.menu the seven items, selected ["name"], contextmenu 1; menuRename renaming true, renameFocused true; dblRename renaming true, renameFocused true; shiftClick [warning, styleLine, name]; metaClick plus description; altUp moves name one place up; Delete removes name; nudge x 308.4 → 309.6; suggestion "Hazy Pale Ale", focused, closed.
+- evidence (scratch diagnostic, not part of the probe, same server and harness): a swipe of −150px in the inspector from bare sheet (195,520) scrolls it 194px; from the on-screen Name field (195,547) 205px, undo 0; from the Size scrub label (23,777) 0px, undo 1. So the sheet scrolls by finger, inputs do not block it, and the scrub label alone takes the drag.
+- evidence (run to run, before.json vs before-2.json, every field): identical. Desktop screenshots (Task 3.7 Step 4 script): fresh 0, selected 0, reset-hover 0, menu 21 differing pixels. Noise floor 0, 0, 0, 21.
+- decision: longPress.during.menu has the seven items (not empty) → long-press stays the row menu's touch path; Task 4.4 builds no ⋯ (branch D not taken).
+- decision: longPress.after.overlay "collapsed" and after.events.click 2 > during 1 → Task 4.4 builds the click guard (branch C).
+- decision: rename.opened.renameFocused false (desktop.menuRename true) → Task 4.4 starts the rename once the menu has closed (branch R).
+- decision: listScroll.byName.scrolled 0 (under 10) → no stop; Task 4.4 builds the grip (branch G) as planned. Note: longPressDrag.reordered false and listScroll.byName.reordered false both differ from the plan's prediction (no long-press/drag fight was seen: the menu opened and the drag did nothing).
+- decision: inspectorScroll.byLabel.scrolled 0 (under 10) → no stop; Task 4.2 sets `touch-action: pan-y` on scrub labels as planned.
+- decision: suggestion.afterTap committed ("Hazy Pale Ale"), focused, closed → no changelog bullet for suggestions.
+- not measured (needs a real phone): long-press timing and the OS's own long-press callout under a real finger, real touch slop on rows, iOS Safari's click after a long-press.
+- delta (Task 4.3, after its review fixes): guide ×, tab ×, toast buttons and the master picker's library ✕ on touch. Measured on bf1d2376 plus the working tree that became the commit `Fix: Only the active tab's close button takes a tap on touch`. `npm run dev -- --port 5192 --strictPort`, then `node .agents/mockups/phone-touch-paths/task43-probe.mjs http://localhost:5192/ <out> after-fix`; the harness is the baseline probe's lines 7–321 on CDP port 9334, followed by Task 4.3 scenarios. Outputs: task43-after-fix.json and task43-after-fix-desktop.json (gitignored). The "hit box" is the span along the centre lines where `document.elementFromPoint` returns the control (0.5px scan), with all four corners checked as hits too.
+- evidence (phone 390x844, touch; coarse true): vertical guide × (top ruler) drawn 11.4x11.4, opacity 1, pointer-events auto, ::after 45.4x17.4, hit box 46 wide x 18 tall (y 101.2–119.2; the ruler is y 102–122), past its ends the ruler, above it the tab strip. A tap 20px right of its centre removes the guide (2 → 1). Horizontal guide × (left ruler): hit box 18 wide (x 0.2–18.2, ruler 0–20) x 46 tall. 28px below its centre the point is the ruler strip ("Drag right to create a vertical guide"), and a tap there keeps the guide.
+- evidence (phone tabs, two saved tabs): active × 44x44 at opacity 0.4, hit box 44x44, past each side its own chip. Inactive saved × 13x13, opacity 0, pointer-events none, hit box 0. A tap on it switches tabs ([false,true] → [true,false], still 2). Between the active ×'s box (right edge 98.9) and the next tab's title (x 121) lie chip padding and the tablist gap. A tap 2px inside the next tab switches to it. A tap 3px inside the active ×'s right edge closes the tab (2 → 1), with no dialog. Page width 390/390.
+- evidence (phone unsaved tab): inactive unsaved control 13x13, • shown (display block), × hidden, pointer-events none, hit box 0. A tap on its • switches to the tab, with no dialog. Once active the control is 44x44, hit box 44x44, showing • and × side by side (both display block). A tap on it opens "Close “Untitled”? … Cancel Discard Save".
+- evidence (phone toast, notify.error with an action): action 44x44 (was 35.5x24), its whole box hits the action. Close 20x20 with ::after 44x44; on screen its hit box is 41.5x41.5 (x/y 0–41.5), because 2px of the reach runs off the screen's top-left corner. Taps: toast body keeps it; (10,10) and (40,20) close it; action clicks Act. At (49,49), 7.5px outside the reach, Chrome's touch adjustment redirected the tap to Close. At (55,55) the tap stays on the toast.
+- evidence (phone master picker, one library entry): library ✕ 44x44 inside a 236.5x50.5 option row, hit box 44x44.5, the option row on all four sides.
+- evidence (desktop 1280x800 mouse; coarse false), unchanged from the baseline: guide × at rest 11.4x11.4, opacity 0, pointer-events none; hovered opacity 1, hit box 11.5x12, no ::after. Inactive tab × 13x13 with ::after 26x26, opacity 0, none; hovered opacity 1, hit box 26x26. Active tab × 13x13, opacity 0.4, hit box 26x26. Inactive unsaved tab control 13x13, hit box 26x26; a click on it opens the close dialog. Toast close 20x20 with no ::after; action 35.5x24. Library ✕ 14.6x14.6.
+- not measured (needs a real phone): real finger radius against Chrome's touch adjustment near the toast close and the guide ×; the toast close at the screen corner under a real hand.
+- delta (Task 4.7, the finished phase): `npm run dev -- --port 5201 --strictPort` on 3f17a084, then `PROBE_CDP=9351 node .agents/mockups/phone-touch-paths/probe.mjs http://localhost:5201/ .agents/mockups/phone-touch-paths after`. The probe was fixed first: `inspectorScroll.byInput`, `metallic` and `inspectorActions` now scroll their control into view before the finger lands (they aimed off-screen at the baseline), and `suggestion` caps the 2-option list at 60px so the swipe really scrolls it. Desktop gained resetClick, gripsShown, altDown, mouseDrag, scrubName and bgTabClose. The fixed probe also ran against the baseline commit 32684f1f in a scratch worktree (dev server :5202) → before-fixed.json; every scenario the fix did not touch reads exactly as before.json there. Extra readings: `.agents/mockups/phone-touch-paths/t47-probe.mjs` (same harness) → t47.json, t47-bold.json. All gitignored.
+- delta (phone 390x844 touch, baseline → after; verdict):
+  - longPress: selected during the hold [] → [name]; after the lift overlay collapsed → expanded, click 2 stopped at the row; menu 7 items → 8 (Select first). Changed as intended (click guard; Select).
+  - longPressDrag: menu open, reordered false, undo 0 → same (pointercancel 0 → 1). Same.
+  - dragReorder (finger on the name, +100px): reordered true, undo 1 → false, undo 0. Changed as intended (the name scrolls on touch; the grip reorders).
+  - gripReorder: no grip → reordered true (name two places down), undo 1. Changed as intended.
+  - listScroll (844x390): byName scrolled 0 → 76 (all the travel there is), reordered false; byEye 76 → 76. Changed as intended.
+  - rename: renameFocused false, overlay collapsed → renameFocused true, overlay expanded, typed name "NameX". Changed as intended.
+  - selectMode: no Select → two [name, description] expanded; one [description] expanded; none [] expanded; plain [name] collapsed. Changed as intended.
+  - masterRemove: [] → [] (no library entries in a fresh browser; Task 4.3 measured the ✕ at 44x44). Same.
+  - inspectorScroll: byLabel 0 → 192, undo 1 → 0, label pointer-events auto → none (touchAction stays "none"; the brief's pan-y was replaced by option C in Task 4.2). byInput corrected before 190 → 197. Changed as intended / same.
+  - reset: X and Y resets 20x20, opacity 0, pointer-events none, the tap did nothing (x 1 → 1) → 44x44, opacity 1, hitsItself true, overlaps [], the tap reset X to the master's 4.0633. Changed as intended.
+  - fieldPair-390x844: X and Y side by side (124 wide) → stacked, X 284 wide, Y below at 683; reset 44. fieldPair-844x390: 79 wide → 194 wide, stacked; sheet 300/300 both. Changed as intended.
+  - guideRemove: × opacity 0, none, tap 12px off kept the guide → opacity 1, ::after 17.4x45.4, the tap removed it (1 → 0). Changed as intended.
+  - metallic (corrected before): 44x44, hitsItself true, tap toggles true → false; after the same. Same.
+  - tabClose: active × 13x13 (26px ::after) → 44x44; rightOf null → "presentation" (not a tab); the tap 10px right closed the tab both times (2 → 1), no dialog. Changed as intended.
+  - toast: Close 20x20 → 20x20 with 44x44 ::after, Act 35.5x24 → 44x44; closedByNearTap false → true. Changed as intended.
+  - suggestion (corrected before): the list scrolled 33px → 32px from an option and nothing was committed both times ("", focused, open); the tap committed "Hazy Pale Ale", focused, closed both times. The event log lost the compatibility mousedown (pointerup, mousedown, mouseup → pointerup, click). Same (so no changelog bullet, as Task 4.1 decided).
+  - toolbar: focused true, Bold applied → same. Same.
+  - inspectorActions (corrected before): X moved 186.9 → 71.1, Remove removed the layer; after the same. Same.
+  - tabOrder (40 Tabs, Layers open): outside 20 → 0. Changed as intended (inert).
+  - layout-fresh / layout-selected: identical except the Layers overlay 256 → 332 wide (85vw). Changed as intended.
+- delta (desktop 1280x800 mouse, corrected before → after): coarse false; resetHidden opacity 0 / resetHover 1, both 19.5x19.5; resetClick X back to 4.0633, reset gone; rightClick the seven items without Select, selected [name]; gripsShown 0 (8 grip elements exist, display none); menuRename and dblRename renaming + focused; shiftClick [warning, styleLine, name]; metaClick + description; altUp name one up, altDown back; Delete removes name; mouseDrag of the row by its name reorders (name two places down); scrubName: the mouse drag on the Size name hits the LABEL and changes Size 15.83 → 30.83; bgTabClose: hover shows the background tab's × (opacity 1), a click closes it (2 → 1), no dialog; nudge 308.4 → 309.6; suggestion committed, focused, closed. Every reading identical before and after; the only DOM difference is the hidden grips.
+- delta (desktop screenshots, before vs before-2 = noise floor, then before vs after): fresh 0 / 0, selected 0 / 0, reset-hover 0 / 0, menu 21 / 5. before vs before-fixed: 0, 0, 0, 0.
+- done list by finger, Starter master (t47.json, t47-bold.json):
+
+  | Step | 390x844 | 844x390 |
+  |---|---|---|
+  | Select: tap in Layers | worked: [description], Layers closed, inspector open | worked: same |
+  | Select: tap on the label | worked: cleared by a tap away, then [description] | worked (cleared with the inspector's ✕; no bare pasteboard shows) |
+  | Edit: double-tap on the label | worked: in-place editor focused, typed Z landed, a tap away finished | worked: same |
+  | Edit: in the inspector | worked: field focused, typed Q landed | not in scope |
+  | Move on the label | worked: +29.8, +20.3 | worked: +29.8, +19.3 |
+  | Resize on the label (corner tick +20) | worked: 37.3 → 57.2 wide | not in scope |
+  | Font size by typing 20 | worked: Size 20, outline 21.8 → 25.5 tall | not in scope |
+  | Bold from the sheet toolbar | worked: aria-pressed false → true, data-bold on HOPS, field kept focus | not in scope |
+  | Uppercase from the pill toolbar (the sheet's toolbar has none) | worked: false → true, pill field kept focus | not in scope |
+  | Colour by typing in the Fill field | worked: #F3CD80 → #c0392b (the swatch button is reachable too) | not in scope |
+  | Multi-select: Select, tap two more | worked: [name, description, abv], Layers open, header "3 layers" | worked: same |
+  | Shared field once, one undo | worked: X typed 0.5; one header Undo disables Undo; Redo gives all three X 0.5 | worked: same |
+  | Reorder: grip drag one row | worked: name one place down; header Undo puts it back, Redo again | worked: name one place down |
+  | Reorder: Bring Forward from the menu | worked: description one place up | not in scope |
+  | Undo and Redo (header) after a move | worked: back to start, then moved again | not in scope |
+
+  Open, save and export are Phase 5 and were not tested.
+- tap targets (390x844 and 320x568, touch; visible, not inert, hit at their centre; a control counts as under 44 only if its real hit box, scanned with elementFromPoint along its centre lines, is under 44 either way): Layers open 0; row menu open 0; selected with the inspector at top 0, middle 1, bottom 1; a field with an override 1 (0 at 320x568, the switch is off screen there); multi-selection with Layers open 0, with the inspector 1 (≠ marks 44x44); toast with an action 1. The ones that remain:
+  - the inspector switches (Uppercase, Outer stroke; the same class everywhere): drawn 26x14.9, ::after 42 x 42.9, hit box 42.8 x 43.8. UNEXPECTED, from Phase 2 (switch.tsx `touch:after:-inset-x-[9px] -inset-y-[15px]` is placed against the padding box inside the 1px border, as the toast close was before Task 4.3); not fixed here.
+  - the toast's Close: 20x20 with a 44x44 ::after, hit box 42x42 on screen because its reach runs off the screen's top-left corner (known since Task 4.3).
+  - not in these states, known: the compare divider and guide handles, the ruler corner's 24px, "Remove choice" ✕ about 20px.
+- sideways scroll: scrollWidth = clientWidth in every state above, 390/390 and 320/320.
+- tablet 1024x768 touch (desktop layout): Layers docked (expanded, no backdrop, 256 wide) and stays open after a row tap; inspector on the right; the long-press menu offers Select first; X and Y resets 44x44, opacity 1, hitting themselves; page 1024/1024; no visible input clipped (with -12.5 and 4800.25 typed into X; the only scrollWidth > clientWidth inputs are Base UI's 1px hidden inputs); tap-target audit 57 controls, 1 under 44 (the Uppercase switch as above).
+- unexpected: the switch reach above (Phase 2 defect, 42 x 42.9). Nothing else.
+- not built (open): the compare divider and the ruler guide handles stay small on touch; the ruler corner covers the first 24px of each ruler on touch; a second finger's tap while another rests does not select; dragging by the grip does not auto-scroll a long list; "Remove choice" ✕ is still about 20px on touch; in a stacked field the input narrows by 44px when its first reset appears; if a field had focus when Layers opens on a phone layout, focus drops to the page; selection mode has no visible sign beyond the selected rows (announced to screen readers only).
+- not measured (needs a real phone): the iOS keyboard appearing when Rename is chosen from the menu; long-press on iOS (the system callout and text selection) and the 500ms timing with a real finger; grip drag with a real finger, and whether a real finger's first move scrolls the list or reaches the grip; that focus is kept in the text editor on WebKit (iPhone and the macOS app), including a suggestion tap with the keyboard up; `inert` with VoiceOver and TalkBack while Layers is open; whether Safari's toolbars change the 85% panel; the reset buttons and ≠ marks under a real finger in both sheets; real finger radius against Chrome's touch adjustment near the toast close and the guide ×; plus the earlier lists in this entry (long-press timing and the OS callout, real touch slop on rows, iOS Safari's click after a long-press) and the phone-gestures entries above.
+- release: binary-impacting (src/App.tsx, src/TabsShell.tsx, src/components/LayerInspector.tsx, LayerInspectorControls.tsx, LayerInspectorSections.tsx, LayerList.tsx, MasterPicker.tsx, Rulers.tsx, ScrubField.tsx, TextEditor.tsx, ui/sheet.tsx, ui/sidebar.tsx, src/index.css, src/locales/*, src/usePhoneLayout.ts); six bullets queued under [Unreleased] in 3f17a084 (two Added, four Fixed), one edited; no version bump. `node scripts/check-release.mjs feat/phone-gestures` passes.
+- checks at 66e1bbe4 (app code) / 3f17a084 (docs): `npx tsc --noEmit`, `npm run lint`, `npx --yes knip@6.38.0` clean; `npm test` 215 files, 2433 tests passed; docs-site `types:check` and `build` pass.
+- delta (final-review fix wave, after the phase's main measurement at 3f17a084): commits 3b832a08 (switch reach and the gap beside it) and 5eac0f14 (every Layers close through closeLayers, the backdrop's mousedown held off, the background tap kept in selection mode, the grip a span, selection mode's end announced, a tap on another tab's chip switches to it); CHANGELOG "Rename opens the name box" no longer claims it is ready to type. Measured on 5eac0f14: `npx vite --port 5191 --strictPort`, then `PROBE_CDP=9351 node .agents/mockups/phone-touch-paths/fixwave-probe.mjs http://localhost:5191/ .agents/mockups/phone-touch-paths fixwave` (baseline probe's harness, lines 7–332, plus the fix-wave scenarios) → fixwave.json, fixwave-seam.json, fixwave-gapclip.json; and `PROBE_ONLY=longPress,longPressDrag,gripReorder,rename,selectMode,tabClose,tabOrder,desktop` on probe.mjs → fixwave-regress.json. All gitignored.
+- evidence (switch reach, touch, 390x844 and 1024x768 alike): Uppercase and Outer stroke drawn 26x14.9; ::after now 44 x 44.9 (`-inset-x-[10px] -inset-y-[16px]`, was 42 x 42.9); elementFromPoint scan along the centre lines 44.8 x 45.8 (0.1px steps, was 42.8 x 43.8); a 44x44 box centred on the switch, 23x23 samples, 0 of 529 miss. With Uppercase overridden its reset (44x44) sits 9.8px from the drawn switch (`touch:gap-3`, was gap-1.5 ≈ 4.9): its centre hits the reset; the seam scan every 0.5px across the reset's right edge reads R R R R | S S S S S, the switch starting exactly at the reset's edge (geometric clearance 0.7px: reach from x 342, reset to 341.3), so no overlap. Taps: 0.5px inside the reach edge nearest the reset toggles the switch; the reset's centre resets Uppercase. Outer stroke (Stroke heading, also `touch:gap-3`) the same reach; no reset beside it in this state. Clipping: for every layer, inspector inputs with scrollWidth > clientWidth are the same set with and without `touch:gap-3` (removed in the page and re-read) at both sizes; none added.
+- evidence (focus on close, phone): row focused, backdrop tap → collapsed, focus on the Layers toggle (before: BODY, the tap's mousedown moved it); ⌘B → collapsed, focus on the toggle. The toggle is under the open 85vw overlay on a phone, so a finger cannot close by it there (unit-tested only). Desktop ⌘B with focus in a row now also hands focus to the toggle instead of the page (unit test: still collapses, docked, no backdrop).
+- evidence (selection mode background, phone): Select on Name, tap Description → [name, description]; a tap below the last row (on the sidebar content) and one on the "Layers" title keep both, Layers open; a row tap then adds Warning (mode still on); emptying the selection ends it and the status reads "Selection finished." (started with "Selecting layers. Tap a layer to add or remove it.").
+- evidence (grip): a SPAN, 44x44; a tap on it leaves focus outside it. tabChipTap: two tabs, a tap at the inactive tab's control spot lands on the chip (DIV[presentation]) and switches to it, 2 tabs before and after, no dialog.
+- evidence (regression, fixwave-regress.json vs after.json, ignoring timestamps, event counters and scroll): longPress, longPressDrag, gripReorder, rename, selectMode, tabClose, tabOrder and every desktop reading (incl. bgTabClose, suggestion, mouseDrag) identical.
+- not measured (WebKit, owed): no WebKit automation here: no Playwright in node_modules, no WebKit under ~/Library/Caches/ms-playwright (Chromium only), and safaridriver 27.2 refuses a session ("You must enable 'Allow remote automation' in the Developer section of Safari Settings"). Nothing was installed. Still owed in Safari or the macOS desktop app, with a mouse at 1280x800: select a text layer, open its text field, click a suggestion → the value commits, the field keeps focus, the list closes; select some text and click Bold → applied, the text selection and focus kept.
+- checks at 5eac0f14: `npx tsc --noEmit`, `npm run lint`, `npx --yes knip@6.38.0` clean; `node scripts/check-release.mjs feat/phone-gestures` passes; `npm test` 215 files, 2443 tests passed. Docs-site unchanged (no types:check needed).
+
+## 2026-11-13 phone-files
+- finding: [user request] open, save and export on a phone (phone layout plan, Phase 5)
+- status: done
+- attempted-in: .agents/worktrees/web-app-pages @ feat/phone-files, measured at d81041b8 (baseline), 31e40622 (final, every row unless marked) and c7565c90 (the Layers rows and the done list on phone, after the grip-tap fix)
+- delta: baseline. Servers: `npm run dev -- --port 5194 --strictPort`; `npm run build -- --base=/art-files/app/` then `npx vite preview --base=/art-files/app/ --port 5196 --strictPort`. Probe runs: `node .agents/mockups/phone-files/probe.mjs http://localhost:5194/ .agents/mockups/phone-files before`, `node .agents/mockups/phone-files/probe.mjs http://localhost:5196/art-files/app/ .agents/mockups/phone-files before-prod`, `PROBE_ONLY=desktop node .agents/mockups/phone-files/probe.mjs http://localhost:5194/ .agents/mockups/phone-files before-2`. The probe is the plan's Task 5.1 Step 2 script, assembled from phone-touch-paths/probe.mjs lines 1–203 plus CENTRE, SET_FIELD, key and INTO_VIEW; headless Chrome over CDP on 9333. Outputs (json, logs, downloads, fixtures, screenshots) in .agents/mockups/phone-files/ (gitignored).
+- the `ios` group proves the fallback code path in Chrome, not iOS Safari's behaviour: the File System Access pickers are deleted before the app loads, so the app takes its hidden-input open and download save, but Chrome's file chooser and download handling stand in for Safari's.
+- probe fixes (Step 4; each misfire was traced before fixing, none is recorded as a reading): (1) the copy kept the `spawn` import (the original's header is eight comment lines, not nine); (2) `out` is resolved to an absolute path, because DOM.setFileInputFiles could not read relative fixture paths ("The requested file could not be read"); (3) `edit` aims at #name-content with INTO_VIEW (CENTRE aimed below the fold, so the text never changed and the file saved as label.label); (4) SELECT and STATE.layers use visible rows only, because Open Label opens a second tab and the hidden tab's rows stay in the DOM; (5) STATE.dialog skips the phone inspector, which is itself a role="dialog" sheet; (6) desktop.files opens the master before the label (on a wiped library the label raised "This label was made with a different master" over every menu); (7) after the reload, ios.doneList records "Recover unsaved work?" and then presses Discard so the reopen can run; (8) `menu` waits while a toast covers the ☰ and records `toastWait` (see the unexpected reading below).
+- evidence (ios.env, every ios scenario): coarse true, openPicker false, savePicker false.
+- evidence (ios.makeLabel): chooser opened, accept ".master"; one download fixture-ale.label, completed, 7470 bytes, PK zip; fixture true.
+- evidence (ios.makePhoto): one download photo-12mp.jpg, completed (379498 bytes dev, 367623 prod: random art), JPEG; fixture true.
+- evidence (ios.fileMenu): top rows Menu, File, Edit, Layer, View (no Help); File rows New Tab, Open Label…, Close Tab, Save Label, Save Label As…, Open Master…, Save Master… (disabled), Save Master As…, Export; no Open Recent, no Check for Updates, no About; Export rows Export PDF, Export PDF As…, Export PSD, Export PSD As…; every row 44 tall. Save Label is enabled in a fresh tab (predicted disabled): `dirty` starts true by design in App.tsx (an Untitled tab holds no file), so the prediction was wrong, not the app.
+- evidence (ios.openMaster): chooser opened, accept ".master"; after master "Lolev", 17 layers, library ["labellab.master:lolev"]; idbMasters 2 (predicted 1).
+- evidence (ios.openMasterWrong, dark.png): accept ".master"; toast "Could not open master: Not a .master file: missing master.json"; master "Starter", tabs ["Untitled"].
+- evidence (ios.openLabelWrong, lolev.master): accept ".label"; toast "Could not open lolev.master: Not a .label file: missing label.json/config.json" (names the file; predicted "Could not open label: …"); tabs ["Untitled"].
+- evidence (ios.openCancel): chooser opened, accept ".label"; after equals before (no toast, one tab).
+- evidence (ios.missingMaster): dialog "This label was made with a different master … Master “lolev” (remembered at lolev.master, which was not read) isn’t in your library …"; after Locate .master…, toast "Could not open master: this browser has no file picker. Use File → Open Master… first."
+- evidence (ios.doneList): openMaster/openLabel opened with ".master"/".label"; afterOpen master "Lolev", tabs ["Untitled", "Fixture Ale"] (the label opens in a second tab), x "1", text "FIXTURE ALE" (innerText of a field drawn uppercase; stored "Fixture Ale"); saveLabel1 one download probe-ale.label 7470 bytes, completed, rowAfter.disabled true; saveMaster dialog "Save Master … Promote all 2 overrides … Added to the master …", download lolev.master 9254 bytes (PK; master.json carries the added layer); saveLabel2 Save Label enabled (the added layer made the tab dirty), a second download offered as probe-ale.label again, completed (no "(1)": under CDP's download behaviour "allow" Chrome overwrote the first file on disk; Safari's own naming is not measured); exportPdf probe-ale.pdf 304458 bytes, %PDF; exportPsd probe-ale.psd 2978985 bytes, 8BPS; busyWhileBuilding false for both (the build had finished before the ☰ could be reopened: not a measurement of the busy state); failed []; reload: library lolev, idbMasters 2, a beforeunload dialog, then "Recover unsaved work? … unsaved changes in 1 tab: label.label" (the Untitled tab that Open Master changed); reopen opened, accept ".label"; reopened tabs ["Probe Ale"], master "Lolev", x "1.25", text "PROBE ALE", 18 layers incl. the added one; roundTrip.equal true. probe-ale.label holds label.json (masterId lolev, name text "Probe Ale", overrides name.x 90 pt) and the logo SVG.
+- evidence (ios.exportPair, twoFilePdfExport on, master only): two completed downloads label.pdf 72586 and label-mask.pdf 72698 (both %PDF), 2.2s; toast "Saved label.pdf, label-mask.pdf", no buttons. No Chrome multiple-downloads block.
+- evidence (ios.wells): every chooser opened. Texture accept "image/png,.png,image/jpeg,.jpg,.jpeg,image/webp,.webp"; Metallic mask "image/png,.png,image/webp,.webp"; Image "image/svg+xml,.svg,image/png,.png,image/jpeg,.jpg,.jpeg". Browse 50x44 everywhere. After: background dark.png, mask dark.png, logo logo2025.svg, background photo-12mp.jpg (4032x3024) shown; mask photo-12mp.jpg refused, alert "Choose .png or .webp for Metallic mask.", well keeps dark.png. Each `ms` about 2670, which is the probe's fixed 2.5s wait plus the tap: the 12MP load fits inside it, its own time is not measured.
+- evidence (android.doneList): env openPicker true, savePicker true; picks[0] open {types: [{description "Label master", accept {"application/zip": [".master"]}}]}, picks[1] the same for ".label" ("Label"); saves: fixture.label 7470 → 7470 (modified changed) → 7474 bytes, no save pick for either Save Label; one save pick suggestedName "probe-ale-two.pdf" (PDF file type), the file in OPFS 314682 bytes; toast "Saved probe-ale-two.pdf"; downloads [].
+- evidence (android.cancel): one open pick (types ".label"); after equals before.
+- evidence (desktop.files, 1280x800 mouse): coarse false; Save rewrote fixture.label (modified changed, no pick); Save As pick suggestedName "fixture-ale.label", the stub's fixture-ale.label written; Save Master rewrote lolev.master through its opened handle (9218 → 9255 bytes, no pick); save picks fixture-ale.pdf and fixture-ale.psd, both in opfsAfter (309915 and 2994500 bytes); toast "Saved fixture-ale.psd", no buttons (no Show in Finder); dropLabel tabs ["Untitled", "Fixture Ale"] → ["Untitled", "Fixture Ale", "Fixture Ale"] (a new tab); dropTexture file "dark.png", Browse 50x20; failed []. before-2's desktop readings equal before's.
+- evidence (before-prod vs before, every reading but timings, OPFS timestamps and random ids): equal, except the random photo's size and lolev.master 9255 vs 9254 bytes (master.json differs only in the added layer's random id). failed [] in ios.doneList and desktop.files on both servers.
+- evidence (desktop screenshots, Task 3.7 Step 4 script): before vs before-2 fresh 0, well 8 differing pixels. Noise floor 0 and 8.
+- unexpected (phone 390x844, both servers): the "Saved …" toast sits at [16, 16, 351x54], over the ☰ at (85.5, 28.5), from about 2s to 6s after an export or a master save; a tap on ☰ in that time lands on the toast (LI in the toaster) and the menu does not open. Measured with a scratch copy of the probe (elementFromPoint every 500ms after Export PDF), and the probe's toastWait 4048ms before the second Save Label. Toasts sit top-centre under 768px wide (sonner.tsx). No task in this phase covers it; it joins the checkpoint's questions.
+- decision: Open Master (fallback): works. ios.openMaster chooser opened, master "Lolev", library has lolev → Task 5.2 as planned.
+- decision: Open Label (fallback): works. ios.doneList.openLabel opened; afterOpen text "Fixture Ale" (shown "FIXTURE ALE"), x "1" → Task 5.2 as planned.
+- decision: Wrong file: works. ios.openMasterWrong toast "Could not open master: Not a .master file: missing master.json"; ios.openLabelWrong toast "Could not open lolev.master: Not a .label file: missing label.json/config.json"; master and tabs unchanged → Task 5.2's Review Focus 1 test pins it, with the label toast's real wording (it names the file).
+- decision: Cancel: works. ios.openCancel and android.cancel after equals before → Task 5.2's Review Focus 2 tests pin it.
+- decision: Open Recent: works. ios.fileMenu.file.rows has no "Open Recent" → nothing.
+- decision: ☰ → File rows: works. ios.fileMenu rows as listed, no desktop-only row → Task 5.5 documents them.
+- decision: Library across a reload: works. ios.doneList.reload library lolev, idbMasters 2; reopened.master "Lolev" → nothing.
+- decision: Save Label, first: works. ios.doneList.saveLabel1 one download probe-ale.label, completed; rowAfter.disabled true → Task 5.3 pins it (Review Focus 3).
+- decision: Save Label, again: works. ios.doneList.saveLabel2 a second completed download of probe-ale.label → Task 5.3 pins it.
+- decision: Save Master: works. ios.doneList.saveMaster review dialog, then one lolev.master download → nothing.
+- decision: Export PDF / PSD: works. ios.doneList.exportPdf probe-ale.pdf and exportPsd probe-ale.psd completed (%PDF, 8BPS); no Show in Finder on any export toast. busyWhileBuilding read false, which is not a reading of the busy state (the build ended before the ☰ reopened) → Task 5.3 pins Review Focus 4; branch E not taken.
+- decision: Pair: works. ios.exportPair two completed downloads, label.pdf and label-mask.pdf → nothing.
+- decision: Round trip: works. ios.doneList.roundTrip.equal true → nothing.
+- decision: Wells: works. ios.wells every chooser opened with a MIME accept, Browse 44 tall, file shown, the 12MP photo loaded → Task 5.4 pins it; branch B not taken.
+- decision: Locate…: as predicted. ios.missingMaster the "no file picker" toast → recorded.
+- decision: Android open: works. android.doneList.picks open picks carry `types` → Task 5.2 drops `types` on touch, as planned.
+- decision: Android save: works. android.doneList.saves fixture.label rewritten, no save pick → nothing.
+- decision: Desktop: works. desktop.files as Step 3 → the Task 5.5 comparison baseline.
+- decision: Sub-path: works. before-prod equals before; failed [] → nothing.
+- not measured (needs a real iPhone): iOS Safari's own file chooser (Files app vs Photos, what `accept` filters there), where its downloads land and how it names a repeat download, whether a second download right after the first is blocked, and the busy state of the Export rows while a build runs.
+- delta (Task 5.5, final, at 31e40622 = Phase 5 plus "Fix: Refuse an oversized file before reading it" and "Fix: An open menu shows above a toast on a phone"): `npm run build -- --base=/art-files/app/`, `npx vite preview --base=/art-files/app/ --port 5196 --strictPort`, `npm run dev -- --port 5194 --strictPort`; CDP 9352/9353. Runs: `node .agents/mockups/phone-files/probe.mjs http://localhost:5196/art-files/app/ .agents/mockups/phone-files final-prod` and the same on http://localhost:5194/ → final; `.agents/mockups/phone-files/done.mjs` (the whole done list: probe.mjs's harness lines 11–505, with every in-page `document.querySelector` taking the visible instance, because with two tabs the hidden tab's header, sidebar and pane come first; a menu row below a sideways screen is swiped into view by finger; Layers closes by a tap on its backdrop, since at 390 wide the open panel covers the header's Layers button) → done-prod, done-prod-2, done-prod-3; `toastmenu.mjs` → toastmenu-prod; `griptap.mjs` → printed. Runs taken earlier (labels final/try1–try5/toastmenu-fix) are discarded: another agent stopped the 5194 dev server mid-run and the tree held uncommitted edits. probe.mjs also carries another agent's `ios.oversized` scenario; it read "no movie.mov" (its fixture was deleted), so done.oversize stands in for it. All outputs gitignored.
+- evidence (probe, before → final; final-prod equals final on dev except random layer ids and lolev.master 9257 vs 9254 bytes):
+  - ios.makeLabel, ios.openMaster, ios.openMasterWrong, ios.openLabelWrong, ios.openCancel, ios.missingMaster, ios.doneList openMaster/openLabel/reopen: chooser accept ".master"/".label" → null (no accept on touch). Changed as intended (Task 5.2). Every result reading otherwise the same: Lolev opened, idbMasters 2; the same two refusal toasts with document and tabs unchanged; cancel leaves state equal; Locate… toast "Could not open master: this browser has no file picker. Use File → Open Master… first."
+  - ios.openCancel.again (new in 5.2): a second Open after the cancel opens the chooser. Not stuck.
+  - ios.doneList: saveLabel1 probe-ale.label 7470 B, rowAfter disabled; saveLabel2 a second probe-ale.label; saveMaster lolev.master; exportPdf probe-ale.pdf 304458 B; exportPsd probe-ale.psd 2978985 B; roundTrip.equal true (x 1.25, text "PROBE ALE", 18 layers) → same. saveLabel2.menu.toastWait 4044 ms → none: the ☰ opened straight after Save Master. Changed as intended (toast offset fix). The export states now still show their Saved toast when read (the wait no longer outlived it).
+  - ios.exportPair label.pdf 72586 + label-mask.pdf 72698, ios.wells (every chooser opened with its MIME accept, Browse 50x44, 12MP photo into Texture, mask refuses the JPEG) → same.
+  - android.doneList / android.cancel: open picks `types` [.master]/[.label] → `{}`. Changed as intended (5.2). Saves rewrite fixture.label 7470 → 7470 → 7474 B, no save pick for Save Label, PDF save pick probe-ale-two.pdf, downloads [] → same.
+  - desktop.fallbackAccept (new in 5.2; mouse, no picker): Open Label ".label", Open Master ".master" (coarse false). desktop.files: picks keep `types`; Save rewrites through the handle; Save As suggests fixture-ale.label; Save Master rewrites lolev.master (9257 B); PDF 309915 and PSD 2994500 B through save picks; toast "Saved fixture-ale.psd" with no buttons; dropped .label opens a new tab; dropped PNG lands in Texture (Browse 50x20); failed [] → same.
+  - pixel compare (Task 3.7 Step 4 script): before vs before-2 fresh 0, well 8 (noise floor); before-prod vs final-prod fresh 0, well 8. At the floor.
+- evidence (done list, prod build at /art-files/app/, by finger, pickers deleted, 390x844, one session; at c7565c90 → done-prod-c756, which reads the same as done-prod, done-prod-2 and done-prod-3 at 31e40622 for steps 1–11):
+  | step | reading | result |
+  |---|---|---|
+  | 1 open master | chooser accept null; master Lolev, 17 layers | worked |
+  | 2 select | Layers row → [name]; tap on the label at (48,197) → [description] | worked |
+  | 3 edit text | double-tap opened the in-place editor ("HOPS..."); typed; a tap off the label ended it; content "Probe description" | worked |
+  | 4 move + resize | drag: X 0.3983 → 1.059, Y 0.7949 → 1.2399; corner tick drag: Wrap width "" → 1.5593 | worked |
+  | 5 style | Size typed 9 → 11; Uppercase switch false → true | worked |
+  | 6 multi-select | long-press styleLine → menu Select, Rename, Hide, Lock, Bring Forward, Send Backward, Reset to Master, Remove; Select, tap abv, volume → 3 selected; backdrop tap closes Layers, selection kept, inspector header "3 layers"; X typed once 0.5 → styleLine, abv, volume all 0.5 | worked |
+  | 7 reorder | grip drag: description index 12 → 14 | worked |
+  | 8 undo + redo | header Undo → order as before the drag; Redo → as after | worked |
+  | 9 Save Label | download label.label 7538 B, PK zip | worked |
+  | 10 Save Master | Add Text Layer, review dialog, download lolev.master 9249 B, PK | worked |
+  | 11 export | label.pdf 280289 B %PDF (4.1s); label.psd 2961487 B 8BPS (4.1s); ☰ → File opened straight after each | worked |
+  | 12 round trip | reload ("Recover unsaved work?" → Discard), open the downloaded master and label: layers and order equal (18 with the master's added layer, which the label now shows as it should), description text, X/Y, Wrap width, Size 11, Uppercase, and the three X 0.5 equal | worked at c7565c90 (at 31e40622 the probe's first re-select of name after the reorder read nothing: the grip defect below) |
+- evidence (done list, repeated steps 1, 9, 11, 12, plus one edit of Name's X and text; at 31e40622, done-prod-2 and done-prod; neither touches a row after a grip drag):
+  | setup | 1 open master | 9 Save Label | 11 export | 12 round trip |
+  |---|---|---|---|---|
+  | 844x390, no picker | worked (accept null) | worked: probe-ale.label 7470 B | worked: probe-ale.pdf 303825 B %PDF, probe-ale.psd 2969637 B 8BPS; Export sat at y=405 below the 390 screen, the File menu scrolls (425 in 380, overflow auto) and a finger swipe brought it up | worked: no differences |
+  | 390x844, stub pickers | worked (open pick `{}`) | worked: save pick probe-ale.label (types .label), file 7470 B, no download | worked: probe-ale.pdf 303825 B, probe-ale.psd 2969637 B, both %PDF/8BPS | worked: no differences |
+- evidence (throughout): preview pane 695 tall with nothing open, 315 with the inspector open (bottom, 380 tall) at 390x844; 241 with the inspector at the right (390 tall) at 844x390. Page scroll width equals client width in every state (390/390, 844/844). Controls under 44px: only the Uppercase switch, 26x15 drawn with a 44px reach (::after), in the style and multi-select inspector states; nothing else in any state passed.
+- evidence (oversized file, controller's scenario, prod, 390x844, no picker): a 300 MiB oversize.label for Open Label → toast "Could not open label: Archive is too large: "oversize.label" exceeds the 128 MiB file or 256 MiB total limit."; a 300 MiB oversize.master for Open Master → "Could not open master: Archive is too large: "oversize.master" exceeds …"; layers, master, tabs and library unchanged both times.
+- evidence (toast and menu, toastmenu-prod): with a "Saved lolev.master" toast at [16,76,351|288,74] (390x844 | 320x568), ☰ opens and File (144,84) and Edit (144,128) hit their rows; File's submenu rows hit themselves, New Tab and Open Label… under the toast included (Save Master… is disabled right after a save and hits its plain row); a tap on Open Label… under the toast opened the chooser. With no menu, an error toast's 20x20 Close (46 reach) hits the toast button and dismisses it. Before the menu fix (measured at 48f2df1f): File and Edit hit the toaster and a tap on File closed the menu.
+- evidence (desktop toasts, 1280x800): bottom-centre, centred over the preview pane: centre x 618 = pane centre with a layer selected (inspector open, pane 256–980), 768 = pane centre with none (pane 256–1280). That is the 440 vs 590 left edge seen in the fix check. Desktop offsets are unchanged (toaster test: 24px/16px).
+- unexpected (fixed in c7565c90): at 31e40622, after a grip reorder in Layers the next finger tap on a row was ignored (Layers stayed open, nothing selected) and the tap after worked; it survived closing and reopening Layers between the drag and the tap; control without a drag selected and closed on the first tap. Prod build, 390x844, griptap.mjs. At c7565c90: the first tap after a grip drag selects name and closes Layers, with and without the backdrop close and reopen in between, and the control is the same; desktop 1280x800, a mouse drag by the name row reorders it (index 9 → 11) and selects nothing on release (selected [] before and after), and a plain click on another row then selects it.
+- unexpected (fixed in 31e40622): with the toast offset (e9c12812) a toast covered the ☰ menu's File and Edit rows; see toast and menu above.
+- known limits: at 320x568 a toast overlaps the in-place editor's toolbar by about 28px while it shows; Locate… in the missing-master dialog needs a file picker and shows its message instead; the art + mask pair is two downloads in a row, which a browser may prompt for; a download counts as a save although the app cannot know it finished; Safari may clear a site's storage after 7 days without a visit, which empties the master library and recovery copies (offline install would fix it; a non-goal).
+- release: binary-impacting (src/App.tsx, src/TabsShell.tsx, src/components/LayerList.tsx, src/components/ui/dropdown-menu.tsx, src/components/ui/sonner.tsx, src/files.ts, src/index.css, src/labelfile.ts, src/usePhoneLayout.ts); bullets under [Unreleased]: the Fixed bullet "Open Label and Open Master on a phone or tablet" (31e40622 extended it with the oversized-file refusal) and the "Label Lab fits a phone" Added bullet (notifications below the header's buttons; 31e40622 reworded it for the menu over a toast); no version bump. `node scripts/check-release.mjs feat/phone-touch-paths` passes.
+- not measured (needs a real phone), this phase:
+  - iOS Safari: the file chooser with no `accept` (does it list `.label` and `.master` from Files and iCloud Drive, and can they be picked); whether Open… opens the chooser at all (the input is clicked one `await` after the tap); where Safari puts each download, what it names it (does a `.label` gain `.zip`), how it names a repeat download, and whether it asks first; whether a download that starts after a long PDF or PSD build (outside the tap's user activation) is allowed; memory for a full-size PDF and PSD export, and whether a tab backgrounded mid-export is killed; the round trip from the Files app; a HEIC photo in Texture; a very large photo's memory; the master library after a reload, in a private tab (storage refused) and after seven days away; Locate… (expected: the no-file-picker message); the pair's second download.
+  - Android Chrome: whether the File System Access pickers are present on the test phone; whether `.label` and `.master` show in its open picker with no `types`; whether Save Label rewrites the opened file; the save picker's file names; a download after a long export build (user activation), and export memory.
+## 2026-11-12 multi-layer-edit
+- finding: [UX/med] src/App.tsx, src/components/LayerInspector.tsx — with several layers selected the inspector changed only the last-picked layer ("Editing Brand only (3 selected)"), while drag, nudge, reorder and Delete acted on all of them; user request 2026-11-12
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/multi-edit @ feat/multi-layer-edit, from origin/main 8f245105
+- delta: user chose "only shared controls" and "same value for all" for X/Y. src/model/multiEdit.ts holds the rule (sharedPatch): a patch reaches every selected layer that has the control it came from; kind settings reach same-kind layers; name and binding never fan out. App sends inspector changes, label-override resets and Layers-row power/lock through it as one patchLayers edit. In a multi-selection LayerInspector heads the sheet with the count, hides content, binding rows and template settings, shows the kind section only for a same-kind selection, and puts a mixed mark (isMixed) in the badge slot that sets the shown value on all. The sheet passes over page art while another layer is selected. Horizontal guide icons now match Vertical guide's arrows (user request, same session). A variant-source reset still clears one layer, because it rewrites the master.
+- evidence: tests/multi-edit.test.ts (13), four tests in tests/layerinspector-dom.test.tsx and one in tests/app-v3-dom.test.tsx were red before their code; the app test was also confirmed red with the fan-out disabled. Driven in the Vite dev build in Chrome: match mark, header lock on two layers, one undo step each. Not driven in the Tauri desktop app.
+- release: binary-impacting; bullets queued under Unreleased, no version bump.
+## 2026-11-12 quiet-layers
+- finding: [UX/med] src/components/LayerList.tsx, LayerInspector*.tsx — audit at the user's request: three look-alike 6px dots on a row (label change, variant change, invalid); a fill value counted as "changed"; a 24px reset slot beside every field; an always-on Changed filter; a 32px trash column empty on unselected rows and repeated on every selected one; eye in the list but power in the sheet for one setting; a right-click menu that repeated Lock and Remove and lacked Hide and reorder; right-click not selecting the row
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/quiet-layers @ feat/quiet-layers, stacked on feat/multi-layer-edit (#773)
+- delta: user's framing (2026-11-12): the app is for making labels, so "changed from the master" gets no standing UI. Chosen from mockups: "nothing at rest" and "eye only, full menu". LayerList drops the changed ring, the variant dot and the Changed filter; rows are name, lock-when-locked, eye; the trash column is gone. The row menu selects the row and lists Rename, Hide, Lock, Bring Forward, Send Backward, Reset to Master, Remove. LayerRow.changed became LayerRow.overridden (a label design override on a layer the master defines; not a fill value, not a label-only layer), which enables Reset to Master. The inspector header shows Eye/EyeOff and gains Remove. Badge draws an Undo2 reset that shows while its `group/reset` row is hovered or focused; BadgeSlot reserves width only beside a compact (FieldPair) input. Reverses the 2026-10-28 fixed-layer-control-columns choice with the user's agreement.
+- evidence: tests rewritten red-first in tests/layerlist-dom.test.tsx, tests/layerinspector-dom.test.tsx, tests/model-rows.test.ts and tests/app-v3-dom.test.tsx. Driven in the Vite dev build in Chrome at 1280x900: clean rows, lock-only-when-locked, the row menu on one line, right-click selecting the row, header eye/lock/trash, reset revealed on focus. Not driven in the Tauri desktop app.
+- release: binary-impacting; bullets queued under Unreleased, no version bump.
+
+## 2026-11-19 recovery-committed-art
+- finding: [race/high] src/recovery.ts:87-99 — two snapshots issued before the first settled could record the second label as recoverable with the wrong artwork: `heldArt` advertised a replacement before its transaction committed.
+- status: done
+- attempts: 1/3
+- observed-at: e8955e98
+- attempted-in: main working tree based on e8955e98 (audited checkout)
+- delta: The existing FIFO now owns art comparison, packing, write acknowledgement and invalidation on drop. Only successfully committed art is reused. No IndexedDB schema, archived bytes, save/export behavior or UI changes. `docs/state-machines.md` maps 39 related workflow groups to owners, transition guards and test suites.
+- evidence: Regression red before the fix: newest label restored `art.png` bytes [1,2,3] instead of `replacement.png` bytes [4,5] after the preceding store write was refused. Fixed tree: 52/52 tests in `recovery`, `recovery-open-dom`, `recovery-dialog-dom`, `close-review-sweep-dom`; `npm run build` and `node scripts/check-release.mjs e8955e98` passed. Map's Markdown destinations and table test names resolve.
+- evidence: Production web build in Orca's browser, isolated origin: loaded 32x32.png, replaced it with 64x64.png, named the label “Recovery proof”, reloaded, chose Restore, observed the unsaved named tab and 64x64.png in its texture well. Failed storage write was injected in the regression test, not in the browser. Native desktop not exercised.
+- release: binary-impacting; recovery correction queued under Unreleased, no version bump. Recommend including promptly in a patch because it prevents recovering mismatched artwork.
+
+## 2026-11-23 add-layer-to-label
+- finding: [data-loss/high] src/App.tsx onAddLayer — Add layer wrote the new layer into master.layers, but ⌘S writes only the .label. Reopening resolved the label against the on-disk master: "Label overrides unknown layer "text-8fb192"; skipped." and "1 value benched". User report, compass-jellyfish.label.
+- status: done
+- attempts: 1/3
+- observed-at: 90eed8e4
+- attempted-in: .agents/worktrees/layer-issues @ energee/layer-issues
+- delta: new editLayers.addLabelLayer puts the default layer in label.overrides (a label-only layer, #264). onAddLayer uses it on the base version; a switched-to variant still gets addLayer. Tests that used Add layer as their "master edit" now delete the Volume master layer instead.
+- evidence: red: tests/model-edit.test.ts addLabelLayer ("addLabelLayer is not a function"). green: that, plus app-v3-dom "Add layer is a label edit that the label save keeps". tsc and lint clean. All UI suites pass when run alone; under full parallel load they time out at random. generate-cli and golden-diff fail only because this worktree lacks node_modules/.bin/tsx.
+- open: Save Master review skips label-only layers (masterChanges `if (!l) continue`), so an added layer can't be promoted to the master. Layer copy/paste between files doesn't exist yet (plan pending).
+- release: binary-impacting; Fixed bullet queued under Unreleased, no version bump.
+## 2026-12-10 quiet-canvas
+- finding: [UX/med] src/components/Rulers.tsx guideLine, src/components/PreviewCompare.tsx divider grip — margin and centre guides crossed the grey pasteboard around the label; the white-ink divider's 6px grip was nearly invisible at split 0 (plan docs/plans/ux-round-2026-12-10.md, Tasks 2 and 3, branch docs/ux-round-2026-12-10)
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/ux-quiet-canvas @ ux/quiet-canvas, from origin/main 90eed8e4 (PR #832)
+- delta: guideLine takes span "page" | "pane"; margin and centre lines end at the bleed page (xOf(0)..xOf(PAGE.w), yOf(0)..yOf(PAGE.h)); manual and dragged guides keep the pane run. Divider grip is an h-10 w-3 pill with lucide ChevronsLeftRight; the separator has title "White ink comparison" (existing string, no new locale key).
+- evidence: new cases in tests/rulers-dom.test.tsx and tests/preview-pointercancel-dom.test.tsx red before the code, green after. npm test 2548/2548, tsc, lint, knip, check-release origin/main clean at the commit. Driven in the Vite dev build in Chrome at 1440x900: locked guides span the 900x568 page rect exactly; grip renders 9.75x32.5 px at the label's left edge. CI audit job fails on new RustSec advisories in an unchanged Cargo.lock (inherited; sibling branches fail the same). Not driven in the Tauri desktop app.
+- delta (follow-up, coordinator review of the screenshot): the grip was pale on a white label (bg-foreground follows the dark app theme) and the dashed centre guide crossed it. Grip is now a fixed bg-neutral-900 pill with a white border and glyph, h-10 w-4, icon size-3. A guide crossing it was then cut out (Rulers measured the grip and clipped the guides with a hole), but the coordinator dropped that: once the pill is solid dark a guide crossing it doesn't matter, and the hole cost a DOM measure, a required split prop, a re-measure per split change and a clip path. Rulers is back to the commit-2 shape. The sheet's zoom layer is transformed, so a z-index can't lift the grip above the Rulers overlay; drawing the margin and centre guides inside the sheet is the alternative if it ever matters.
+- evidence (follow-up): the tightened grip-class case in tests/preview-pointercancel-dom.test.tsx red first, green after. Chrome 1440x900: grip reads on the white label and on inverted (black) art. After dropping the cut-out: rulers-dom + preview-* green, tsc, lint, knip, check-release clean.
+- release: binary-impacting; one bullet queued under Unreleased › Changed, no version bump. Cosmetic only: hold for a batch.
+
+## 2026-12-12 quit-export-777-765
+- finding: [data-loss/med] #777 src/TabsShell.tsx readyToExit — the unsaved sweep ran once before the export wait, so an edit made during the wait was closed without a Save prompt. [race/low] #765 — exit read exports from tab meta, so closing the exporting tab let a held quit go on mid-write.
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/fix-quit-export @ fix/quit-export-777-765, from origin/main d76891ef
+- delta: new src/exportsRunning.ts holds the app-wide running count and failure count; useExport counts each run in and out (try/finally), and TabsShell reads it for anyExporting, the close handler and exportsFinished. Tab meta loses exporting and exportFailures. readyToExit sweeps, returns at once when no export runs, otherwise waits and sweeps again; it commits a focused field's draft first, so a draft typed during the wait counts. The issue's "repeat while anything is unsaved" loop was not used: it re-prompted forever after Discard All (issue comment). Decision taken: Discard All before a wait asks once more after it; a second Discard All quits.
+- evidence: the #777 and #765 cases in tests/tabs-exit-export-dom.test.tsx were red on main (destroyed 1, expected 0) and green after; draft-during-wait case in tests/tabs-close-draft-dom.test.tsx red then green; new Discard All + wait case in tests/close-review-sweep-dom.test.tsx; use-export-dom failure-count case moved to the module, plus a case that an unmounted editor's export stays counted. 9 related files, tsc, lint, knip 6.38.0, check-release (exit 0) clean; CI green on the first push. Not driven in the Tauri app.
+- release: binary-impacting; Fixed bullet queued under Unreleased, no version bump.
+## 2026-12-12 perf-3d-reentry-733-735
+- finding: [perf/low] #733 src/components/CanView.tsx — each 2D to 3D entry rebuilt the label textures from scratch: `lastTextures` was a per-mount ref, and App mounts CanView only outside 2D view. #735 src/logo.ts — parseLogo cache unbounded
+- status: done
+- attempts: 1/3
+- observed-at: d76891ef
+- attempted-in: .agents/worktrees/perf-3d-svg @ perf/3d-svg-733-735
+- delta: #733 safe part: a module-level one-slot `lastBuilt` (inputs + LabelTextures) in CanView. A re-entry with the same `source`, `layers` and `bleedIn` objects applies the cached textures at once: no 150ms debounce, plan, plate draw, mask readback or worker pass. Cost: one label's art and mask canvases plus mask pixels stay held while in 2D view. #735: no code; #762 already bounded it (32 SVGs x 4 sizes, `src/lib/lru.ts`).
+- open: #733 GPU side remains: each entry still creates a WebGL context, links the programs and uploads the textures, geometry and environment again. Only a kept-alive renderer removes that, which delays #125's `forceContextLoss` and needs CanScene to re-attach to a new container; not attempted.
+- evidence: tests/canview-reentry-dom.test.tsx red first (drawPlates 2 calls across two entries), green after (1). CanView/CanScene/logo suites green, tsc, lint, knip@6.38.0 clean.
+- release: binary-impacting; one Changed bullet queued under Unreleased, no version bump. Hold for a batch.
+## 2026-12-12 tab-switch-724
+- finding: [perf/med] src/useRenderSource.ts, src/tabs.ts — #762 kept only the last tab shown (TabsState.previous); any other hidden tab decoded again and showed "rendering label…" on activation, and even the kept tab re-ran assembly (font load + plan) on return (#724)
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/perf-tab-switch-724 @ perf/tab-switch-724, from origin/main d76891ef
+- delta: TabsState.previous became `recent` (hidden tabs shown most recently, newest first, capped at KEPT_SOURCES = 2; closeTab drops the closed and the incoming id). useRenderSource records the asset inputs a committed generation came from and skips assembly when a held tab comes forward with the same inputs. The hidden-tab canvasRender null gate in App.tsx (ends in-place edit sessions) is unchanged.
+- evidence: red first: tabs.test.ts "recent holds the last two hidden tabs shown" and "closing a tab frees its recent slot"; render-source-dom "a kept tab coming back with unchanged inputs doesn't assemble again" (loadLabelFaces 2 calls, expected 1). Green after, plus the guard "inputs changed while hidden assembles at once". tsc, eslint on touched files clean; render-source, tabs*, tabsshell-drop, tabstrip-a11y, app-v3, preview-pointercancel: 14 files, 117 tests. Full suite not run. Not driven in the app; no memory figures measured.
+- release: binary-impacting; Changed bullet queued under Unreleased, no version bump.
+## 2026-12-16 layer-dot-oval
+- finding: [visual/low] src/components/LayerList.tsx:345 — the invalid-row dot was `size-1.5`, which on the 13px root is 4.875 CSS px = 9.75 device px at 2x, so each axis snapped to 9 or 10 device px on its own and the dot drew as an oval
+- status: done
+- attempts: 1/3
+- observed-at: 2439fce3
+- attempted-in: .agents/worktrees/hamlet @ energee/fix-dot-indicator-symmetry
+- delta: `size-1.5` → `size-[5px]` (same visual size, a whole number of device px at 1x and 2x). User's screenshot: 9 wide x 10 tall. Chrome at 2x before: 9x9 unshifted, 9x10 with the row shifted 0.125px. After: 10x10 at four sub-pixel phases on both axes (0, 0.125, 0.25, 0.375px).
+- evidence: tests/layerlist-dom.test.tsx and tests/app-ux-commands-dom.test.tsx green, tsc, lint, check-release against origin/main clean. Captured in Chrome only; not re-measured in the Tauri app's WebKit.
+- open: 5px is whole at 1x and 2x only; at 125% or 150% scaling it is 6.25 or 7.5 device px and can snap unevenly again (4px is whole at every quarter step, about a fifth smaller; user's call). The `size-3` spinners (App.tsx, DesktopUpdater.tsx, CanView.tsx) are also 9.75px; left alone, a spinning ring hides it.
+- release: binary-impacting; Fixed bullet queued under Unreleased, no version bump.
+## 2026-12-12 render-export
+- finding: [feature] src/render/plates.ts renderLabelPlates, build:render (vite.render.config.ts) — the site (lolev.beer) renders a beer's label texture, metallic map, beer image and menu sprite from a .label with no PDF; it needs Label Lab's plate drawing as one browser bundle (PR #850, site plan docs/superpowers/plans/2026-12-12-label-render.md)
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/render-export @ feat/render-export, from origin/main 2439fce3
+- delta: fontCatalog.ts holds the font ids, face weights and CSS names free of fonts.ts's ?url imports. render/plates.ts draws the art and white-ink mask plates from a .label against a chosen .master (v3 only; v1/v2 labels and v3 labels with legacy collab folders are refused with "Open and save this label in Label Lab first"). The mask plate is always drawn: with no mask art it floods white ink and knocks metallic elements back out, as Label Lab prints. build:render writes dist-render/label-render.js (122 KB, 37 KB gz) and copies label-render.d.ts beside it; tests/render-bundle.test.ts type-checks the .d.ts against plates.ts.
+- evidence: tests/render-plates.test.ts "with no mask art floods the mask plate…" red on 9a4f6b4c (mask null), green after. npm test 2599/2599, tsc, lint, knip@6.38.0, check-release origin/main clean. Site parity run (headless Chromium, Amethyst label vs the PDF route): base 0.47% px >8, metalness 0.06%. Not driven in the Tauri app (no app change).
+- release: binary-impacting; Unreleased bullet "No visible change to labels…" queued, no version bump.
+
+### Editor and output bug audit — fixed on fix/editor-output-audit
+- scope: file opens and saves, master promotions, editor selection and focus, validation, raster tints, PSD spacing and headless image handling. Kept main's export shutdown behavior (#845). Low-impact findings filed separately as #847, #848 and #849.
+- evidence: reconciled against 2439fce32f. Build, lint and release metadata passed. Targeted Vitest: 892 of 893 passed across 43 files, including serial reruns after timeouts. #767 still failed in isolation (`mine.png` plus an unnamed decode). Orca: Escape restored zoom from 175 to 100; Settings retained focus through a PSD resolution edit. No native desktop run.
+- release: binary-impacting; Fixed bullets queued under Unreleased, no version bump.
+
+## 2026-12-16 open-master-art-767
+- finding: #767 counted unrelated preview bitmap decodes as file opens. The regression now waits for the dropped texture and master switch, then checks the saved master ID, original filename and bytes.
+- evidence: fix/editor-output-audit — focused Vitest run with `--repeats=15` passed, all 103 save-races-dom tests passed, scoped ESLint and `tsc --noEmit` clean.
+- release: tests only; no binary change.
+
+## 2026-12-16 zxing-852
+- finding: #852's ZXing reader now takes its local WASM as an ArrayBuffer, not a Node Buffer. Read the file as a Blob and pass its exact bytes.
+- evidence: integrate/deps-852 — `tsc --noEmit`, lint and all five qr-print-decode tests passed with zxing-wasm 3.1.9.
+- release: runtime dependencies changed; Changed bullet queued under Unreleased, no version bump.
+
+## 2026-12-17 own-icons
+- finding: user asked which icons would look made for the app. Every icon was Lucide at its default stroke 2 (55 glyphs, 27 files) plus one inlined horns glyph at 1.5; generic glyphs stood in for print concepts (Droplet for white ink, Scan for the mask row, Wallpaper for the background row, bare 1 / 4 for cans shown), and LayerList and LayerInspector each kept their own kind-to-icon map.
+- status: implemented on energee/icons, uncommitted; user is reviewing in the dev server.
+- delta: user chose, from rendered mockups: stroke 1.5 everywhere; white ink = outlined sheet over a solid plate; mask = solid plate with a glint knocked out ("something that communicates metallic"); background = hatched sheet; can and four-pack glyphs. New src/components/icons.tsx holds the six glyphs (the horns moved in from MetallicToggle), KIND_ICONS and layerIcon(layer), now the one map for the Layers rows, the inspector header and the Add layer menu, so the inspector header shows the mask and background glyphs too. index.css sets `.lucide { stroke-width: 1.5 }`. The cans buttons take their name from aria-label (existing "One can" / "Four-pack" strings, no new locale key). Guide sentence in preview.mdx updated; its screenshots still show the old icons.
+- evidence: @ 9faee8ed + working tree. tests/icons.test.tsx written first and failed on the missing module, then 8 pass. Full suite `npm test -- --maxWorkers=2`: 231 files, 2635 tests pass. `npx tsc --noEmit`, `npm run lint`, `npm run build` pass; `npx knip@6.38.0` printed no findings; `node scripts/check-release.mjs origin/main` passes. Live check in Chrome (dev server, dark theme, desktop width, 2x display): all 30 mounted 24-grid icons compute stroke-width 1.5px; the Metallic mask and Background rows, the white ink toggle and the cans buttons draw the new glyphs; the cans group is 18.25px tall, the same as the View mode group. Not checked: light theme in the app, a 1x display (row icons are 13px, so a 1.5 stroke is about 0.8px there), phone width, the desktop build.
+- delta (follow-up, same session): user asked "make DIscard / Restore Icons" after seeing the recovery bar, then "restore is confusting" (Lucide History), then, shown four alternatives, "idk green seems more appropriate" and "i dont like any icons". Result in TabsShell.tsx: Discard is an icon button (Lucide Trash2, size="icon", aria-label and title from the existing "Discard" string); Restore keeps its word and takes the success colour in the soft-fill pattern (bg-success-soft text-success-text), set by className because it is the only green button. The close dialog's Cancel / Discard / Save keeps its text. Discard on the bar still drops the snapshots with no confirmation. Guide sentence in workspace.mdx updated.
+- evidence (follow-up): tests/recovery-dialog-dom.test.tsx changed first each time (red, then 11 pass); recovery-open suite passes. Seen in the user's Orca browser tab at 1x, dark theme: 26px soft-red trash button and a soft-green Restore (text rgb(52, 211, 153) on success at 14%). Light theme not looked at.
+- delta (merge of main at 29d4b266, #855): conflicts in LayerInspector, LayerList and TextEditor resolved by hand. #855 removed the kind icon from the inspector header, so the inspector no longer uses layerIcon; the Layers rows and the Add layer menu do. LayerList keeps main's LockOpen and row hover; TextEditor keeps main's useCallback with the WhiteInk glyph in place of Droplet.
+- release: binary-impacting; Changed bullet queued under Unreleased, no version bump. Cosmetic only, so no release recommended on its own.
+## 2026-12-16 in-place-soft-wrap
+- finding: [ux/med] src/components/InPlaceRichField.tsx:30 — editing a single paragraph with a wrap width forced every line and run onto a single row.
+- status: done
+- attempts: 1/3
+- delta: the 2D editor inherits wrapping and justification through styled runs, preserves the outline and places the caret at the opening pointer. Soft wraps do not add stored paragraph breaks.
+- evidence: energee/edit-label-text-in — 136 tests across seven focused preview, gesture and app suites passed (happy-dom logged localhost:3000 connection refusals). Scoped ESLint, npm run build and check-release origin/main passed. Orca: one warning paragraph across 13 rows in Label, Mask and Compare, caret on the clicked row, 13 columns after rotation, Enter produced a second paragraph.
+- release: binary-impacting; Fixed bullet queued under Unreleased, no version bump.
+
+## 2026-12-16 single-rich-editor
+- finding: [ux/med] src/App.tsx:2437 — the inspector repeated the rich text box even while editing the same layer on the sheet.
+- status: done
+- attempts: 1/3
+- delta: the type icon opens the sheet editor in 2D; Tab advances through layers. The inspector keeps specialized inputs and provides an alternative for 3D, hidden or clipped text and unavailable previews.
+- evidence: energee/edit-label-text-in — 397 tests across 20 targeted suites passed. Scoped ESLint, npm run build and check-release origin/main passed. Orca: edited an empty Name, tabbed to Description, checked the Warning in Label, Mask and Compare, inspector content in Rendered and Can, ABV and Style inputs, and focused fallback at 250% zoom.
+- release: binary-impacting; Changed bullet queued under Unreleased, no version bump.
+
+## 2026-12-16 text-formatting-toolbar
+- finding: [a11y/med] src/components/TextEditor.tsx:493 — active formatting looked like hover; a formatting click could also select the layer underneath or deselect the current layer.
+- status: done
+- attempts: 1/3
+- delta: distinct pressed colors and larger formatting icons, initial caret inside the line, measured placement anchored to the sheet, and toolbar presses isolated from canvas selection.
+- evidence: energee/edit-label-text-in — 432 tests across 12 focused suites before the final color adjustment. Orca: all four toggles active together, focus and selection retained, toolbar centered across a viewport resize. After changing the pressed fill to neutral, scoped ESLint, npm run build and check-release origin/main passed; Orca confirmed Bold and Uppercase retained their neutral fill and inset outline, distinct from hover.
+- release: binary-impacting; Fixed bullet queued under Unreleased, no version bump.
+
+## 2026-12-16 floating-inspector
+
+- finding: selecting a layer on desktop displaced the artwork and moved controls away from the selection.
+- status: done
+- attempts: 1
+- delta: floating layer-specific tools, expandable properties and actions, drag and keyboard placement, and automatic placement beside the selection when an expanded panel cannot fit above or below. Inline edits and canvas gestures hide the bar; phone sheets keep their layouts and drafts.
+- evidence: energee/edit-label-text-in — 508 tests passed in 33 focused suites, scoped ESLint passed, npm run build passed with the existing chunk-size advisory, and node scripts/check-release.mjs origin/main passed. Orca: the 900 × 567.77 px preview stayed fixed across selection, the warning's properties moved left of its text, dragging and Enter reset worked, and the inspector yielded to inline editing in Label, Mask and Compare. Verified Rendered/Can fallback fields and portrait/landscape phone sheets. Refreshed the workspace screenshot from the running editor.
+- release: binary-impacting; Changed bullet queued under Unreleased, no version bump.
+
+## 2026-12-17 inspector-flow
+
+- finding: Common formatting took extra clicks, changing layers lost the open settings, and a fast property reset could share the original edit's undo step.
+- status: done
+- attempts: 1/3
+- delta: Click selected text or press Enter on the canvas to edit. Keep the active properties section across layer changes, expose alignment, fit and QR style directly, and keep the tabs next to the toolbar. Re-anchor on pane resize and keep resets independently undoable.
+- evidence: energee/edit-label-text-in — 577 tests passed in 45 focused suites, scoped ESLint passed, npm run build passed with the existing chunk-size advisory and node scripts/check-release.mjs origin/main passed. Orca: exercised Label, Mask, split comparison, Rendered/Can fields, drag vs. edit, reset and undo, light and dark sections, narrow desktop and both phone layouts. Verified canvas selection, in-place editing, Escape and properties in an isolated macOS Tauri development build. Updated the guide screenshot from the running app.
+- release: binary-impacting; updated Unreleased notes, no version bump.
+
+## 2026-12-17 direct-inspector-controls
+
+- finding: The floating inspector still required nested clicks for frequent adjustments and duplicated number and matching placeholder fields. Identifying a layer on the sheet required selecting it.
+- status: done
+- attempts: 1/3
+- delta: Direct typography, position, ink and plate controls; first-click size replacement and hover resets. Preserve the selection through inline font changes and switch text layers without leaving edit mode. Edit numbers on the sheet, keep custom hints independent of linked names, and highlight between list and sheet without changing selection. Updated the operator guide and workspace image.
+- evidence: energee/edit-label-text-in — 997 tests passed in 62 focused suites, scoped ESLint passed, npm run build passed with the existing chunk-size advisory, and node scripts/check-release.mjs origin/main passed. Orca: verified both hover directions with and without a selection, lock, drag, resets, ink panels, font selection, multiline text, linked rename and custom ABV hint, decimal stepping, invalid values, Tab, Label/Mask/split editing, Rendered/Can fallback and both phone layouts. Verified opening the ABV editor from the keyboard in the isolated macOS Tauri build. Guide screenshot served as image/webp.
+- release: binary-impacting; updated Unreleased notes, no version bump.
+
+## 2026-12-17 continuous-selection-frame
+
+- finding: Hover cleared on mouse-down before the click selected the layer, leaving a visible gap. The two outlines differed in color and geometry and the grips used fixed offsets.
+- status: done
+- attempts: 1/3
+- delta: Keep a single neutral outline through the press, center the corner and edge grips, keep grip size constant under zoom and hide resize targets while typing or locked. Updated the operator guide and screenshot.
+- evidence: energee/edit-label-text-in — 416 tests passed in 21 focused suites, scoped ESLint passed, npm run build passed with the existing chunk-size advisory and node scripts/check-release.mjs origin/main passed. Orca: compared hover, held press and selected bounds on light stock and dark art, checked row-to-canvas selection, typing and locked states, measured all eight handle centers at 100% and 150%, resized at 150% and canceled with Escape.
+- release: binary-impacting; updated Unreleased notes, no version bump.
+
+## 2026-12-17 stroke-swatch
+
+- finding: The fill hid part of the floating stroke swatch, which showed the same weight for every width.
+- status: done
+- attempts: 1/3
+- delta: Show the whole outline next to fill. A heavier stroke grows inward without closing the center. A slash marks off; hover and the accessible description report the width in the selected unit.
+- evidence: energee/edit-label-text-in — 234 tests passed in 6 focused suites, scoped ESLint and npm run build passed (existing chunk advisory), and node scripts/check-release.mjs origin/main passed. Orca: compared thin, default, maximum and off states, black, white and colored ink, matched the width readout to the picker, and checked the refreshed operator screenshot served as image/webp.
+- release: binary-impacting; updated Unreleased notes, no version bump.
+
+## 2026-12-17 compact-colour-picker
+
+- finding: The fixed-width palette overflowed the floating popup by 5 px, clipping the slider handles and creating a scrollbar. The stroke and fill shapes were hard to distinguish.
+- status: done
+- attempts: 1/3
+- delta: Pair a solid fill circle with a variable-width stroke ring. Fit the palette to the panel with clearance for both handles, retaining vertical scrolling only when the available height cannot hold the controls.
+- evidence: energee/edit-label-text-in — 234 tests passed in 6 focused suites, scoped ESLint and npm run build passed (existing chunk advisory), node scripts/check-release.mjs origin/main passed. Orca: zero horizontal and vertical overflow in Stroke at 1500×900 and 1080×560, including off at 1080×560, and Fill at 1080×560. Visually checked both slider extremes and the updated guide image.
+- release: binary-impacting; updated Unreleased notes, no version bump.
+
+## 2026-12-17 save-from-floating-fill
+
+- finding: PR #855 CI found two keyboard save tests looking for the hex input before opening Fill.
+- status: done
+- attempts: 1/3
+- delta: Open the toolbar picker in both save flows. Keep the assertions for short hex expansion and preservation of a preceding Style edit.
+- evidence: energee/edit-label-text-in — 116 tests passed across save-races and colorfield, scoped ESLint and Knip 6.38.0 passed.
+- release: tests only; no additional release note.
+
+## 2026-12-17 in-place-choice-stroke
+- finding: [UX/med] src/components/InPlacePlainField.tsx:80 — editing Style replaced the outlined canvas text with a fill-only input.
+- status: done
+- attempts: 2/3
+- delta: plain and rich editors share the canvas stroke width and colour rules. The input leaves room for the outline at both ends. The suffix inherits it, not the validation message.
+- evidence: energee/edit-label-text-in — 47 preview tests passed and all 35 app-v3 DOM tests passed on rerun after concurrent inspector edits. Scoped ESLint, npm run build (chunk-size advisory) and check-release origin/main passed. Orca production preview: selected Style from Layers and on the sheet, typed and reopened it, checked black, custom blue and disabled strokes, ABV with suffix and validation, and rich Name.
+- release: binary-impacting; Fixed bullet queued under Unreleased, no version bump.
+
+## 2026-12-17 inspector-keyboard-formatting
+- finding: [a11y/med] src/components/TextEditor.tsx — formatting a word with the keyboard moved focus from the toolbar button to the text field.
+- status: done
+- attempts: 2/3
+- delta: update the live range when wrapping a word. Chromium moved focus into the field on replacing the range. Assert focus stays on Bold before leaving the inspector row and when toggling one word twice.
+- evidence: energee/edit-label-text-in — isolated outline and keyboard fixes against 9faee8ed4c: 103 tests passed across 8 suites, scoped ESLint and npm run build passed (existing chunk-size advisory). Orca production preview: Style retained its outline while typing and after Enter, Shift+Tab to Bold, toggle a selected word twice and leave the toolbar. Release check against origin/main passed in the shared worktree.
+- release: binary-impacting; queued an Unreleased fix, no version bump.
+
+## 2026-12-17 keep-plain-inspector
+- finding: [UX/med] src/App.tsx:2323 — clicking selected Style replaced the floating tools and suggestion picker with a bare input.
+- status: done
+- attempts: 1/3
+- delta: only a rich text edit replaces the floating inspector with its own toolbar. Single-line fields keep the inspector available. The canvas font and size controls restore the selection without taking keyboard focus away from the inspector's own formatting buttons.
+- evidence: energee/edit-label-text-in with floating inspector — 233 tests passed across 11 focused suites, including the previously failing test and the new word-selection case. Scoped ESLint, npm run build and check-release origin/main passed. Orca production preview verified empty and filled Style, second click, typing, clearing, filtering and choosing suggestions by mouse and keyboard, switching to ABV and rich Name, whole-line formatting and recovering the on-label selection from font size. Existing happy-dom localhost:3000 warnings and Vite chunk-size advisory.
+- release: binary-impacting; queued the floating controls note under Unreleased, no version bump.
+
+## 2026-12-17 centered-stroke-preview
+- finding: [KISS/low] src/components/ColorField.tsx — toolbar stroke preview looked uneven while changing width.
+- status: done
+- attempts: 1/3
+- delta: draw both circles around the same SVG origin.
+- evidence: energee/edit-label-text-in — 29 focused tests, npm run build and check-release origin/main passed. Orca barcode screenshots and matching circle centers at 53, 35 and 1 px.
+- release: binary-impacting; queued an Unreleased fix, no version bump.
+
+## 2026-12-17 simplify-ink-picker
+- finding: [KISS/low] src/components/ColorField.tsx — print settings separated colour entry from the palette.
+- status: done
+- attempts: 1/3
+- delta: put the palette and separate hue rail first, group the preview with colour entry and eyedropper, and keep print settings below saved colours.
+- evidence: energee/edit-label-text-in — 32 tests passed across colorfield, field-input, inspector-rerender and undo-popup DOM suites. Scoped ESLint, tsc --noEmit and check-release origin/main passed. Inspected fill and stroke screenshots in Orca.
+- release: binary-impacting; updated Unreleased, no version bump.
+
+## 2026-12-17 layer-actions-no-reset
+- finding: [KISS/low] src/components/LayerInspector.tsx — visibility and lock overrides inserted reset arrows in Layer actions.
+- status: done
+- attempts: 1/3
+- delta: removed both reset arrows while preserving mixed-selection controls.
+- evidence: energee/edit-label-text-in — 104 inspector DOM tests and release metadata passed. Verified hidden and locked state visually in isolated Orca inspector. App suites and build blocked by unrelated missing manual guide bindings in App.tsx.
+- release: binary-impacting; queued Unreleased change without version bump.
+
+## 2026-12-17 position-guide-anchors
+- finding: [KISS/medium] src/components/LayerInspectorSections.tsx — guide controls did not separate the reference line from the layer edge, or support custom guides.
+- status: done
+- attempts: 2/3
+- delta: anchor visually in Position, preview each alignment, keep offsets editable and save custom lines with the layers using them. Give each guide action a separate undo step.
+- evidence: energee/edit-label-text-in — 713 tests in 30 focused files, scoped ESLint, npm run build and check-release origin/main passed. In Orca at 1550×980 and 390×844 checked Style, custom guide recovery, preview, Escape, arrow and Shift nudges, offset reset, detach, rotation, binding menu, guide movement, deletion and undo.
+- release: binary-impacting; queued Unreleased change without version bump.
+
+## 2026-12-17 guide-alignment-buttons
+- finding: [KISS/medium] src/components/GuidePicker.tsx — the alignment popover and instructions obscured the label.
+- status: done
+- attempts: 1/3
+- delta: show just three alignment icons on the active line. Keep preview, keyboard selection and All guides for coincident or offscreen lines.
+- evidence: energee/edit-label-text-in — 94 tests across rulers, gesture boxes, app and i18n passed, including touch selection. Scoped ESLint, check-release origin/main and isolated Vite build passed. Orca at 1550×980 and 390×844: preview, Escape, keyboard selection, All guides and both axes applied to Style. npm run build was blocked by unrelated TS2353 in tests/printer-profile-ui-dom.test.tsx:31.
+- release: binary-impacting; revised the Position bullet under Unreleased, no version bump.
+
+## 2026-12-17 guide-hover-defaults
+- finding: [UX/medium] src/components/GuidePicker.tsx — a second pointer move was required even for the obvious edge.
+- status: done
+- attempts: 1/3
+- delta: immediately preview the matching alignment under the pointer. Custom lines use the closest trim edge or centre. Keyboard activation focuses the suggestion.
+- evidence: energee/edit-label-text-in — 88 tests in rulers, rulers DOM, gesture boxes and app v3 passed; scoped ESLint, tsc --noEmit, isolated Vite build and check-release origin/main passed. Orca verified all six cursor targets, bottom and left commits, hover exit, custom bottom and left suggestions, alternate selection, keyboard focus and Escape.
+- release: binary-impacting; updated the existing Position note under Unreleased without a version bump.
+
+## 2026-12-17 named-layer-properties
+- finding: [UX/medium] src/components/LayerInspector.tsx — layer actions and settings used separate unlabeled icons, while unrelated content competed with Position.
+- status: done
+- attempts: 2/3
+- delta: the sliders button names the selection and opens settings and layer actions together. Position keeps just placement controls, with explicit edits returning to the content field.
+- evidence: energee/edit-label-text-in — 355 tests across 15 inspector/editor suites passed after correcting the reset-and-remove test to reopen properties following Escape (36 app-v3 tests rerun). Scoped ESLint, tsc --noEmit, isolated Vite build and check-release origin/main passed. Orca at 1550×980 and 390×844 verified Style, Position, switching to Name, page art, phone controls, guide picking and Escape.
+- release: binary-impacting; updated the Unreleased inspector note without a version bump.
+
+## 2026-12-17 cmyk-controls-and-export
+- finding: [UX/med] src/components/ColorField.tsx — CMYK entry required typed syntax and full PDF conversion required a separate tool.
+- status: done
+- attempts: 1/3
+- delta: edit four ink channels in the picker and choose CMYK for PDF exports in File → Export or Settings → Output. Original stays the default.
+- evidence: energee/edit-label-text-in — 496 focused tests passed across 40 suites. After narrowing PDF stream types, reran 76 tests across six PDF/export suites including Ghostscript separations. Scoped ESLint, npm run build (chunk size advisory) and check-release origin/main passed. Orca verified the fill picker, decimal channel editing and the Export toggle persisting in Settings across a reload.
+- release: binary-impacting; queued the picker and PDF colour choice under Unreleased, no version bump.
+
+## 2026-12-17 printer-icc-output
+- finding: [UX/med] src/pdf/build.ts — CMYK conversion could not target a printer-supplied output profile.
+- status: done
+- attempts: 1/3
+- delta: optional local CMYK output profiles for print/art PDFs, sRGB conversion and exact profile embedding. No PDF/X declaration. Separate masks and explicit CMYK recipes keep their existing encoding.
+- evidence: energee/edit-label-text-in — 355 tests across 29 suites including Ghostscript conversion reference, separations, PDF streams and storage. After correcting the UI test picker type, all 10 UI tests and scoped ESLint passed again. Production build passed (Vite HTTP module externalization and chunk-size advisories), release metadata against origin/main passed, npm production audit found zero vulnerabilities. Orca production preview imported Ghostscript default_cmyk.icc, rejected the RGB monitor profile without replacing it, retained the selection across reload and removed it. No press proof or PDF/X certification.
+- release: binary-impacting; added Unreleased printer-profile note, no version bump.
+
+## 2026-12-17 printer-icc-soft-proof
+- finding: [UX/med] src/canvas/draw.ts — the editor showed only unprofiled colours after choosing a printer ICC profile.
+- status: done
+- attempts: 1/3
+- delta: per-tab Proof colors compares the original with printer inks mapped to sRGB across artwork views and in-place text. The mask and export inputs remain independent.
+- evidence: energee/edit-label-text-in — 311 tests across 31 suites passed including ICC, canvas, profile races, in-place text and PDF separations. Scoped ESLint, npm run build and check-release origin/main passed. Orca production preview with Ghostscript default_cmyk.icc: green (0,255,0) mapped to (106,189,69), blue (0,0,255) to (58,83,164), mask samples unchanged, originals restored on toggle and profile removal. Inspected Rendered and Can with proof enabled. Screen simulation only, not press verification.
+- release: binary-impacting; added Proof colors under Unreleased, no version bump.
+
+## 2026-12-17 print-profile-verification
+
+- finding: Knip classified the Ghostscript executable used by the color tests as a missing npm binary.
+- status: done
+- attempts: 1/3
+- delta: Declare the existing CI-provided system executable alongside Poppler.
+- evidence: feat/print-color-management — 390 tests in 24 suites passed, including ICC, separations and proofing. Scoped ESLint, Knip 6.38.0, production build and release metadata passed. In Orca, imported Ghostscript's CMYK profile, enabled Proof colors, viewed the four CMYK channels and saw the warning for bright green. The isolated feat/inspector-guide-anchors base passed 729 tests in 19 suites, scoped lint, build and release metadata; verified Name properties and center-guide anchoring in Orca.
+- release: color management is binary-impacting, documented under Unreleased; no version bump.
+
+## 2026-12-17 picker-printer-gamut
+- finding: [UX/med] src/components/ColorField.tsx — HEX selections did not indicate which colours the printer profile could reproduce.
+- status: done
+- attempts: 1/3
+- delta: stripe the HEX saturation plane and show a live warning for estimated differences over 3 ΔE₀₀ with an active output profile. Direct CMYK entries remain unmarked.
+- evidence: energee/edit-label-text-in — 126 tests across 11 suites, scoped ESLint, npm run build and release metadata against origin/main passed. Orca production preview with Ghostscript default_cmyk.icc and Proof colors off: verified fill and stroke, green and blue warnings, grey in gamut, and removal of stripes on CMYK entry or profile removal.
+- release: binary-impacting; added gamut warnings under Unreleased, no version bump.
+
+## 2026-12-17 in-gamut-suggestion
+- finding: [UX/med] src/components/PickerGamut.tsx — the warning left the operator to find a printable colour manually.
+- status: done
+- attempts: 1/3
+- delta: offer a one-click HEX swatch ranked by perceptual difference and checked against the selected profile. The search samples and refines rather than exhaustively comparing every HEX colour.
+- evidence: energee/edit-label-text-in — 54 tests across 6 suites, scoped ESLint, production build and release metadata against origin/main passed. Orca with Ghostscript default_cmyk.icc showed and applied #74cc48 for green fill and #202020 for black stroke, each changing the warning to In gamut.
+- release: binary-impacting; updated the Unreleased gamut warning bullet, no version bump.
+
+## 2026-12-17 label-gamut-warning
+- finding: [UX/med] src/useSoftProof.ts — operators could check one HEX colour but not locate affected artwork on the label.
+- status: done
+- attempts: 1/3
+- delta: highlight original out-of-gamut RGB in magenta on art previews using the picker's profile map, independently of soft proofing. Leave direct CMYK vector inks, the mask and export data alone.
+- evidence: energee/edit-label-text-in — 206 tests across 16 suites, scoped ESLint, production build and release metadata against origin/main passed. Orca production preview with default_cmyk.icc showed magenta over saturated green and blue, unchanged mid-grey with proof off, proofed mid-grey with both toggles on and unchanged mask pixels. Switching warnings off restored proof-only colours; disabling both restored original pixels.
+- release: binary-impacting; queued preview gamut warning under Unreleased, no version bump.
+
+## 2026-12-17 rendered-front-fill
+- finding: [UX/low] src/three/canScene.ts:288 — rear fill missed the flat label, leaving metallic details dark.
+- status: done
+- attempts: 1/3
+- delta: aim the Rendered fill from the front and below, retaining the can and pack lighting.
+- evidence: feat/label-gamut-preview — 35 scene and CanView tests passed, production build passed, Orca showed brighter foil at 0% and 15% curve. Release check passed against merge base de0ff62; origin/main is already at 0.1.126, ahead of this branch's 0.1.125.
+- release: binary-impacting; queued Rendered lighting under Unreleased, no version bump.
+
+## 2026-12-17 rendered-foil-rim
+- finding: [UX/low] src/three/canScene.ts:450 — frontal light revealed a bright transition around the gold artwork.
+- status: done
+- attempts: 1/3
+- delta: selected the middle sample, 35% of the configured blur and no bump in Rendered only. Restore the wrapped finish when switching back.
+- evidence: feat/label-gamut-preview — 35 scene and CanView tests, production build and release check against de0ff62 passed. Inspected the Lolev logo in Orca at 250% zoom, 0% curve.
+- release: binary-impacting; expanded the Unreleased lighting note, no version bump.
+
+## 2026-12-17 rendered-foil-shine
+- finding: [UX/low] src/three/canScene.ts:131 — flat foil lacked moving highlights under the frontal fill.
+- status: done
+- attempts: 1/3
+- delta: reflect angled studio strips on metallic areas in Rendered only.
+- evidence: feat/label-gamut-preview — 35 scene and CanView tests, production build and release check against de0ff62 passed. Orca at 0% curve showed the highlight move from the crest to the wordmark on tilt with no console errors.
+- release: binary-impacting; updated the Unreleased Rendered note, no version bump.
+
+## 2026-12-17 wrapped-foil-shine
+- finding: [UX/low] src/three/canScene.ts:152 — wrapped foil lacked the moving studio highlights in Rendered.
+- status: done
+- attempts: 1/3
+- delta: added a tall, soft reflection for the curved metallic areas of single cans and four-packs.
+- evidence: feat/label-gamut-preview — 35 scene and CanView tests, production build and release check against de0ff62 passed. Compared Orca screenshots at 0° and 35° Lighting and inspected the four-pack.
+- release: binary-impacting; expanded the Unreleased lighting note to cover both can previews, no version bump.
+
+## 2026-12-17 adaptive-recovery-dialog
+- finding: [UX/low] src/TabsShell.tsx:831 — the startup recovery banner was easy to miss and offered immediate deletion.
+- status: done
+- attempts: 1/3
+- delta: centered filename prompt for one document, dated list for several, focused Restore, Later and confirmed discard.
+- evidence: feat/label-gamut-preview — 55 recovery and i18n tests, scoped ESLint, production build and release check against de0ff62 passed. In an isolated Orca origin, created two documents through the editor and verified both dialogs, Enter to restore one and both, Escape from confirmation and recovery, Later across reload, and confirmed Discard All followed by a clean restart.
+- release: binary-impacting; queued adaptive document recovery under Unreleased, no version bump.
+
+## 2026-12-17 minimal-recovery-dialog
+- finding: [UX/low] src/components/RecoveryDialog.tsx:35 — icons, extra explanatory text and competing colours distracted from Restore.
+- status: done
+- attempts: 1/3
+- delta: one monochrome prompt with local recovery times, one line for a single file and separate rows for multiple files. Only confirmed discard uses red.
+- evidence: feat/label-gamut-preview — 24 recovery dialog and i18n tests including midnight rollover, scoped ESLint, production build and release check against de0ff62 passed. Inspected both layouts in Orca using real unsaved labels and exercised Enter and discard confirmation.
+- release: binary-impacting; updated the Unreleased document recovery note, no version bump.
+
+## 2026-12-17 metallic-stack-icon
+- finding: [UX/low] src/components/icons.tsx:26 — the metallic mask row and plate toggles used different glyphs.
+- status: done
+- attempts: 1/3
+- delta: use the supplied A: Stack drawing for the mask, metallic fill and stroke toggles and white ink underlay.
+- evidence: feat/label-gamut-preview — 244 icon, layer list, inspector and text editor tests passed, along with production build and release check against de0ff62. Inspected the sidebar, floating toolbar and colour popovers in Orca.
+- release: binary-impacting; updated Unreleased printing icons note, no version bump.
+
+## 2026-12-17 metallic-toolbar-size
+- finding: [UX/low] src/components/MetallicToggle.tsx:29 — the small boxed plate icon looked unlike the adjacent toolbar controls.
+- status: done
+- attempts: 1/3
+- delta: 18px plate glyphs with standard icon targets; metallic state uses opacity rather than a persistent gray box.
+- evidence: feat/label-gamut-preview — 164 targeted tests, production build and release check against de0ff62 passed. Orca showed the pressed metallic toggle with a transparent background, no shadow and the same 30px target as Position.
+- release: binary-impacting; updated Unreleased icon note, no version bump.
+
+## 2026-12-17 independent-print-masks
+- finding: [UX/medium] src/App.tsx:741 — the only mask file covered the whole label; local White Ink adjustments required editing it externally.
+- status: done
+- attempts: 1/3
+- delta: Add layer → Mask places independent alpha shapes on the White Ink plate. Supports inversion, knockout or white ink, duplication, reordering and embedded assets alongside the original full-page mask.
+- evidence: feat/label-gamut-preview — 776 tests across 31 targeted files, production build, scoped ESLint and release check against de0ff62 passed. Orca verified SVG, WebP and PNG imports, duplicate replacement, renaming, sizing, visibility, effect and inversion, and matching metallic shapes in Mask, Rendered and Can.
+- release: binary-impacting; queued under Unreleased, no version bump.
+
+## 2026-12-17 sidebar-duplicate
+- finding: [UX/low] src/components/LayerList.tsx:427 — the row menu lacked Duplicate.
+- status: done
+- attempts: 1/3
+- delta: Duplicate selects an independent copy of a single non-page layer and retains dynamic code references.
+- evidence: feat/label-gamut-preview — 326 targeted tests, typecheck, scoped ESLint and release check against de0ff62 passed. Orca verified right-clicking Name and a loaded mask, copy selection and undo.
+- release: binary-impacting; queued under Unreleased, no version bump.
+
+## 2026-12-17 duplicate-shortcut
+- finding: [UX/low] src/App.tsx:2426 — duplicating a layer required a menu or inspector action.
+- status: done
+- attempts: 1/3
+- delta: ⌘D / Ctrl+D duplicates a single selected non-page layer through the Layer menu and palette command.
+- evidence: feat/label-gamut-preview — 233 targeted tests, typecheck, scoped ESLint and release check against de0ff62 passed. Orca verified ⌘D selected Name copy, the row menu displayed ⌘D, and ⌘Z restored the original list.
+- release: binary-impacting; updated the Unreleased duplication note, no version bump.
+
+## 2026-12-17 layer-shortcuts
+- finding: [UX/low] src/App.tsx — rename, visibility and locking required pointer or menu interaction.
+- status: done
+- attempts: 1/3
+- delta: Added keyboard commands and live menu hints for rename, hide/show and lock/unlock.
+- evidence: feat/label-gamut-preview — 255 targeted tests, typecheck, scoped ESLint and release check against de0ff62 passed. Orca renamed Name to Brand, hid and locked it, showed Show and Unlock with their shortcuts, then reversed both toggles.
+- release: binary-impacting; queued under Unreleased, no version bump.
+
+## 2026-12-17 compact-inspector-fields
+- finding: [UX/low] src/components/LayerInspectorSections.tsx — full-width settings and stacked position actions obscured the label.
+- status: done
+- attempts: 2/3
+- delta: Paired text and image settings, moved coordinates inline and grouped Position actions, keeping touch fields stacked.
+- evidence: feat/label-gamut-preview — 501 tests across 20 files, typecheck, scoped ESLint and release check against de0ff62 passed. Orca measured the Name inspector including toolbar at 269→221 px for properties and 185→122 px for Position. Changed and reset wrap width and line spacing.
+- release: binary-impacting; queued under Unreleased, no version bump.
+
+## 2026-12-18 single-line-position
+- finding: [UX/low] src/components/LayerInspectorSections.tsx — Position used two rows and plain text showed unused heading scale.
+- status: done
+- attempts: 1/3
+- delta: Put desktop coordinates and labeled icon actions on one line where space permits. Paired letter spacing with uppercase and kept heading scale available for headings, saved values, overrides and multi-selection.
+- evidence: feat/label-gamut-preview — 280 tests across 12 files, typecheck, scoped ESLint and release check against de0ff62 passed. Orca on 5338 showed one Position row, opened Bind and measured the Name inspector including toolbar at 93 px for Position and 201 px for properties.
+- release: binary-impacting; updated Unreleased, no version bump.
+
+## 2026-12-18 on-label-style-suggestions
+- finding: [UX/low] src/components/InPlacePlainField.tsx — Style needed a separate inspector input for suggestions.
+- status: done
+- attempts: 1/3
+- delta: Shared the suggestion list and keyboard handling across the inspector and on-label text editor. The list uses the inline toolbar's placement and session boundaries.
+- evidence: feat/label-gamut-preview — 262 tests across 12 files, typecheck, scoped ESLint and release check against de0ff62 passed. Orca on 5338 verified filtering, arrow/Enter and pointer selection, custom Rye Saison learned and undone in one step, and inspector pickers in Rendered and Can.
+- release: binary-impacting; queued under Unreleased, no version bump.
+
+## 2026-12-18 rank-choice-suggestions
+- finding: [UX/low] src/components/useChoiceList.tsx — frequently chosen suggestions stayed in template order.
+- status: done
+- attempts: 1/3
+- delta: Remember explicit picks per field locally, rank by frequency then recency, retain original order for unpicked options.
+- evidence: feat/label-gamut-preview — 263 tests across 12 files, typecheck, scoped ESLint and release check against de0ff62 passed. Orca verified pointer and keyboard picks, the 2:1 order, a 2:2 recency tie, filtering in Rendered and persisted counts in another tab on an isolated origin.
+- release: binary-impacting; queued under Unreleased, no version bump.
+## 2026-12-17 Rendered and Can first entry
+
+- finding: [UX/med] src/three/canScene.ts — opening a 3D preview paid for runtime model and lighting conversion, CPU mask readback, and a second artwork program for the hidden reverse.
+- status: done
+- attempts: 1/3
+- delta: prepare on intent, reuse a completed scene for 30 seconds, bake the geometry and studio lighting, classify foil on the GPU and trim corners in the shader. Compile only the visible subject, overlapping uploads. Draw the artwork once: the reverse is stock on a sheet and inside the aluminum on a wrap.
+- evidence: perf/preview-shaders on 4f63cacf. Native WKWebView compared the last change against double-sided artwork across 30 matte/foil views (flat through full bend, rear, seam, single can and pack). One fewer program each; draw calls 3 → 2, 4 → 3 and 16 → 12 respectively. Front-on flat matched exactly. All channel deltas over 8/255 were within two pixels of reference edges. No GL errors. Driver cache not reset; no first-ever latency claim.
+- verification: 236 tests across 28 suites, build, lint, Knip, can bake check, native studio/foil parity and release check against origin/main passed. Orca showed Starter in Rendered, Can and four-pack after returning via Mask.
+- release: binary-impacting; Changed under Unreleased, no version bump.
+
+## 2026-12-17 first 3D frame 22–26
+
+- finding: [UX/med] src/three/canScene.ts — shader work began after large uploads and every edit replaced artwork storage.
+- status: done
+- attempts: 1/3
+- branch: perf/preview-idle over perf/preview-shaders (924edc08ad). Release steward: Main.
+- delta: locally learn a 3D preference over three sustained visits, then prepare once when idle. Link against the baked lighting and vertex layouts before painting. Skip hidden stock, share foil samples, reuse same-sized allocations and avoid intermediate mips where possible. Only refine a directly opened small view when that saves half the initial artwork pixels. Keep the foil mask at full density.
+- measurement: Starter, production loopback WKWebView at 1440 × 960 @2x, seven fresh processes per build and starting view. Median click through rAF after the first textured draw: Rendered 250 → 219 ms (range 217–323 → 183–320), Can 230 → 224 ms (216–281 → 205–331). Shared driver cache, variable host load, not first-ever compilation or presentation. No GL errors in 28 runs. Keep canvas uploads: bitmap conversion had no consistent advantage.
+- parity: 34 native scene pairs pixel-identical (matte and foil, both sides, bends, seam, pack); stable texture counts through repeated replacements and resizes. Rendered linked two programs instead of three on Starter, Can four on both. At 1024 × 768, 1559 × 984 opening artwork refined to 2341 × 1477; settled native snapshot matched the parent. No cold 2D GL or warm-return uploads. Orca verified inert hover, Rendered, Can and return to pack.
+- verification: 283 tests in 33 suites including adaptive timing/cancellation, mask, zoom, proofing and PDF/PSD; TypeScript/Vite, lint, Knip, baked model, native studio and mask verification, release gate against origin/perf/preview-shaders passed. Existing Vite chunk warning.
+- release: binary-impacting; Changed under Unreleased. No version bump.
+
+## 2026-12-17 Windows preview CI
+
+- status: done — perf/preview-idle. Windows CI builds NSIS, checks baked inputs and exercises the production executable via CDP with SwiftShader. Preserve LF for byte-hashed source inputs.
+- verification: actionlint, ESLint, lockfile dry run, studio verification, release gate and 12 Node pin/model tests passed. Same harness passed on the energee/simplify production browser build under Chromium/SwiftShader. Native WebView2 and NSIS await Windows CI; no hardware coverage.
+- release: CI-only tooling and checkout rules, no installed runtime change or version bump.
+
+## 2026-12-17 Windows runner and preview entry 27–32
+
+- status: done. CI-only fix on perf/preview-idle (179975a9): install NSIS and launch its installed app on windows-2022. Server 2025 still refused CDP after installation. All six #862 checks passed, including the four WebView2 captures in job 154226460528. Software rendering, not physical GPU coverage.
+- branch: perf/preview-plates over perf/preview-idle. Reuse detached 2D artwork, mask and plan only for matching inputs, hold that artwork through the first draw, overlap asset reads with importing Three.js, and refine both plates via a worker or the original painter. Versioned local cache with eight entries / 64 MiB total. Proofed assets bypass worker and disk.
+- evidence: Starter WKWebView at 1440 × 960 @2x, direct click to rAF after textured draw, three fresh processes per condition, shared driver cache and site storage. Median Rendered 297 → 284 ms and Can 287 → 269 ms, warm Mask returns 47 → 53 and 52 → 49 ms. No sub-150 ms claim. Art and mask 1800 × 1136 → 2341 × 1477. Final plate hashes matched the previous renderer and across worker and persistent-cache paths. No early asset fetches. Ignored out/preview-27-32.json.
+- verification: 281 tests in 38 suites including PDF/PSD (spinner suite rerun uncached after shared cache ENOENT), TypeScript/Vite, lint, Knip, baked assets and native studio parity passed. Orca and Chromium SwiftShader exercised Rendered, Can, pack and return via Mask. Windows CI result applies to parent only.
+- release: binary-impacting preview changes; Changed under Unreleased, no version bump. Release steward: Main.
+
+## 2026-12-18 preview-stack-integration
+- finding: [integration/high] PR #875 conflicted with the preview pipeline in #863.
+- status: done
+- attempts: 1/3
+- delta: Retained GPU classification, die cuts, idle preparation and progressive previews. Applied view-specific foil lighting, supported independent masks in worker painting, and invalidated cached masks on effect and inversion changes.
+- evidence: feat/label-gamut-preview with perf/preview-plates at 1a15244d — 380 tests across 28 suites, TypeScript, scoped ESLint and release check against origin/perf/preview-plates passed. Orca showed Rendered, Can, four-pack, Mask and warm Rendered with no console entries.
+- release: binary-impacting; combined both branches' Unreleased notes without a version bump.
+## 2026-12-17 review-color-findings
+- finding: [correctness/high] src/printerGamut.ts:112, src/pdf/cmyk.ts:28, src/components/ColorField.tsx:211, :225 — review of #858/#860: neutral HEX vectors flagged out of gamut; CMYK PDF ignored embedded iCCP/APP2 profiles and APP14 transform 0; a HEX/CMYK switch on a multi-selection wrote the shown layer's colour to every peer and turned strokes on; a typed cmyk(...) dropped focus to <body>.
+- status: done
+- attempts: 1/3
+- delta: one isNeutral predicate (layout.ts) shared by PDF, proof and gamut; embedded RGB profiles become the export transform's input; formatPatch (model/multiEdit.ts) converts each layer's own colour; the typed switch focuses the cyan field.
+- attempted-in: .agents/worktrees/fix-color @ fix/review-color
+- evidence: red-then-green tests in tests/printer-gamut.test.ts, tests/pdf-cmyk.test.ts (embedded source profiles), tests/app-v3-dom.test.tsx, tests/multi-edit.test.ts, tests/colorfield-modes-dom.test.tsx; tsc, full npm test, lint, knip 6.38.0 and check-release origin/main passed.
+- release: binary-impacting; four Fixed bullets under Unreleased, no version bump.
+
+## 2026-12-17 review-color-cutlist
+- finding: [correctness/med] src/icc.ts:17, src/useSoftProof.ts:51, :84, :91, :117, src/pdf/build.ts:569, src/pdf/cmyk.ts:23, src/profileGamut.ts:9, src/printerProfiles.ts:51, src/components/ColorField.tsx:67, :76, :158, src/components/PickerGamut.tsx:69, src/components/PrinterProfileField.tsx:104, src/App.tsx:3003 — #858/#860 cut-list items plus a security review of embedded profile parsing.
+- status: done
+- attempts: 1/3
+- delta: each fixed behind a red-then-green test (tests/icc.test.ts, pdf-cmyk.test.ts, pdf-cmyk-large.test.ts, printer-gamut.test.ts, profile-gamut.test.ts, soft-proof-preview-dom.test.tsx, colorfield-dom.test.tsx, colorfield-modes-dom.test.tsx, picker-gamut-dom.test.tsx, printer-profile-ui-dom.test.tsx). Docs, README, module headers and German wording updated. Deferred with reasons in PR #864: CMYK JPEG re-encoding (needs a CMYK DCT encoder), gamut LUT off the main thread, BPC in the gamut map (measured: BPC true still flags darks), useSoftProof:108, printerGamut:113/:122, eyedropper sampling the overlay, raster-tint awareness in the picker, unprofiled ink limit (cmyk.ts:43), and the plausible useExport:323, PrinterProfileField:50 and printerProfiles:29 items.
+- attempted-in: .agents/worktrees/fix-color @ fix/review-color
+- evidence: tsc, full npm test, lint, knip 6.38.0 and check-release origin/main passed on the final commit. The Collab ON mask golden was re-baselined with a 0 px 600 DPI raster diff (tests/goldens/collab-on-mask-unused-art.diff.png).
+- release: binary-impacting; bullets under Unreleased Fixed, no version bump.
+
+## 2026-12-17 review-color-decisions
+- finding: [perf/med] src/pdf/cmyk.ts:41, [UX/med] src/useSoftProof.ts:108 — user decisions on PR #864 deferrals: CMYK PDFs stored JPEG art as Flate samples (~8x Original); a gamut-map failure also turned off a working Proof colors.
+- status: done
+- attempts: 1/3
+- delta: src/pdf/cmykJpeg.ts, a dependency-free baseline CMYK JPEG encoder (Adobe APP14 YCCK, inverted, /Decode [1 0 1 0 1 0 1 0]) at the source's quality and chroma sampling; PNGs keep Flate. GamutUnavailable in useSoftProof turns off only the warning with its own message in five locales.
+- attempted-in: .agents/worktrees/fix-color @ fix/review-color
+- evidence: red-then-green tests/soft-proof-preview-dom.test.tsx (gamut-only failure) and tests/pdf-cmyk.test.ts (image stream 8.2x before; after 1.25x profiled, ~1.6x unprofiled on a noisy 4:2:0 fixture; mean ink error < 4 vs the Flate output via Ghostscript's decoder). Existing JPEG sample tests moved to a Ghostscript oracle with a 4-level tolerance.
+- release: binary-impacting; two Fixed bullets under Unreleased, no version bump.
+
+## 2026-12-17 review-color-hold
+- finding: [process] Gamut warning (#860) is on hold while the user reconsiders the feature.
+- status: done
+- attempts: 1/3
+- delta: reverted the stripes commit (cf367439, by 311cefd9). Trimmed the useSoftProof.ts:108 fix to its Proof-colors part: a gamut-map failure turns off only the warning, with no toast and no new locale string.
+- attempted-in: .agents/worktrees/fix-color @ fix/review-color
+- evidence: tests/soft-proof-preview-dom.test.tsx "keeps Proof colors when only the gamut check fails" still asserts warning off, proof on, and no "Showing original colors" error.
+- release: binary-impacting; Fixed bullet reworded, no version bump.
+
+## 2026-12-17 remove-gamut-warning
+- finding: [product] user decision: remove the Gamut warning feature (#858 picker gamut row, #860 preview highlight) entirely, while it is still unreleased.
+- status: done
+- attempts: 1/3
+- delta: deleted src/printerGamut.ts, src/profileGamut.ts, src/components/PickerGamut.tsx and their tests (printer-gamut, profile-gamut, picker-gamut-dom). useSoftProof is Proof colors only (no Mode union, warning state, busy or GamutUnavailable). Removed the toolbar toggle, PickerProfile provider, picker row, --gamut-mask CSS, SoftProof.warningOnly, eight locale keys in all five locales, docs (export, inspector), README text and the gamut-only Unreleased CHANGELOG bullets. inkOf is back to main's. Kept isNeutral, profile parsing, transforms and every CMYK export path.
+- attempted-in: .agents/worktrees/fix-color @ fix/review-color
+- evidence: grep for gamut/warningOnly/PickerGamut/Out of gamut/toggleWarning/removed keys over src, tests, scripts, docs-site, README, .agents/conventions.md and learnings.md returns nothing; tsc, lint, knip 6.38.0, check-release and full npm test pass.
+- release: binary-impacting; removed unreleased bullets rather than adding a Removed one, no version bump.
+## 2026-12-17 compact-layer-properties
+- finding: [UX/low] src/components/LayerInspector.tsx — showing one layer's name made the sliders button wider than Position.
+- status: done
+- attempts: 1/3
+- delta: show the name in the tooltip, accessible label and properties panel. Keep the count on the button for multiple layers.
+- evidence: energee/edit-label-text-in — 114 tests across inspector escape, uppercase, app v3 and phone shell passed. Scoped ESLint, isolated Vite build and check-release origin/main passed. Orca verified matching 30px Position and sliders buttons, the Style title and editable name.
+- release: binary-impacting; revised the Unreleased inspector note without a version bump.
+
+## 2026-12-17 review-inplace-fixes
+- finding: [correctness/important] #855 in-place editing and floating inspector review (draft-final [2] [4] [8] [9] [11] [12] plus the #855/#858/#859 cutlist items for these files): hidden toolbar status, undefined rich start, focus dropped to body before Backspace, undo lost in a retained rich session, Tab trapped in the pill, lock named "locked", pill stuck at the opening box, no-op font marking the session edited, pre-17 WebKit range copy, number step precision, IME Enter, CSSOM-rounded pane size, stale row hover, aria-pressed on disclosures, multi pill size, stale comments and headers.
+- status: done
+- attempts: 1/3
+- delta: each behaviour fix has a red-then-green test in tests/layerinspector-dom, inplace-editor-dom, app-ux-commands-dom, layerlist-dom or floating-inspector-dom. Not reproduced, left unchanged: InPlaceRichField:101 picker restore race (happy-dom). Not attempted: FloatingInspectorGrip:82 inert pointerleave; App.tsx:239 inert tab-out was checked by hand in Chrome (Tab from Description landed in ABV's editor). Follow-up: in-place edits now key their history step per session (App inPlaceStep), so typing after an undo mid-session is its own step (tests/app-v3-dom). Left for a decision: InPlacePlainField decimal comma (an existing test pins "5,8" kept as typed) and LayerInspector:250 single-layer name on touch (#859 chose icon-only).
+- attempted-in: .agents/worktrees/fix-inplace @ fix/review-inplace
+- evidence: fix/review-inplace — npm test (one load timeout in gesture-boxes, passes alone; CI test job green), tsc --noEmit, npm run lint, knip 6.38.0 and check-release origin/main (see PR). Vite dev server at 1500×950: barcode at 0.5pt shows the warning under a 340px toolbar that keeps its place; Tab from pill Size reaches Layer properties then Finish editing; multi-select sliders and Position both 30px with 16px icons; ≠ marks above the swatches for Barcode + Name; ABV 150 shows "Must be at most 20." under the toolbar.
+- release: binary-impacting; queued Fixed bullets under Unreleased, no version bump.
+## 2026-12-17 review-guides-857
+- finding: [correctness/high] scripts/generate-lib.ts:389, src/model/layers.ts:49, src/components/LayerInspectorSections.tsx:144, src/model/editGestures.ts:26, src/components/Rulers.tsx:428, src/components/GuidePicker.tsx:172, src/useGuideAnchors.ts:33 — #857 review findings 3, 5, 6 (guide reset half), 7, 10, 13, 14, plus the #857 cutlist items (guideAnchor.ts:35, useGuideAnchors.ts:92, inspector.mdx:11, LayerInspectorSections.tsx:87 PRE, and the #857 nits).
+- status: done
+- attempts: 1/3
+- delta: each finding reproduced red first (generate, model-master-changes, model-edit, model-guide-anchor, gesture-boxes-dom, rulers-dom, mastersave-review-dom tests), then fixed; 2881 tests green.
+- attempted-in: .agents/worktrees/fix-guides @ fix/review-guides
+- evidence: fix/review-guides — npx tsc --noEmit clean; npm test 243 files / 2881 tests passed; npm run lint clean; npx knip@6.38.0 clean; node scripts/check-release.mjs origin/main passed.
+- status-detail: done except the deferrals below.
+- ruling: not changed, with reasons in the PR: layers.ts:111 (an out-of-repo vendored renderer, not reproducible here); LayerInspector.tsx:292 (clearOverride is still the variant reset for every other control, but #857 deliberately took the badges off Show and Lock, pinned by layerinspector-dom's #name-actions test, so a variant's Show/Lock override has no inspector reset; a design call for the user); useGuideAnchors.ts:83 (reproduced: a dragged guide saves pointer noise; rounding in model space needs two exact page-space assertions in gesture-boxes-dom changed, because BLEED_SHIFT is off the 0.01pt grid); useGuideAnchors.ts:102 (needs a new five-locale failure message); ScrubField.tsx:174 (touch layout, needs on-device measurement first); the guideX "Horizontal guide" badge naming (a copy decision for the user). Known gap: undoing a guide move leaves the tab's free copy at the moved point.
+- release: binary-impacting; Fixed bullets queued under Unreleased, no version bump.
+
+## 2026-12-17 review-guides-857-decisions
+- finding: [UX/med] src/components/LayerInspector.tsx, src/model/editLabel.ts, src/useGuideAnchors.ts — the user's rulings on three #866 deferrals: the guide ≠ match keeps layers in place, toggling Show/Lock back to the master clears a variant's override, dragged guides snap to output pixels.
+- status: done
+- attempts: 1/3
+- delta: match re-anchors via attachInPlacePatch (replaces the offset copy); patchLayers clears an enabled variant's enabled/locked override that lands on the master's value; add/move store guide points on 72/OUTPUT_DPI pt. Each reproduced red first (gesture-boxes-dom, model-edit).
+- attempted-in: .agents/worktrees/fix-guides @ fix/review-guides
+- evidence: see the validation line in PR #866 for this revision.
+- ruling: the guideX badge wording still waits on the user.
+- release: binary-impacting; Fixed bullets under Unreleased, no version bump.
+
+## 2026-12-17 review-guides-857-badge-names
+- finding: [UX/low] src/components/LayerInspectorSections.tsx:88, src/components/LayerInspector.tsx:74 — guideX (a vertical line) was labelled "Horizontal guide" and guideY "Vertical guide" in the reset badge and mixed mark, the reverse of the picker's "Vertical guide at …".
+- status: done
+- attempts: 1/3
+- delta: swapped the two labels in both places (the locale keys already exist in all five locales, unchanged); guideX/guideY doc comments in layers.ts name the line direction. Red first: layerinspector-dom "names guideX the vertical guide and guideY the horizontal guide"; four existing assertions updated to the approved wording.
+- attempted-in: .agents/worktrees/fix-guides @ fix/review-guides
+- evidence: npx tsc --noEmit clean; npm test 243 files / 2892 tests passed; npm run lint clean; npx knip@6.38.0 clean; node scripts/check-release.mjs origin/main passed.
+- ruling: user approved item 7 (name guides by line direction everywhere).
+- release: binary-impacting; Fixed bullet under Unreleased, no version bump.
+
+## 2026-12-17 guide-load-error
+- finding: [fail-fast/med] src/App.tsx:770, src/useGuideAnchors.ts:118 — guide detach and delete report "Still loading." after render-source assembly has already failed.
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/guide-load-error @ fix/guide-load-error
+- delta: shared missing-box feedback now reports a useful failure in all five locales while retaining pending-load feedback. Both actions leave shared guides and owners unchanged while unavailable, and succeed in place after recovery. Added the recovery instruction to the guide documentation.
+- evidence: RED before implementation: `npx vitest run tests/gesture-races-dom.test.tsx -t 'guide (detach|delete)'` exited 1, with 2 failed, 2 passed, 14 skipped; failed detach and delete both expected "Cannot change guides because the label could not load. Fix the loading error and try again." but that message was absent (local://56.log).
+- evidence: GREEN after implementation: `npx vitest run tests/gesture-races-dom.test.tsx -t 'guide (detach|delete)' --reporter=verbose` exited 0, with 4 passed, 14 skipped in 4.06s (local://57.log). Covers failed and pending detach/delete, untouched owners/guides, and successful retry without movement. Real-timer harness emitted React act warnings; no full checks or browser verification run by this worker.
+- release: binary-impacting; Fixed bullet queued under Unreleased, version unchanged; release steward and broader verification owned by Main.
+- evidence: fix/guide-load-error — npx tsc --noEmit, npm test (2939 passed), npm run lint, npx knip@6.38.0 and node scripts/check-release.mjs origin/main passed. Orca with unavailable fonts: both Detach X and Delete on the ruler showed the failure message, leaving ABV attached to the same 0.335 in guide.
+## 2026-12-17 decimal-comma-number-input
+- finding: [correctness/med] src/model/fields.ts, src/components/InPlacePlainField.tsx — on-label number input kept `5,8` as raw text but rejected it during validation and print resolution, and arrow steps could not parse it.
+- status: done
+- attempts: 1/3
+- attempted-in: .agents/worktrees/decimal-comma @ fix/decimal-comma
+- delta: share plain-decimal parsing for validation and stepping; comma input keeps its stored and printed spelling, arrow steps keep its separator and precision, and fractional limits remain numeric. Period input and the existing raw-text regression remain. Mixed or invalid decimal spellings are rejected without being normalized by an arrow step. Updated the operator guide's number-input sentence.
+- evidence: RED before implementation: `npx vitest run tests/model-fields.test.ts tests/inplace-editor-dom.test.tsx tests/plan-layers.test.ts --testNamePattern='comma|decimal|typed number'` exited 1, 3 files failed / 13 tests failed (2.54s command time). `5,8` had aria-invalid=true, stepping returned no edit instead of `6,8`, and print resolution returned `{ abv: "Expected a number." }`.
+- evidence: GREEN: `npx vitest run tests/model-fields.test.ts tests/inplace-editor-dom.test.tsx tests/plan-layers.test.ts tests/model-resolve-layers.test.ts tests/text-editor-dom.test.ts` exited 0, 5 files / 211 tests passed (2.69s command time). The run emitted happy-dom localhost:3000 ECONNREFUSED diagnostics; no tests failed. No full-suite, build, lint or browser checks run here; the main agent owns those checks.
+- release: binary-impacting; concise Fixed bullet queued under Unreleased, no version bump or release operation.
+- evidence: fix/decimal-comma — npx tsc --noEmit, npm test (2962 passed), npm run lint, npx knip@6.38.0 and node scripts/check-release.mjs origin/main passed. Orca: 5,8 stepped up to 6,8 and back, 20,1 blocked export, and iPhone 15 emulation accepted 5,80. npm run generate plus pdftotext confirmed 5,8 in the print PDF.
+## 2026-12-17 release-0.1.126
+- status: done
+- delta: prepared Captiva 0.1.126 from d8b79afd, with the queued notes and synchronized desktop and npm versions. The two later review follow-ups are not part of this snapshot.
+- evidence: release/0.1.126 — npx tsc --noEmit, npm test (2935 passed), npm run lint, npx knip@6.38.0 and both release checks (origin/main and --release label-lab-v0.1.125) passed.
+- release: binary-impacting; publication requires separate merge approval.
+
+## 2026-12-18 preview-shaders integration
+- finding: [integration/high] PR #861 conflicted with main after 0.1.126 shipped.
+- status: done
+- attempts: 1/3
+- delta: Integrated main through 8de45d13 and kept preview preparation under Unreleased rather than in the published 0.1.126 notes.
+- evidence: perf/preview-shaders — 95 targeted tests across 14 files, TypeScript, scoped ESLint and release check against origin/main passed.
+- release: binary-impacting PR; no additional version bump.
+
+## 2026-12-19 preview-idle integration
+- finding: [integration/high] PR #862 conflicted with #861 after the 0.1.126 release.
+- status: done
+- attempts: 1/3
+- delta: Integrated perf/preview-shaders through 105a2142 and kept idle preparation and progressive detail under Unreleased.
+- evidence: perf/preview-idle — 139 targeted tests across 17 files passed (can-model rerun with the worktree-local Three.js dependency), plus TypeScript, scoped ESLint and release check against origin/perf/preview-shaders.
+- release: binary-impacting PR; preserved the released notes and version.
+
+## 2026-12-19 preview-plates integration
+- finding: [integration/high] PR #863 conflicted with the updated #862 release history.
+- status: done
+- attempts: 1/3
+- delta: Integrated perf/preview-idle through 8631134f and kept the combined artwork, foil and local preview cache note under Unreleased.
+- evidence: perf/preview-plates — 244 tests across 23 files, TypeScript, scoped ESLint and release check against origin/perf/preview-idle passed.
+- release: binary-impacting PR; preserved the published 0.1.126 notes and version.
+
+## 2026-12-19 label editing integration
+- finding: [integration/high] #875 conflicted with #863 after the 0.1.126 release and editor fixes.
+- status: done
+- attempts: 1/3
+- delta: Integrated perf/preview-plates through a9b04637. Shared live toolbar placement between Style and rich text, retained IME and guide fixes, and removed unused artwork from mask PDFs while retaining inverted and knockout footprints.
+- evidence: feat/label-gamut-preview — 972 tests across 39 files passed including a rerun of the shortcut suite after updating its lock label. TypeScript, scoped ESLint and release metadata against origin/perf/preview-plates passed. Orca showed the Style suggestions and the Name toolbar after switching layers.
+- release: binary-impacting PR; additions and changes under Unreleased, no version bump.
+
+## 2026-12-19 Style save and close coverage
+- finding: [correctness/med] Five #875 CI cases expected a permanently visible Style input.
+- status: done
+- attempts: 1/3
+- delta: Open Style through Edit in the save and close suites to exercise the inspector fallback with the preview unavailable.
+- evidence: feat/label-gamut-preview on main b01a41d6 — 112 tests across both files, TypeScript, scoped ESLint and release check against origin/main passed.
+- release: test-only correction; no additional release note or bump.

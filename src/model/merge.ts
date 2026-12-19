@@ -2,7 +2,12 @@
 // and scalars replace wholesale. Stacked variants get last-enabled-wins by
 // simply merging in enable order (spec: Resolution step 2). Also the
 // dot-path read and structural equality the edit model compares diffs with.
-export type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
+// The exception: a guide attachment (guideX / guideY) is one value, so a
+// patch's object replaces it wholesale instead of merging line or edge.
+export type DeepPartial<T> = {
+  [K in keyof T]?: K extends "guideX" | "guideY" ? T[K]
+    : T[K] extends object ? DeepPartial<T[K]> : T[K];
+};
 
 export const isPlain = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -12,7 +17,9 @@ export function deepMerge<T>(base: T, patch: DeepPartial<T>): T {
   const out: Record<string, unknown> = { ...base };
   for (const [k, v] of Object.entries(patch)) {
     if (v === undefined) continue;
-    out[k] = isPlain(v) && isPlain(base[k]) ? deepMerge(base[k], v) : structuredClone(v);
+    // An attachment is one setting, never a partial line/edge or custom id/point.
+    out[k] = k !== "guideX" && k !== "guideY" && isPlain(v) && isPlain(base[k])
+      ? deepMerge(base[k], v) : structuredClone(v);
   }
   return out as T;
 }
@@ -43,6 +50,8 @@ export function deepEqual(a: unknown, b: unknown): boolean {
       && a.every((x, i) => deepEqual(x, b[i]));
   }
   if (!isPlain(a) || !isPlain(b)) return false;
+  // isPlain lets these through, and with no keys any two would compare equal.
+  if (a instanceof Set || b instanceof Set || a instanceof Map || b instanceof Map) return false;
   const ka = Object.keys(a).filter((k) => a[k] !== undefined);
   const kb = Object.keys(b).filter((k) => b[k] !== undefined);
   return ka.length === kb.length && ka.every((k) => deepEqual(a[k], b[k]));

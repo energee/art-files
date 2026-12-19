@@ -28,9 +28,9 @@ vi.mock("../src/components/PreviewCompare", () => ({ SNAP_PT: 6, PreviewCompare:
 vi.mock("../src/components/CanView", () => ({ CanView: () => null }));
 vi.mock("../src/components/Rulers", () => ({ Rulers: () => null }));
 vi.mock("../src/fonts", () => ({
+  importedFamilies: () => new Map(), registerImportedFonts: async () => {}, importedFontBundle: () => undefined,
   loadLabelFaces: () => new Promise<never>(() => {}),
   labelFontCss: () => "sans-serif",
-  FONT_URLS: { poppins: {} },
   loadFonts: build.loadFonts,
 }));
 // Loaded once up front so an export that does start finds the module ready.
@@ -239,6 +239,7 @@ it("Show layer goes to the first layer that is still invalid when it is clicked"
   await act(async () => {
     (container.querySelector('[data-layer-id="abv"] [data-slot="sidebar-menu-button"]') as HTMLElement).click();
   });
+  await act(async () => { document.getElementById("abv-content")!.click(); });
   const field = () => document.querySelector("#abv-content") as HTMLInputElement;
   await act(async () => { field().focus(); });
   await act(async () => { typeInto(field(), "5"); });

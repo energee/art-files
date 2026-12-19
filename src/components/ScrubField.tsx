@@ -1,14 +1,17 @@
 // ScrubField.tsx — a numeric style field you tune by dragging its label, the
 // gesture Photoshop and Figma use for values judged against a live preview
-// (tracking, stroke width) rather than known in advance. Built on Base UI's
-// NumberField, which owns clamping, rounding, arrow keys and the scrub gesture
-// (ScrubArea, Shift/Alt for coarse/fine). NumberRoot below pins the few
+// (tracking, stroke width) rather than known in advance. With a fine primary
+// pointer only: on a touch-first device the name scrolls the panel instead,
+// and the value is typed. Built on Base UI's NumberField, which owns
+// clamping, rounding, arrow keys and the scrub gesture (ScrubArea,
+// Shift/Alt for coarse/fine). NumberRoot below pins the few
 // NumberField defaults that don't suit an editor that writes on every change.
 // Styling stays shadcn — a Label as the scrub handle, an InputGroup holding
 // the Input and its unit addon. LayerInspector's BlankableField shares
 // NumberRoot and UnitInput.
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { MoveHorizontal } from "lucide-react";
 import { NumberField } from "@base-ui/react/number-field";
 import { Label } from "@/components/ui/label";
@@ -73,32 +76,50 @@ export function NumberRoot(props: {
 
 /** The input and its unit addon; render inside a NumberRoot. Wider for the
  *  length units whose readings run to more digits than points (0.0139 in,
- *  0.353 mm, 4800.25 px). `compact` fills the rest of its row instead, for
- *  a FieldPair cell too narrow for either fixed width. */
-export function UnitInput(props: { unit: string; unitTitle?: string; placeholder?: string; compact?: boolean }) {
-  const width = props.compact ? "min-w-0 flex-1" : WIDE_UNITS.has(props.unit) ? "w-28" : "w-24";
+ *  0.353 mm, 4800.25 px), and wider again on a touch screen, where the
+ *  value is 16px. `compact` fills the rest of its row instead, for a
+ *  FieldPair cell too narrow for either fixed width. */
+export function UnitInput(props: { unit: string; unitTitle?: string; placeholder?: string; compact?: boolean; scrubUnit?: boolean }) {
+  const { t } = useTranslation();
+  const unit = <InputGroupText className="text-[10px]" title={props.unitTitle}>{props.unit}</InputGroupText>;
+  const width = props.compact ? "min-w-0 flex-1" : WIDE_UNITS.has(props.unit) ? "w-28 touch:w-32" : "w-24 touch:w-30";
   return (
     <InputGroup className={`h-6 ${width}`}>
       <NumberField.Input
         render={<InputGroupInput className="h-6 text-xs" />}
         placeholder={props.placeholder}
+        // First click replaces the value. Once focused, ordinary clicks and
+        // drag-selection still position the caret. Scrubs start on the unit.
+        onMouseDown={(event) => {
+          const input = event.currentTarget;
+          if (event.button !== 0 || input === document.activeElement || event.shiftKey) return;
+          event.preventDefault();
+          input.focus();
+          input.select();
+        }}
         // NumberField maps Home/End to min/max; here they move the caret, as
         // in every other text field (End on X would throw a layer off-page).
         onKeyDown={(e) => { if (e.key === "Home" || e.key === "End") e.preventBaseUIHandler(); }}
       />
       <InputGroupAddon align="inline-end">
-        <InputGroupText className="text-[10px]" title={props.unitTitle}>{props.unit}</InputGroupText>
+        {props.scrubUnit ? (
+          <NumberField.ScrubArea pixelSensitivity={1} title={t("Drag to change")}
+            className="cursor-ew-resize select-none touch:pointer-events-none">
+            {unit}
+            <NumberField.ScrubAreaCursor className="drop-shadow">
+              <MoveHorizontal className="size-4" aria-hidden="true" />
+            </NumberField.ScrubAreaCursor>
+          </NumberField.ScrubArea>
+        ) : unit}
       </InputGroupAddon>
     </InputGroup>
   );
 }
 
-/** The override badge's column, held open while no badge shows, so every
- *  control lines up and none shifts when its reset dot appears (#619). It
- *  sits LEFT of the control, so controls end flush with the panel's right
- *  padding, matching the labels' left edge. */
+/** Reset and mixed marks sit beside a control, or beside its label when
+ *  the input uses the full row. Keep adjacent touch targets separate. */
 export function BadgeSlot(props: { badge?: ReactNode }) {
-  return <span className="flex min-w-6 shrink-0 justify-end">{props.badge}</span>;
+  return <span className="flex shrink-0 justify-end touch:gap-1">{props.badge}</span>;
 }
 
 export function ScrubField(props: {
@@ -125,21 +146,32 @@ export function ScrubField(props: {
   /** The input fills the field's cell instead of its fixed width — set
    *  inside a FieldPair, where two fields share one row. */
   compact?: boolean;
-  /** The override badge, drawn in its slot just left of the input. */
+  /** A toolbar field: keep the accessible label and scrub using the unit. */
+  inline?: boolean;
+  /** The reset for an overridden value, drawn just left of the input. */
   badge?: ReactNode;
   onChange: (v: number) => void;
 }) {
   const { t } = useTranslation();
   return (
     <NumberRoot {...props} onChange={(v) => { if (v !== null) props.onChange(v); }}
-      className="flex items-center justify-between gap-2">
-      <NumberField.ScrubArea
+      className={cn("group/reset flex items-center",
+        props.compact && "flex-wrap gap-1",
+        props.inline && "w-20 shrink-0",
+        !props.inline && !props.compact && "justify-between gap-2")}>
+      {props.inline ? <Label htmlFor={props.id} className="sr-only">{props.label}</Label> : <NumberField.ScrubArea
         render={<Label htmlFor={props.id} />}
         title={t("Drag to change")}
         // One step per pixel. At the default 2, NumberField applies only the
         // triggering event's movement, so the rate varied with pointer speed.
         pixelSensitivity={1}
-        className="cursor-ew-resize select-none gap-1 text-xs text-muted-foreground"
+        // Scrubbing needs a fine primary pointer (a mouse, trackpad or desktop
+        // pen). On a touch-first device (pointer: coarse; a pen or trackpad
+        // there too) the name takes no pointer input, so a finger on it
+        // scrolls the inspector (Base UI's touchstart handler would block
+        // that) and the value is typed.
+        className={cn("cursor-ew-resize select-none gap-1 text-xs text-muted-foreground touch:pointer-events-none",
+          props.compact && "min-h-6 w-fit")}
       >
         {props.label}
         {/* Stands in for the OS cursor, which pointer lock hides during a
@@ -147,10 +179,10 @@ export function ScrubField(props: {
         <NumberField.ScrubAreaCursor className="drop-shadow">
           <MoveHorizontal className="size-4" aria-hidden="true" />
         </NumberField.ScrubAreaCursor>
-      </NumberField.ScrubArea>
-      <span className={`flex items-center gap-1.5 ${props.compact ? "min-w-0 flex-1" : ""}`}>
+      </NumberField.ScrubArea>}
+      <span className={cn("flex items-center gap-1.5", props.compact && "min-w-0 flex-1 basis-28 [&>span:empty]:hidden", props.inline && "min-w-0 flex-1")}>
         <BadgeSlot badge={props.badge} />
-        <UnitInput unit={props.unit} unitTitle={props.unitTitle} compact={props.compact} />
+        <UnitInput unit={props.unit} unitTitle={props.unitTitle} compact={props.compact || props.inline} scrubUnit={props.inline} />
       </span>
     </NumberRoot>
   );

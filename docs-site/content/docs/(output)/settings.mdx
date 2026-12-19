@@ -3,15 +3,15 @@ title: Settings
 description: Language, bleed, PSD resolution and the can preview.
 ---
 
-**Settings…** (`⌘,`): on the Mac app it is in the **Label Lab** menu; on Windows, Linux and in the browser it is under **Edit**. Settings stick on this machine and do not live in the `.label` file.
+**Settings…** (`⌘,`): on the Mac app it is in the **Captiva** menu; on Windows, Linux and in the browser it is under **Edit**. Settings stick on this machine and do not live in the `.label` file.
 
-The dialog groups them under Language, Output, and Can preview. The theme is not here: it is View → Appearance or the `⌘K` palette.
+Settings opens as a page over the label. The sidebar lists its groups (Language, Output and Can preview) in place of the Layers list; click one to jump to it. **Back**, `Esc` or `⌘,` again returns to the label, which is as you left it. The theme is not here: it is View → Appearance or the `⌘K` palette.
 
 ## Language
 
 Choose **English**, **Español**, **Français**, **Deutsch**, or **Português** (Brazilian). **Use system language** follows the first supported language in your system preferences; if none is supported, the app uses English. Your choice is remembered on this machine.
 
-Menus, controls, descriptions, tooltips, and accessibility labels switch immediately. New app-authored messages use the selected language; notices already shown keep the language they were created in. Switching does not close your tabs or change unsaved label content. Beer names, layer and master names, artwork, filenames, and keyboard shortcuts stay as they are. Release notes, this guide, and messages supplied by the operating system or plugins keep their original language. On macOS, the parts the system draws (Open and Save panels, Start Dictation, Emoji & Symbols) follow the macOS language rather than this setting; to give Label Lab its own language there, use System Settings › General › Language & Region › Applications and reopen the app.
+Menus, controls, descriptions, tooltips, and accessibility labels switch immediately. New app-authored messages use the selected language; notices already shown keep the language they were created in. Switching does not close your tabs or change unsaved label content. Beer names, layer and master names, artwork, filenames, and keyboard shortcuts stay as they are. Release notes, this guide, and messages supplied by the operating system or plugins keep their original language. On macOS, the parts the system draws (Open and Save panels, Start Dictation, Emoji & Symbols) follow the macOS language rather than this setting; to give Captiva its own language there, use System Settings › General › Language & Region › Applications and reopen the app.
 
 Dates follow the selected app language. Numeric editing keeps its existing decimal-point format, so changing language does not change how dimensions are entered.
 
@@ -21,7 +21,9 @@ Dates follow the selected app language. Numeric editing keeps its existing decim
 | --- | --- |
 | **PSD resolution** | PSD raster resolution, which also sizes the Pixels length unit (72–1200 DPI, default 600). PDFs keep vector geometry and embed uploaded art at its original resolution. |
 | **Bleed** | Extra around the trim. Geometry for both plates. Ruler zero stays at trim. |
-| **Two-file export (art + mask)** | Off by default: `⌘E` saves one PDF and `⇧⌘E` one PSD, each with White Ink inside. On: they save art + mask pairs instead, and the single artwork and mask PDFs show in the export menu. |
+| **Export as** | **One file** (the default): `⌘E` saves one PDF and `⇧⌘E` one PSD, each with White Ink inside. **Art + mask**: they save art + mask pairs instead, and the single artwork and mask PDFs show in the export menu. |
+| **PDF colors** | **Original** (default) keeps the original colour spaces. **CMYK** converts hex colours, images and textures on all [PDF exports](/docs/export#cmyk). PSDs stay RGB. |
+| **Printer ICC profile** | With **CMYK** selected, import the printer’s `.icc` or `.icm` file. Toggle [Proof colors](/docs/export#previewing-print-colors) in the preview toolbar to compare. Replace the profile for another press or remove it to return to unprofiled conversion. The profile stays on this machine, not in the label. |
 
 ## Can preview
 

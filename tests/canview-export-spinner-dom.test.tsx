@@ -15,10 +15,7 @@ vi.mock("../src/three/canScene", () => ({
     setZoom() {} setPan() {} resize() {} dispose() {} setMode() {} setCurve() {} setLight() {} setLabelOptions() {} applyTextures() {}
   },
 }));
-// Never settles, so the view stays "loading" for the whole test.
-vi.mock("../src/three/labelTextures", () => ({
-  drawPlates: () => ({}), buildLabelTextures: () => new Promise(() => {}),
-}));
+vi.mock("../src/three/labelTextures", () => ({ buildLabelTextures: () => ({}) }));
 import { CanView } from "../src/components/CanView";
 
 const source: CanvasRenderSource = {
@@ -26,6 +23,7 @@ const source: CanvasRenderSource = {
 };
 
 it("hides the can's rendering spinner while an export runs", async () => {
+  vi.useFakeTimers();
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -45,5 +43,6 @@ it("hides the can's rendering spinner while an export runs", async () => {
     await act(async () => { root.unmount(); });
     container.remove();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   }
 });

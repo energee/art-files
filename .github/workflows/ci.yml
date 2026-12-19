@@ -37,7 +37,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           # Same pin as release.yml; upgrade both together.
           toolchain: "1.98.1"
@@ -56,7 +56,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        # WebView2 never exposes CDP on the Server 2025 image (actions/runner-images#14738).
+        os: [ubuntu-24.04, windows-2022]
     steps:
       - uses: actions/checkout@v7
       # Same system packages release.yml installs for the Linux build.
@@ -66,7 +67,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev \
             libssl-dev libayatana-appindicator3-dev librsvg2-dev
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           # Same pin as the rust job and release.yml; upgrade together.
           toolchain: "1.98.1"
@@ -74,6 +75,52 @@ jobs:
         with:
           workspaces: ./src-tauri -> target
       - run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets
+      - uses: actions/setup-node@v7
+        if: runner.os == 'Windows'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Build Windows installer (includes Vite baked asset checks)
+        if: runner.os == 'Windows'
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run desktop:build -- --bundles nsis -- --locked
+      # Server runners may lack the Evergreen runtime. Exercise the same
+      # bootstrap as users rather than bypassing it with the loose executable.
+      - name: Install Captiva and its WebView2 prerequisite
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        run: |
+          $setup = Get-Item .\src-tauri\target\release\bundle\nsis\Captiva_*-setup.exe
+          $install = Start-Process $setup.FullName -ArgumentList "/S /D=$env:RUNNER_TEMP\Captiva" -Wait -PassThru
+          if ($install.ExitCode) { throw "NSIS exited with $($install.ExitCode)" }
+          Get-Item "$env:RUNNER_TEMP\Captiva\label-lab.exe"
+      - name: Exercise production previews in WebView2
+        if: runner.os == 'Windows'
+        timeout-minutes: 4
+        env:
+          WEBVIEW2_USER_DATA_FOLDER: ${{ runner.temp }}\captiva-webview
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222 --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader
+        run: |
+          $app = Start-Process "$env:RUNNER_TEMP\Captiva\label-lab.exe" -PassThru
+          try {
+            if ($app.WaitForExit(2000)) { throw "Captiva exited during startup: $($app.ExitCode)" }
+            node scripts/check-windows-preview.mjs
+            if ($LASTEXITCODE) {
+              Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Id, Path
+              throw "Preview smoke failed (Captiva exited: $($app.HasExited), exit code: $($app.ExitCode))"
+            }
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
+      - uses: actions/upload-artifact@v7
+        if: failure() && runner.os == 'Windows'
+        with:
+          name: webview2-previews
+          path: out/webview2/*.png
+          if-no-files-found: ignore
+          retention-days: 7
 
   audit:
     # Fails on known advisories: high/critical in runtime npm deps (--omit=dev skips
@@ -90,7 +137,7 @@ jobs:
           cache: npm
       - run: npm audit --omit=dev --audit-level=high
       # Prebuilt, version-pinned cargo-audit (compiling it costs ~5 minutes a run).
-      - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-audit@0.22.2
       - run: cargo audit

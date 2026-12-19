@@ -32,6 +32,24 @@ const byId = <T = unknown>(d: Doc, id: string) =>
     { keepDisabled: true }).layers.find((l) => l.id === id) as T;
 
 describe("property patches route to the label", () => {
+  it("renames matching placeholders together without changing the master or custom examples", () => {
+    const start = doc();
+    const d = patchLayers(start, [["name", { name: "Beer" }], ["abv", { name: "Strength" }]]);
+    expect(d.master).toBe(start.master);
+    expect(d.label.overrides?.name).toEqual({ name: "Beer" });
+    expect(byId<TextLayer>(d, "name").placeholder).toBe("Beer");
+    expect(byId<TextLayer>(d, "abv").placeholder).toBe("#");
+    const promoted = applyPromotions(d.master, d.label, [
+      { kind: "promote", layerId: "name", layerName: "Beer", path: "name", from: "Name", to: "Beer" },
+    ]);
+    expect(byId<TextLayer>(promoted, "name")).toMatchObject({ name: "Beer", placeholder: "Beer" });
+  });
+
+  it("reselecting the current font leaves the previous edit next in undo history", () => {
+    const d = patchLayers(doc(), [["name", { fontFamily: "barlow-condensed" }]]);
+    expect(patchLayers(d, [["name", { fontFamily: "barlow-condensed" }]])).toBe(d);
+  });
+
   it("a position patch leaves the master identical to the template", () => {
     const d = patchLayers(doc(), [["name", { x: 300 }]]);
     expect(d.master).toEqual(lolevMaster());
