@@ -1,7 +1,8 @@
+// icc.test.ts — printer profile validation and the shared transform (src/icc.ts).
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { createPrinterTransform } from "../src/icc";
+import { createPrinterTransform, profileBytes } from "../src/icc";
 import { printerProfile } from "./icc-fixture";
 
 it("matches Ghostscript's relative colorimetric conversion of sRGB gold for vectors and pixels", () => {
@@ -30,4 +31,16 @@ it("rejects source profiles, truncated data, unsupported versions and missing ou
   const empty = new Uint8Array(bytes);
   empty.fill(0, 128, 132);
   expect(() => createPrinterTransform({ name, bytes: empty })).toThrow();
+});
+
+// Review #858: a valid profile followed by padding (LittleCMS loads it) must
+// import, and the PDF embeds only the declared profile.
+it("accepts trailing bytes after the declared profile size and still rejects a truncated one", () => {
+  const { bytes } = printerProfile();
+  const padded = new Uint8Array([...bytes, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const transform = createPrinterTransform({ name: "padded.icc", bytes: padded });
+  const reference = createPrinterTransform({ name: "press.icc", bytes });
+  expect(transform.convert({ r: 0.8, g: 0.6, b: 0.4 })).toEqual(reference.convert({ r: 0.8, g: 0.6, b: 0.4 }));
+  expect(profileBytes(padded)).toEqual(new Uint8Array(bytes));
+  expect(() => createPrinterTransform({ name: "short.icc", bytes: bytes.subarray(0, bytes.length - 1) })).toThrow();
 });

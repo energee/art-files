@@ -15,7 +15,8 @@ import type {
 import { qrPath, qrShapes } from "../src/qr";
 import { defaultConfig } from "../src/defaults";
 import { lolevMaster } from "./fixtures/lolevMaster";
-import { packMaster, unpackMaster } from "../src/model/files";
+import { packLabel, packMaster, unpackLabel, unpackMaster } from "../src/model/files";
+import { setContentIn } from "../src/model/edit";
 import { resolveLayers } from "../src/model/resolveLayers";
 import * as L from "./legacy/layout";
 
@@ -116,6 +117,22 @@ describe("planLayers text", () => {
     const name = text({ id: "name", x: 0, y: 0, lines: [line("")], placeholder: "Name", uppercase: true });
     expect(texts(planLayers([name], m, assets), "name")[0].text).toBe("NAME");
     expect(texts(planLayers([{ ...name, lines: [line("hazy")] }], m, assets), "name")[0].text).toBe("HAZY");
+  });
+
+  it.each(["5,8", "5,80", "5.8"])("keeps typed number %s through editing, storage and print resolution", (value) => {
+    const master = lolevMaster();
+    const edited = setContentIn({
+      master,
+      label: { formatVersion: 3, masterId: master.id, enabledVariants: [], values: {} },
+    }, "abv", [line(value)], false);
+    const label = unpackLabel(packLabel(edited.label, {})).label!;
+    expect(label.values.abv).toEqual([line(value)]);
+    const resolved = resolveLayers(master, label.enabledVariants, label.values, label.overrides);
+    expect(resolved.errors).toEqual({});
+    const abv = resolved.layers.find((layer) => layer.id === "abv") as TextLayer;
+    expect(abv.lines[0].text).toBe(value);
+    const output = planLayerScene([abv], m, assets, { output: true });
+    expect(texts(output.items, "abv").map((run) => run.text).join("")).toBe(value + abv.suffix);
   });
 
   it("an output plan leaves an empty fillable field blank but keeps its box (#604)", () => {

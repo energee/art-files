@@ -1,5 +1,6 @@
 // InPlaceRichField.tsx — the IN-PLACE editing session for a rich text
-// layer, opened by double-clicking it on the preview: TextEditor's rich-lines
+// layer, opened on the preview (a click on the selected layer, a double-click
+// or double-tap, Enter, the inspector's T button or Tab): TextEditor's rich-lines
 // field positioned over the layer's drawn glyphs at label metrics, with its
 // Header/Bold/White-ink pill portaled to <body>. Split out of
 // PreviewCompare.tsx (#433), which owns when a session opens and closes.
@@ -24,9 +25,10 @@ import type { CanvasAssets } from "@/canvas/draw";
 
 /** An in-place field's painter for a text layer: plain runs in the layer's
  *  base face, bold runs / header lines in its bold face (facesOf — the same
- *  pair planLayers draws with), white-ink lines white, everything else in
- *  the layer's ink. FACE_WEIGHT is the one face→CSS-weight table measure and
- *  draw already share. Lines and runs inherit wrapping from the field. */
+ *  pair planLayers draws with), white-ink lines white (the layer's proofed
+ *  ink while proofing), everything else in the layer's ink. FACE_WEIGHT is
+ *  the one face→CSS-weight table measure and draw already share. Lines and
+ *  runs inherit wrapping from the field. */
 function paintFor(faces: { base: Face; bold: Face }, st: Style, proof?: CanvasAssets["proof"]): LinePaint {
   const plainWeight = String(FACE_WEIGHT[faces.base]);
   const boldWeight = String(FACE_WEIGHT[faces.bold]);
@@ -185,7 +187,7 @@ export function InPlaceRichField(props: {
         <div
           {...fieldProps}
           onKeyDown={tabOutKey(props.onTabOut)}
-          aria-label={t("Edit {{name}} text", { name: layer.name.toLowerCase() })}
+          aria-label={t("Edit {{name}} text", { name: (layer.title ?? layer.name).toLowerCase() })}
           className="outline-none caret-sky-400"
         />
       </div>
@@ -209,12 +211,9 @@ export function InPlaceRichField(props: {
           <TextToolbarButtons caret={caret} toggle={toggle} toggleHeader={toggleHeader}
             uppercase={uppercaseOf(layer)} onUppercase={props.onUppercase} />
           {props.onEditType && (
+            // Only a commit (Enter, or a picker closing) returns to the text;
+            // Tab moves on through the pill like any toolbar.
             <div className="flex min-w-0 items-center border-l pl-1.5 touch:hidden"
-              onBlur={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget)
-                  && e.relatedTarget instanceof Node && toolbarRef.current?.contains(e.relatedTarget))
-                  restoreSelection();
-              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
                   // Let the number field commit before returning to the text.

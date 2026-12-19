@@ -52,7 +52,7 @@ import type {
 import { bindingOf, PAGE_ART_ID, uppercaseOf, validateLayer } from "@/model/layers";
 import { applyDiff, exportBase as exportBaseOf, foldLabelScale, titleOf, withStoredValue } from "@/model/resolveLayers";
 import { getPath, type DeepPartial } from "@/model/merge";
-import { isPage, sharedPatch, sharesPath, type Peer } from "@/model/multiEdit";
+import { formatPatch, isPage, sharedPatch, sharesPath, type Peer } from "@/model/multiEdit";
 import {
   addLabelLayer, addLayer, addVariant, adoptMaster, heldAssetIds, referencedAssetIds, masterAssetIds, masterFontIds, referencedFontIds, bindingPatch, unbindPatch, clearLabelOverride, clearOverride, isLabelOnly,
   applyPromotions, pinPromoted, checkLabelBindings, masterChanges, masterDiff, type MasterChange, moveBy, removeVariantIn, renameVariant, showVersion, nearestLine, snapDelta, type SnapTarget, moveLayersIn, duplicateLayerIn, resizeBy, type ResizeHandle, overrideBadges, overriddenPaths, patchLayers, removeLayerIn, setContentIn, learnValueIn, setValue, structureOnlyMaster,
@@ -82,7 +82,6 @@ import { useGuideAnchors } from "@/useGuideAnchors";
 import { useZoomPan, ZOOM_FACTOR } from "@/useZoomPan";
 import { useRenderSource } from "@/useRenderSource";
 import { useSoftProof } from "@/useSoftProof";
-import { PickerProfile } from "@/components/PickerGamut";
 import { useSettledQr } from "@/useSettledQr";
 import { usePreviewToastAnchor } from "@/toastAnchor";
 import { overlayTitlebar } from "@/titlebar";
@@ -257,7 +256,8 @@ const benchedNotes = (dropped: { values: string[]; variants: string[] }): string
 const TAB_TOASTS = ["label-warning", "restore-warning", "image-warning", "switched"] as const;
 
 /** Focuses a layer's value field in the inspector (`<id>-content`, see
- *  contentFor). The inspector mounts a frame or two after a selection, so this
+ *  contentFor), or clicks it when it is the inspector's T button, which opens
+ *  the on-label editor. The inspector mounts a frame or two after a selection, so this
  *  waits for the field. A focused toast control is blurred first: leaving the
  *  toast region any other way lets Sonner hand focus back to whatever held it
  *  before the toast, which would undo this. `stillActive` is read each frame:
@@ -595,6 +595,17 @@ export const DocumentEditor = memo(function DocumentEditor({
   // PreviewCompare). While set, planLayers skips it via the render source's
   // skip set so the editor's live DOM text IS the layer — no doubled glyphs.
   const [editSession, setEditSession] = useState<string | null>(null);
+  // For the once-registered Delete and nudge listeners: the session owns
+  // those keys even when a press beside its box left focus on <body>.
+  const editSessionRef = useRef(editSession);
+  editSessionRef.current = editSession;
+  // Each in-place session's history key: its edits fold into one step, and an
+  // undo mid-session (which clears the key) makes the next edit a step of its own.
+  const inPlaceSessions = useRef(0);
+  const inPlaceStep = (first: boolean): string => {
+    if (first) inPlaceSessions.current += 1;
+    return `in-place-${inPlaceSessions.current}`;
+  };
   const [layerHover] = useState(createLayerHover);
   const [transforming, setTransforming] = useState(false);
   // The header carries no messages; everything reported here is a toast
@@ -747,11 +758,11 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  the LABEL as an override, never in the master. The master is the template
    *  and changes only through the reviewed Save Master (see edit.ts's
    *  patchLayers for the rule). */
-  const patch = (id: string, p: DeepPartial<Layer>, coalesce?: boolean) =>
+  const patch = (id: string, p: DeepPartial<Layer>, coalesce?: Coalesce) =>
     patchMany([[id, p]], coalesce);
   /** patch for several layers in ONE doc edit (one clone, one undo entry) —
    *  a group drag patches every selected layer per pointermove. */
-  const patchMany = (entries: [string, DeepPartial<Layer>][], coalesce?: boolean) =>
+  const patchMany = (entries: [string, DeepPartial<Layer>][], coalesce?: Coalesce) =>
     edit((d) => patchLayers(d, entries), coalesce);
   /** An image layer holding raster art (PNG/JPEG), which has no plate toggle. */
   const isRaster = (l: Layer) =>
@@ -818,9 +829,10 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  without them (#708). A failed assembly never brings them, so it doesn't
    *  count: the edit's own refusal then says why. */
   const assembling = () => !canvasAssets && !assetsFailed;
-  /** A removal refused while `assembling`: says so instead of going quiet (#766). */
-  const waitForBoxes = () =>
-    notify.info(t("Still loading."), { id: toastId("still-loading") });
+  /** Box-dependent edits report pending loads and failed loads separately. */
+  const waitForBoxes = () => assetsFailed
+    ? notify.error(t("Cannot change guides because the label could not load. Fix the loading error and try again."), { id: toastId("still-loading") })
+    : notify.info(t("Still loading."), { id: toastId("still-loading") });
   function onRemoveLayer(id: string) {
     // The selection can hold an id that no longer exists (an undone add, a
     // deleted variant's layer); removing it would throw and delete nothing.
@@ -1034,8 +1046,9 @@ export const DocumentEditor = memo(function DocumentEditor({
       // A field, popup, the inspector or a roving-focus widget owns the arrow
       // keys while it holds focus: nudging the canvas behind an open Select
       // (and eating the key the list needs) is never what the arrow meant.
-      // A modal dialog blocks the canvas wherever focus is (#244).
-      if (keyOwner(e.target) || dialogOpen()) return;
+      // A modal dialog blocks the canvas wherever focus is (#244), and an
+      // in-place session keeps its layer still.
+      if (keyOwner(e.target) || dialogOpen() || editSessionRef.current) return;
       // Already handled on the way up — the 3D can's OrbitControls pan and
       // rotate on the arrows and preventDefault them.
       if (e.defaultPrevented) return;
@@ -1048,7 +1061,8 @@ export const DocumentEditor = memo(function DocumentEditor({
   }, []);
 
   // Delete / Backspace removes the selected layers (the Remove Layer
-  // command) when focus is on the canvas or the page. Gated like the nudge:
+  // command) when focus is on the canvas or the page and no in-place
+  // session is open. Gated like the nudge:
   // a field, popup, the inspector or a widget owns the key, and so does a
   // focused Layers row, which removes with its own focus hand-off. So does
   // any other focused button (a toolbar control) and anything inside the
@@ -1059,7 +1073,7 @@ export const DocumentEditor = memo(function DocumentEditor({
     const onKey = (e: KeyboardEvent) => {
       if (!activeRef.current || (e.key !== "Delete" && e.key !== "Backspace")) return;
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
-      if (keyOwner(e.target) || dialogOpen()) return;
+      if (keyOwner(e.target) || dialogOpen() || editSessionRef.current) return;
       if ((e.target as Element | null)?.closest?.("[data-layer-id], button, [data-sonner-toaster]")) return;
       const cmd = commandsRef.current.find((c) => c.id === "layer-remove");
       if (!cmd || cmd.disabled) return;
@@ -1378,8 +1392,9 @@ export const DocumentEditor = memo(function DocumentEditor({
     active: active && viewMode === "2d" && !settingsOpen && !covered,
     layer: inspected?.layer, selected, rows, layers: settledLayers, guides, shift: BLEED_SHIFT,
     // Each guide choice, move or removal is a distinct undo step, even
-    // when it immediately follows another edit.
-    shared, patchMany: (entries) => patchMany(entries, false), rowBoxes, waitForBoxes,
+    // when it immediately follows another edit; only a held arrow key's
+    // repeats fold into the step its first press opened.
+    shared, patchMany: (entries, held = false) => patchMany(entries, held), rowBoxes, waitForBoxes,
   });
   const { previewLayers, picker } = anchors;
   /** Every layer's resolved box for the current draw list — one full place
@@ -1390,10 +1405,16 @@ export const DocumentEditor = memo(function DocumentEditor({
     : undefined, [canvasAssets, previewLayers]);
   /** Layers drawn past the die (#607): dotted in Layers like an invalid value,
    *  with a line in the inspector, but they do NOT block export. */
-  const pastDie = useMemo(() => drawBoxes
-    ? outsideGuides(drawBoxes,
-      guideLines({ physical: master.physical, guides: { left: null, center: null, right: null, top: null, bottom: null } }))
-    : new Set<string>(), [drawBoxes, master.physical]);
+  const pastDie = useMemo(() => {
+    // A guide preview moves only the drawing; the warning describes the
+    // document, so it measures the committed layers while one is showing.
+    const boxes = previewLayers === settledLayers ? drawBoxes
+      : canvasAssets && layerBoxes(settledLayers, canvasAssets.m, canvasAssets.planAssets);
+    return boxes
+      ? outsideGuides(boxes,
+        guideLines({ physical: master.physical, guides: { left: null, center: null, right: null, top: null, bottom: null } }))
+      : new Set<string>();
+  }, [drawBoxes, previewLayers, settledLayers, canvasAssets, master.physical]);
   // Keyed on the ids, not the Set: pastDie is rebuilt on every keystroke, and a
   // new Map each time would re-render the memoized LayerList per key (#605).
   const pastDieKey = [...pastDie].join("\0");
@@ -2776,7 +2797,7 @@ export const DocumentEditor = memo(function DocumentEditor({
           back on return) so a confirm can only write the visible tab's master. */}
       {pendingSave && (
         <Suspense fallback={active ? <DialogLoading /> : null}>
-          <MasterSaveReview open={active} as={pendingSave.as} changes={masterChangeList}
+          <MasterSaveReview open={active} as={pendingSave.as} changes={masterChangeList} unit={unit}
             target={master.variants.find((v) => v.id === version)?.name}
             onCancel={() => { settleReview(false); setPendingSave(null); }}
             onConfirm={(promote) => {
@@ -2988,14 +3009,15 @@ export const DocumentEditor = memo(function DocumentEditor({
               selected={selected}
               onPick={pick}
               // Live per-keystroke updates so the canvas render IS the edit
-              // feedback, folded into one undo step per session. Keystrokes
+              // feedback, folded into one undo step per session (inPlaceStep;
+              // an undo or another edit mid-session starts a new one). Keystrokes
               // learn no choice (every prefix would join the list); the
               // session's final value is learned once, on commit, inside
               // that same undo step.
-              onEditUppercase={(id, uppercase, first) => patch(id, { style: { uppercase } }, !first)}
+              onEditUppercase={(id, uppercase, first) => patch(id, { style: { uppercase } }, inPlaceStep(first))}
               fontFamily={family}
-              onEditType={phone ? undefined : (id, change, first) => patch(id, change, !first)}
-              onEditText={(id, lines, first) => edit((d) => setContentIn(d, id, lines, false), !first)}
+              onEditType={phone ? undefined : (id, change, first) => patch(id, change, inPlaceStep(first))}
+              onEditText={(id, lines, first) => edit((d) => setContentIn(d, id, lines, false), inPlaceStep(first))}
               onEditCommit={(id) => edit((d) => learnValueIn(d, id), true)}
               onDrag={onDrag}
               onResize={onResize}
@@ -3114,21 +3136,12 @@ export const DocumentEditor = memo(function DocumentEditor({
             </div>
             {view === "compare" && <span id={compareId} className="ml-2 shrink-0 text-xs text-muted-foreground">{t("Compare")}</span>}
             {proofProfile && view !== "mask" && <>
-              <button type="button" aria-pressed={proof.enabled} aria-busy={proof.pending && !proof.warning}
+              <button type="button" aria-pressed={proof.enabled} aria-busy={proof.pending}
                 title={t("Preview print colors with {{profile}}", { profile: proofProfile.name })}
                 onClick={proof.toggle}
                 className={`ml-2 flex shrink-0 items-center gap-1.5 rounded border border-border ${segmentClass(proof.enabled)}`}>
-                {proof.pending && !proof.warning && <span aria-hidden="true" className="size-3 animate-spin rounded-full border border-current border-r-transparent" />}
+                {proof.pending && <span aria-hidden="true" className="size-3 animate-spin rounded-full border border-current border-r-transparent" />}
                 {t("Proof colors")}
-              </button>
-              <button type="button" aria-pressed={proof.warning} aria-busy={proof.pending && proof.warning}
-                title={t("Highlight colors outside {{profile}} in magenta", { profile: proofProfile.name })}
-                onClick={proof.toggleWarning}
-                className={`ml-2 flex shrink-0 items-center gap-1.5 rounded border border-border ${segmentClass(proof.warning)}`}>
-                <span aria-hidden="true" className={proof.pending && proof.warning
-                  ? "size-3 animate-spin rounded-full border border-current border-r-transparent"
-                  : "size-3 rounded-sm border border-foreground/25 bg-[#ff00ff]"} />
-                {t("Gamut warning")}
               </button>
             </>}
             {viewMode === "can" && (
@@ -3203,9 +3216,8 @@ export const DocumentEditor = memo(function DocumentEditor({
               ? "z-30 overflow-y-auto border-l-0! bg-sidebar data-[side=right]:w-[300px] data-[side=right]:sm:max-w-none data-[side=bottom]:h-(--bottom-sheet-height)"
               : "group/inspector pointer-events-none w-max max-w-screen max-h-dvh bg-transparent shadow-none transition-opacity duration-100 motion-reduce:transition-none",
               inspectorHidden && "invisible")}>
-            <PickerProfile.Provider value={proofProfile}>
             {inspected && (
-              <LayerInspector key={inspected.layer.id} layer={inspected.layer}
+              <LayerInspector key={inspected.layer.id} layer={inspected.layer} error={errors[inspected.layer.id]}
                 anchor={phone ? undefined : {
                   pane: previewPane, page: inspectorPage, liveView, box: inspectorBox, layerId: inspected.layer.id,
                 }}
@@ -3216,11 +3228,14 @@ export const DocumentEditor = memo(function DocumentEditor({
                 layerNames={rows.map((r) => ({ id: r.layer.id, name: r.layer.name }))}
                 overridden={overridden}
                 onChange={(p) => patchShared(inspected.layer, p)}
+                onFormat={(key, mode) => patchMany(formatPatch(inspected.layer, peersOf(inspected.layer.id), key, mode))}
                 onReset={resetOverride}
                 onPickGuide={() => {
                   if (!twoD) show2d("art");
                   anchors.start();
                 }}
+                onResetGuide={anchors.resetSelected}
+                onMatchGuide={anchors.matchSelected}
                 onDetachGuide={anchors.detachSelected}
                 onUnbind={() => onUnbind(inspected.layer.id)}
                 onBind={(to, side) => {
@@ -3242,7 +3257,6 @@ export const DocumentEditor = memo(function DocumentEditor({
                 onDuplicateMask={() => duplicateLayer(inspected.layer.id)}
                 showCloseButton />
             )}
-            </PickerProfile.Provider>
           </SheetContent>
         </Sheet>
         {active && <CommandMenu actions={commands} checked={checked} />}

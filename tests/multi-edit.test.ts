@@ -2,7 +2,7 @@
 // reaches (src/model/multiEdit.ts): a change goes to every selected layer
 // that has the control it came from, and to nothing else.
 import { describe, expect, it } from "vitest";
-import { isMixed, pickPaths, sharedPatch, sharesPath } from "../src/model/multiEdit";
+import { formatPatch, isMixed, pickPaths, sharedPatch, sharesPath } from "../src/model/multiEdit";
 import type { BarcodeLayer, ImageLayer, QrLayer, TextLayer } from "../src/model/layers";
 
 const STYLE = { fill: "#F3CD80", layer: "metallic" } as const;
@@ -149,5 +149,22 @@ describe("pickPaths and sharesPath", () => {
   it("says whether a path's control exists on the other layer", () => {
     expect(sharesPath(text(), peer(qr()), "style.fill")).toBe(true);
     expect(sharesPath(text(), peer(qr()), "size")).toBe(false);
+  });
+});
+
+describe("formatPatch", () => {
+  it("converts each selected layer's own colour and leaves strokes that are off alone", () => {
+    const shown = text({ style: { ...STYLE, fill: "#336699", stroke: "#000000" } });
+    const red = text({ id: "red", style: { ...STYLE, fill: "#ff0000" } });
+    const off = barcode({ style: { ...STYLE, fill: "cmyk(0,0,0,100)", stroke: "none" } });
+    const page = image({ id: "texture", role: "background", style: { ...STYLE, fill: "#00ff00" } });
+    expect(formatPatch(shown, [peer(red), peer(off), peer(page)], "fill", "cmyk")).toEqual([
+      ["name", { style: { fill: "cmyk(66.67,33.33,0,40)" } }],
+      ["red", { style: { fill: "cmyk(0,100,100,0)" } }],
+    ]);
+    expect(formatPatch(shown, [peer(red), peer(off)], "stroke", "cmyk")).toEqual([
+      ["name", { style: { stroke: "cmyk(0,0,0,100)" } }],
+    ]);
+    expect(formatPatch(red, [peer(off)], "fill", "hex")).toEqual([["barcode", { style: { fill: "#000000" } }]]);
   });
 });

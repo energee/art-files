@@ -6,6 +6,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { DEFAULT_RENDER } from "../src/settings";
+import { cssFill } from "../src/layout";
 import type { TextLayer } from "../src/model/layers";
 
 // Written against the Lolev layers and its "lolev" id (barcode, QR, Collab),
@@ -588,6 +589,26 @@ it("undoes inline font, size and typing together without changing the preceding 
   });
 });
 
+// ⌘Z mid-session takes back the session's step; the next keystroke opens a
+// new one rather than folding into whatever came before the session.
+it("an in-place edit after an undo in the same session is its own step", async () => {
+  await withCanvasEditor(async (p) => {
+    const name = layerOf(p(), "name") as TextLayer;
+    const text = () => (layerOf(p(), "name") as TextLayer).lines[0].text;
+    const typed = (value: string) => [{ ...name.lines[0], text: value }];
+    await act(async () => p().onEditType!("wordmark", { size: 27 }, true));
+    await act(async () => p().onEditText("name", typed("Aurora"), true));
+    await act(async () => p().onEditText("name", typed("Aurora B"), false));
+    await pressUndo();
+    expect(text()).toBe(name.lines[0].text);
+    await act(async () => p().onEditText("name", typed("Borealis"), false));
+    expect(text()).toBe("Borealis");
+    await pressUndo();
+    expect(text()).toBe(name.lines[0].text);
+    expect(layerOf(p(), "wordmark")).toMatchObject({ size: 27 });
+  });
+});
+
 it("each arrow nudge has its own undo step (#287)", async () => {
   const { container, unmount } = await mountEditor();
   try {
@@ -877,5 +898,37 @@ it("Reset to Master clears a layer's overrides, and the header's Remove removes 
     expect(remove.closest("[hidden]")).toBeNull();
     await act(async () => remove.click());
     expect(p().layers.some((l) => l.id === "name" || l.id === "barcode")).toBe(false);
+  });
+}, 60_000);
+
+// Review #858: a Fill HEX/CMYK format switch on a multi-selection converts
+// each selected layer's OWN colour, never the shown layer's colour on all.
+it("a fill format switch converts each selected layer's own colour", async () => {
+  await withCanvasEditor(async (p, container) => {
+    const rowButton = (id: string) =>
+      container.querySelector(`[data-layer-id="${id}"] [data-slot="sidebar-menu-button"]`) as HTMLButtonElement;
+    await act(async () => rowButton("barcode").click());
+    await act(async () => rowButton("name").dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })));
+    const peerHex = layerOf(p(), "barcode").style.fill;
+    const shownHex = layerOf(p(), "name").style.fill;
+    expect(peerHex).toMatch(/^#/);
+    expect(shownHex).toMatch(/^#/);
+    expect(cssFill(peerHex).toLowerCase()).not.toBe(cssFill(shownHex).toLowerCase());
+    const press = async (el: HTMLElement) => act(async () => {
+      for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"])
+        el.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 }));
+      el.click();
+    });
+    await press(document.querySelector<HTMLElement>('[aria-label="Quick Fill color"]')!);
+    await press(document.querySelector<HTMLElement>('[aria-label="Fill color format"]')!);
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent === "CMYK")!;
+    await act(async () => {
+      option.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+      option.click();
+    });
+    expect(layerOf(p(), "name").style.fill).toMatch(/^cmyk\(/);
+    expect(cssFill(layerOf(p(), "name").style.fill)).toBe(cssFill(shownHex).toLowerCase());
+    expect(layerOf(p(), "barcode").style.fill).toMatch(/^cmyk\(/);
+    expect(cssFill(layerOf(p(), "barcode").style.fill)).toBe(cssFill(peerHex).toLowerCase());
   });
 }, 60_000);

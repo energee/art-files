@@ -10,8 +10,7 @@ import { Anchor, ChevronDownIcon, Link2, Link2Off, RotateCcw, XIcon } from "luci
 import { isTauri } from "@tauri-apps/api/core";
 import { bindingOf, uppercaseOf } from "@/model/layers";
 import { layerTarget, type GuideTarget } from "@/model/guideAnchor";
-import { SHIPPED_BLEED_IN } from "@/layout";
-import { lengthLabel, type LengthUnit } from "@/rulers";
+import { guideRelationshipText, type LengthUnit } from "@/rulers";
 import type {
   BindingSide, BarcodeLayer, ImageLayer, Layer, QrLayer, Symbology, TextLayer,
 } from "@/model/layers";
@@ -50,6 +49,8 @@ import {
 export const Position = memo(function Position(props: Ctx & {
   layer: Layer; layerNames: readonly { id: string; name: string }[]; onUnbind: () => void; onBind?: (to: string, side: BindingSide) => void;
   onPickGuide?: () => void;
+  /** Zero the guide offset on the selected layers anchored on `axis`. */
+  onResetGuide?: (axis: "x" | "y") => void;
   onDetachGuide?: (axis: "x" | "y") => void;
   /** Several layers are selected: a binding is one layer's, so its rows and
    *  the Bind button are hidden. */
@@ -152,7 +153,7 @@ export const Position = memo(function Position(props: Ctx & {
         </div>
       </div>
       {showX && xTarget && <GuideRelationship target={xTarget} unit={props.unit} badge={xBadge}
-        offset={layer.x} onResetOffset={() => set({ x: 0 })} onDetach={props.onDetachGuide} />}
+        offset={layer.x} onResetOffset={props.onResetGuide} onDetach={props.onDetachGuide} />}
       {showY && typeof y === "number" && yTarget && <GuideRelationship target={yTarget} unit={props.unit} badge={yBadge}
         offset={y} onResetOffset={() => set({ y: 0 })} onDetach={props.onDetachGuide} />}
       {binding && !props.multi && (
@@ -187,30 +188,15 @@ export const Position = memo(function Position(props: Ctx & {
   );
 }, ignoringContent);
 
-const GUIDE_EDGE_NAMES = {
-  left: "Left edge", center: "Horizontal center", right: "Right edge",
-  top: "Top edge", middle: "Vertical center", bottom: "Bottom edge",
-} as const;
-const GUIDE_LINE_NAMES = {
-  left: "Left guide", center: "Center guide", right: "Right guide",
-  top: "Top guide", middle: "Middle guide", bottom: "Bottom guide",
-} as const;
-
 /** The guide relationship is separate from the offset and its source resets. */
 function GuideRelationship(props: {
   target: GuideTarget; unit: LengthUnit; badge: ReactNode; offset: number;
-  onResetOffset: () => void; onDetach?: (axis: "x" | "y") => void;
+  onResetOffset?: (axis: "x" | "y") => void; onDetach?: (axis: "x" | "y") => void;
 }) {
   const { t } = useTranslation();
   const { target } = props;
   const axis = target.axis.toUpperCase();
-  const guide = typeof target.line === "string" ? t(GUIDE_LINE_NAMES[target.line]) : t(
-    target.axis === "x" ? "Vertical guide at {{position}}" : "Horizontal guide at {{position}}",
-    { position: lengthLabel(target.line.point - SHIPPED_BLEED_IN * 72, props.unit) },
-  );
-  const relationship = t("{{axis}}: {{edge}} to {{guide}}", {
-    axis, edge: t(GUIDE_EDGE_NAMES[target.edge]), guide,
-  });
+  const relationship = guideRelationshipText(target, props.unit, t);
   const reset = t("Reset {{axis}} offset to zero", { axis });
   const detach = t("Detach {{axis}} from guide", { axis });
   return (
@@ -218,7 +204,7 @@ function GuideRelationship(props: {
       <span className="min-w-0 flex-1 text-xs text-pretty text-muted-foreground">{relationship}</span>
       <BadgeSlot badge={props.badge} />
       <Button variant="ghost" size="xs" aria-label={reset} title={reset}
-        disabled={props.offset === 0} onClick={props.onResetOffset}>
+        disabled={props.offset === 0 || !props.onResetOffset} onClick={() => props.onResetOffset?.(target.axis)}>
         {t("Reset")}
       </Button>
       <Button variant="ghost" size="icon-xs" aria-label={detach} title={detach}
@@ -558,7 +544,8 @@ export const BarcodeGeometry = memo(function BarcodeGeometry(props: Ctx & { laye
         id={`${id}-modulew`} label={t("Module width")} unit={props.unit} value={layer.moduleW}
         min={0.01} max={10} step={0.01} dragStep={0.05}
         onChange={(moduleW) => set({ moduleW })} />}
-      {warning && <p className="text-[11px] text-warning-text">{warning}</p>}
+      {/* Floating, the warning sits under the toolbar's Module width (LayerInspector). */}
+      {!props.floating && warning && <p className="text-[11px] text-warning-text">{warning}</p>}
       <DimensionField badge={badge(["h"], t("Height"))}
         id={`${id}-h`} label={t("Height")} unit={props.unit} value={layer.h}
         min={1} max={300} {...PT}

@@ -9,6 +9,7 @@
 import { bindingOf, type Layer } from "./layers";
 import { deepEqual, getPath } from "./merge";
 import type { LayerPatch } from "./editRecords";
+import { cssFill, toCmykFill } from "../layout";
 
 /** Another selected layer. `raster` marks an image layer holding PNG/JPEG
  *  art: it has no plate toggle, and is the only image with Tint raster. */
@@ -72,6 +73,22 @@ export function sharedPatch(primary: Layer, others: readonly Peer[], patch: Laye
     const part = sharedPart(primary, other, patch);
     return Object.keys(part).length ? [[other.layer.id, part]] : [];
   })];
+}
+
+/** A Fill or Stroke HEX/CMYK format switch as patchLayers entries. Unlike
+ *  sharedPatch's one value for all, each selected layer that shows Style
+ *  converts its OWN colour. A layer with no ink there (a stroke that is
+ *  off) or already in that format gets nothing. */
+export function formatPatch(
+  primary: Layer, others: readonly Peer[], key: "fill" | "stroke", mode: "hex" | "cmyk",
+): [string, LayerPatch][] {
+  return [{ layer: primary }, ...others].flatMap((other): [string, LayerPatch][] => {
+    const value = other.layer.style?.[key];
+    if (!value || value === "none" || value.startsWith("cmyk") === (mode === "cmyk")) return [];
+    const patch = { style: { [key]: mode === "cmyk" ? toCmykFill(value) : cssFill(value) } } as LayerPatch;
+    const part = other.layer === primary ? patch : sharedPart(primary, other, patch);
+    return Object.keys(part).length ? [[other.layer.id, part]] : [];
+  });
 }
 
 /** `layer`'s values at dotted `paths` ("style.fill") as a patch that sets

@@ -12,7 +12,7 @@ import { parseMaster } from "./layers";
 import { t } from "@/i18n";
 import { isImportedFontId, type ImportedFontId } from "../fontCatalog";
 import { isPlain, unsafePath, type DeepPartial } from "./merge";
-import { mergeLayer, resolveLayers } from "./resolveLayers";
+import { applyDiff, mergeLayer, resolveLayers } from "./resolveLayers";
 import { CENTER_X, GOLD } from "../layout";
 import { KEYLINE } from "../defaults";
 import { DEFAULT_STROKE_LAYER } from "../strokes";
@@ -166,7 +166,8 @@ function withLayer(master: Master, id: string, fn: (l: Entry) => Entry): Master 
  *  guide and a top anchor, since the removed layer's raw `y` means nothing
  *  without its own guideY/vAnchor/binding. Without its box the raw `y` is
  *  copied as a best effort. A new-style `binding` to `id` is detached at the
- *  dependent's own measured box (unbindPatch). */
+ *  dependent's own measured box (unbindPatch), keeping the anchor of the
+ *  layer the entry resolves to. */
 function detacher(master: Master, id: string, boxes?: ReadonlyMap<string, Box>) {
   const where = whereLayerLives(master, id);
   const removed = where === "master"
@@ -181,7 +182,10 @@ function detacher(master: Master, id: string, boxes?: ReadonlyMap<string, Box>) 
     if (entry.binding?.to === id) {
       const box = boxes?.get(key);
       if (!box) throw new Error(`Cannot remove "${id}" without the position of bound layer "${key}"`);
-      return unbindPatch(entry as Layer, box);
+      // A variant's entry for a master layer is a partial diff (a binding, no
+      // anchor): detach the layer it resolves to, or x places by the wrong edge.
+      const base = master.layers.find((l) => l.id === key);
+      return unbindPatch(base ? applyDiff(base, entry as DeepPartial<Layer>) : entry as Layer, box);
     }
     if (isBound(entry.y) && entry.y.below === id) return structuredClone(slot);
     return undefined;
@@ -416,7 +420,7 @@ export function clearOverride(master: Master, variant: string, id: string, path?
 
 /** Attachments are one setting: a promote row or reset must never write a
  *  partial guide, edge binding or legacy below binding (#92). */
-const ATOMIC_KEYS: Record<string, true> = { binding: true, y: true, guideX: true, guideY: true };
+export const ATOMIC_KEYS: Record<string, true> = { binding: true, y: true, guideX: true, guideY: true };
 
 /** Flattens to dotted leaf paths; arrays count as leaves (a `lines` override
  *  is one edit, not one per run), and so do the ATOMIC_KEYS objects. */

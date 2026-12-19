@@ -178,6 +178,20 @@ describe("checkOverrides", () => {
     expect(checkOverrides(layers, { name: { style: { fill: "gold" } } } as never).join())
       .toMatch(/override name style has fill "gold"/);
   });
+  // A guide attachment switches between its string and object forms, and a
+  // line between built-in and custom: the type walk must not compare inside.
+  it("accepts a guide override in either form and still refuses a malformed one", () => {
+    const withGuide = (guideX: unknown) => new Map(lolevMaster().layers.map((l) => [l.id, l.id === "abv" ? { ...l, guideX } as typeof l : l]));
+    const layers = withGuide("left");
+    expect(checkOverrides(layers, { abv: { guideX: { line: "left", edge: "left" } } } as never)).toEqual([]);
+    const objectGuide = withGuide({ line: "left", edge: "left" });
+    expect(checkOverrides(objectGuide, { abv: { guideX: "none" } } as never)).toEqual([]);
+    expect(checkOverrides(objectGuide, { abv: { guideX: { line: { id: 3, point: 40 }, edge: "left" } } } as never)).toEqual([]);
+    expect(checkOverrides(layers, { abv: { guideX: { line: "middle", edge: "left" } } } as never).join())
+      .toMatch(/guideX/);
+    expect(checkOverrides(layers, { abv: { y: "big" } } as never).join()).toMatch(/abv/);
+    expect(checkOverrides(layers, { abv: { binding: { to: 3 } } } as never).join()).toMatch(/abv/);
+  });
 });
 
 describe("inspectMaster", () => {

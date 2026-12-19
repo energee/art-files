@@ -252,12 +252,29 @@ export function parseFill(fill: Fill): { rgb: { r: number; g: number; b: number 
   };
 }
 
+/** A grey: equal RGB channels. Neutral HEX vectors (text, shapes, strokes)
+ *  print on the K plate alone, never through the printer profile, so the
+ *  PDF and the proof both route them by this test. */
+export function isNeutral({ r, g, b }: { r: number; g: number; b: number }): boolean {
+  return r === g && g === b;
+}
+
 /** Inverse of the unprofiled screen approximation above. Use the maximum
  *  black component so neutral colours print on the K plate alone. */
 export function rgbToCmyk({ r, g, b }: { r: number; g: number; b: number }): [number, number, number, number] {
   const peak = Math.max(r, g, b);
   if (peak === 0) return [0, 0, 0, 100];
   return [(1 - r / peak) * 100, (1 - g / peak) * 100, (1 - b / peak) * 100, (1 - peak) * 100];
+}
+
+/** A fill in the CMYK format: a CMYK recipe unchanged (never round an
+ *  operator's ink recipe), a HEX colour through rgbToCmyk. Two decimals
+ *  preserve every 8-bit RGB channel without filling a small input with
+ *  repeating digits. */
+export function toCmykFill(value: Fill): Fill {
+  const parsed = parseFill(value);
+  if (parsed.cmyk) return value;
+  return `cmyk(${rgbToCmyk(parsed.rgb).map((ink) => formatInk(Math.round(ink * 100) / 100)).join(",")})`;
 }
 
 /** A Fill as a CSS "#rrggbb" for the canvas, picker and swatches: "none"

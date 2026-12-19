@@ -2,7 +2,8 @@
 // the v3 display list (planLayers) by the canvas backend and stacked; a
 // resizable divider reveals the white-ink layer (left side) over the art
 // (right side). Click selects the layer under the cursor (hittestLayers);
-// double-clicking (or double-tapping) a text layer edits it IN PLACE — the
+// clicking the selected text layer, double-clicking (or double-tapping) it,
+// Enter, the inspector's T button or Tab edits it IN PLACE — the
 // same rich-lines field the sidebar uses (TextEditor's useTextField), sized
 // to the drawn glyphs, a pill toolbar floating above it, or a plain box for
 // a number/code layer — applying live, one undo step per session. Pointer-
@@ -115,7 +116,9 @@ export const PreviewCompare = forwardRef<
      *  picker's commit rule). */
     onEditCommit: (id: string) => void;
     onEditUppercase: (id: string, uppercase: boolean, first: boolean) => void;
-    onEditType?: (id: string, patch: Patch, first: boolean) => void;
+    /** The pill's font and size. False when the patch changed nothing (no
+     *  undo step), so the session's next edit still opens one. */
+    onEditType?: (id: string, patch: Patch, first: boolean) => boolean;
     fontFamily?: string;
     /** Drag-to-move: called on every pointermove past the threshold with
      *  the CUMULATIVE delta from the drag's start, in label points, `first`
@@ -273,7 +276,8 @@ export const PreviewCompare = forwardRef<
     return hitTestBoxes(p.xPt, p.yPt, p.xPt < PAGE.w * split / 100 ? hitBoxes : artHits);
   }
 
-  // Inline text editing: double-click (or double-tap) a text layer to edit
+  // Inline text editing: click the selected text layer (or double-click or
+  // double-tap one), or use Enter, the inspector's T button or Tab, to edit
   // it IN PLACE over the artwork. Every keystroke goes straight to the
   // document (see onEditText's doc), so the drawn render is the feedback.
   const [editing, setEditing] = useState<string | null>(null);
@@ -612,7 +616,7 @@ export const PreviewCompare = forwardRef<
           close();
           return true;
         };
-        if (usesRichText(layer)) {
+        if (usesRichText(layer) && richStart) {
           return (
             <InPlaceRichField
               key={editing}
@@ -621,8 +625,7 @@ export const PreviewCompare = forwardRef<
               proof={canvasRender.drawAssets.proof}
               fontFamily={fontFamily}
               onEditType={onEditType && ((patch) => {
-                onEditType(editing, patch, !edited.current);
-                edited.current = true;
+                if (onEditType(editing, patch, !edited.current)) edited.current = true;
               })}
               box={b}
               point={start?.point}
