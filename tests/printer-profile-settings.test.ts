@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+// printer-profile-settings.test.ts — the printer profile selection in saved
+// render settings.
 import { afterEach, expect, it } from "vitest";
 import { activePrinterProfile, DEFAULT_RENDER, loadRenderSettings, saveRenderSettings, setCmykPdf } from "../src/settings";
 

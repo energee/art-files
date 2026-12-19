@@ -65,7 +65,8 @@ function subscribePrefs(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-const skipSubscribe = () => () => {};
+/** A no-op subscribe for useSyncExternalStore when there is no store. */
+export const skipSubscribe = () => () => {};
 
 /** A stable setter for one preference, taking a value or an updater like
  *  useState's. */

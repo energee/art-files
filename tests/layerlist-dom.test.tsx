@@ -10,6 +10,7 @@
 import { act, createElement, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createLayerHover } from "../src/components/layerHover";
 import { LayerList, type LayerListProps } from "../src/components/LayerList";
 import type { LayerRow, VariantChip } from "../src/model/rows";
 import { SidebarProvider } from "../src/components/ui/sidebar";
@@ -170,24 +171,24 @@ describe("LayerList", () => {
     render(props);
     const name = rowFor("wordmark").querySelector<HTMLElement>('[data-slot="sidebar-menu-button"]')!;
     const eye = byLabel("Brand: enabled");
-    const lock = byLabel("Brand: locked");
+    const lock = byLabel("Lock Brand");
     expect(lock.getAttribute("aria-pressed")).toBe("false");
     expect(lock.title).toBe("Lock");
     act(() => lock.focus());
     expect(document.activeElement).toBe(lock);
     click(lock);
     expect(props.onToggle).toHaveBeenLastCalledWith("wordmark", "locked", true);
-    expect(byLabel("Brand: locked").getAttribute("aria-pressed")).toBe("true");
-    expect(byLabel("Brand: locked").title).toContain("Unlock on canvas.");
+    expect(byLabel("Lock Brand").getAttribute("aria-pressed")).toBe("true");
+    expect(byLabel("Lock Brand").title).toContain("Unlock on canvas.");
     expect(byLabel("Brand: enabled")).toBe(eye);
     expect(document.activeElement).toBe(name);
 
     // A separate render preserves the model's locked state, not a local hover state.
     render({ ...props, selected: ["name"] });
-    expect(byLabel("Brand: locked").getAttribute("aria-pressed")).toBe("true");
-    click(byLabel("Brand: locked"));
+    expect(byLabel("Lock Brand").getAttribute("aria-pressed")).toBe("true");
+    click(byLabel("Lock Brand"));
     expect(props.onToggle).toHaveBeenLastCalledWith("wordmark", "locked", false);
-    expect(byLabel("Brand: locked").getAttribute("aria-pressed")).toBe("false");
+    expect(byLabel("Lock Brand").getAttribute("aria-pressed")).toBe("false");
     expect(byLabel("Brand: enabled")).toBe(eye);
     expect(document.activeElement).toBe(name);
     expect(props.onSelect).not.toHaveBeenCalled();
@@ -195,10 +196,22 @@ describe("LayerList", () => {
 
   // Page art can't be dragged, so a lock does nothing there: no lock icon
   // (the shipped background and mask are locked) and no Lock menu item.
+  // ⌘, opens Settings over the editor and unmounts the list under a still
+  // pointer, which then never leaves the row: the canvas outline must not stick.
+  it("clears its hover when the hovered row unmounts", () => {
+    const hover = createLayerHover();
+    render(baseProps({ hover }));
+    act(() => { rowFor("wordmark").firstElementChild!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })); });
+    act(() => { rowFor("wordmark").firstElementChild!.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" })); });
+    expect(hover.get()).toBe("wordmark");
+    act(() => { root.render(createElement("div")); });
+    expect(hover.get()).toBeNull();
+  });
+
   it("offers no lock on page art", async () => {
     render(baseProps());
-    expect(byLabel("Background: locked")).toBeNull();
-    expect(byLabel("Metallic mask: locked")).toBeNull();
+    expect(byLabel("Lock Background")).toBeNull();
+    expect(byLabel("Lock Metallic mask")).toBeNull();
     await act(async () => {
       rowFor("background").firstElementChild!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
       await Promise.resolve();
@@ -305,7 +318,7 @@ describe("LayerList", () => {
   it("does not edit a value from row controls or steal the rename field's keys", () => {
     const props = render(baseProps({ selected: ["wordmark"], onEditContent: vi.fn() }));
     expect(keydown(byLabel("Brand: enabled"), "Enter").defaultPrevented).toBe(false);
-    expect(keydown(byLabel("Brand: locked"), "Enter").defaultPrevented).toBe(false);
+    expect(keydown(byLabel("Lock Brand"), "Enter").defaultPrevented).toBe(false);
     dblclick(rowFor("wordmark").querySelector('[data-slot="sidebar-menu-button"]')!);
     const input = rowFor("wordmark").querySelector("input")!;
     input.value = "New brand";
@@ -844,17 +857,17 @@ describe("on a touch screen", () => {
       render(props);
     });
     render(props);
-    expect(byLabel("Brand: locked")).toBeNull();
+    expect(byLabel("Lock Brand")).toBeNull();
     finger(nameButton("wordmark"), "touchstart");
     await wait(500);
     expect(menuItems()).toContain("Lock");
     finger(nameButton("wordmark"), "touchend");
     await act(async () => { menuItem("Lock").click(); await Promise.resolve(); });
     expect(props.onToggle).toHaveBeenLastCalledWith("wordmark", "locked", true);
-    expect(byLabel("Brand: locked").getAttribute("aria-pressed")).toBe("true");
-    click(byLabel("Brand: locked"));
+    expect(byLabel("Lock Brand").getAttribute("aria-pressed")).toBe("true");
+    click(byLabel("Lock Brand"));
     expect(props.onToggle).toHaveBeenLastCalledWith("wordmark", "locked", false);
-    expect(byLabel("Brand: locked")).toBeNull();
+    expect(byLabel("Lock Brand")).toBeNull();
     expect(document.activeElement).toBe(nameButton("wordmark"));
   });
 

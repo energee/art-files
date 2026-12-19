@@ -6,20 +6,25 @@ that section to the new version (see .agents/release-steward.md).
 
 ## [Unreleased]
 
+### Changed
+- **Rendered and Can** start preparing when you hover or focus either control. Rendered opens without loading the can model. Switch back from Label or Mask within 30 seconds to reuse an unchanged preview.
+
+### Fixed
+- Detaching or deleting a guide after a label fails to load now reports the failure instead of saying it is still loading. The guide and its layers stay unchanged until loading succeeds.
+- **Numbers on the label accept a decimal comma.** `5,8` saves and prints as typed; arrow steps keep its comma and precision and respect the limits.
+
+## [0.1.126] - 2026-12-17
+
 ### Added
 - **Choose HEX or CMYK** in the fill and stroke pickers. Enter four ink percentages for exact text and vector colours. **Settings → Output → PDF colors → CMYK** also converts images, textures and hex colours while keeping White Ink separate. Leave **Original** selected for existing output.
 - **Use your printer’s ICC profile.** Import a CMYK `.icc` or `.icm` in Output settings to convert RGB artwork for your press and embed the profile in print and artwork PDFs. The separate mask stays unchanged.
 - **Proof colors** in the preview toolbar compares your artwork with a simulation of the selected printer profile. It leaves the label, White Ink mask and exports unchanged.
-- **Gamut warnings** in the HEX picker stripe colours the selected printer profile cannot closely reproduce. Click the suggested swatch to apply a close printable match, or keep your original.
-- **Gamut warning** in the preview toolbar highlights out-of-gamut artwork in magenta, with or without Proof colors. The highlights never print.
 
 ### Changed
-- **Rendered and Can** start preparing when you hover or focus either control. Rendered opens without loading the can model. Switch back from Label or Mask within 30 seconds to reuse an unchanged preview.
-- If you regularly use **Rendered or Can**, Captiva prepares your last 3D view locally while the editor is idle. Smaller previews can show the artwork first and sharpen it after the first frame or when you zoom. Print exports are unchanged.
 - **Icons drawn for label printing.** The white ink toggle, the Metallic mask and Background rows, and the one-can and four-pack buttons have their own icons, and every icon is drawn with a lighter line. On the recovery bar, Discard is a trash button (hover for its name) and Restore is green.
 - In **Position**, hover a guide to preview the nearest edge or centre under your pointer. Click to anchor, choose another alignment icon, or fine-tune with the arrow keys after anchoring. Custom guides save with the layers anchored to them. Moving a guide moves those layers together; removing it leaves them in place.
 - **The desktop inspector floats beside the selected layer.** The stroke ring previews outline thickness; hover to read its width. Fill and stroke pickers put the colour field and hue slider first, with a live colour preview and saved swatches above the print settings. The metallic button switches the fill plate in one click. Open Position or layer settings directly. Hover over a changed setting to reset it or a layer row to lock it. The toolbar follows your selection without shrinking the preview.
-- Click the **layer name** beside the sliders to rename, hide, lock or remove a layer and edit its settings. **Position** keeps coordinates, guides, rotation and binding together. Visibility and lock changes no longer add reset arrows.
+- Click the **sliders** to rename, hide, lock or remove a layer and edit its settings. Hover for the layer name, or select several layers to see their count. **Position** keeps coordinates, guides, rotation and binding together. Visibility and lock changes no longer add reset arrows.
 - **Edit text and numbers directly on the label.** In Label, Mask and Compare, click selected text again or press Enter on the canvas or selected layer row. Change font and size while typing, then click another text layer to continue there. Numbers select just the value, leaving the suffix intact. Code and choice fields remain available in the inspector.
 - **Find a layer without selecting it.** Hover over a row to outline the layer on the label, or point at the artwork to highlight the matching row. The same neutral outline stays in place as you click, with resize handles that stay centered and the same size at every zoom.
 - **Rename a layer and its matching placeholder together.** Choose **Customize placeholder** only when you need different text. Existing custom hints stay separate.
@@ -27,6 +32,23 @@ that section to the new version (see .agents/release-steward.md).
 - **No visible change to labels.** Font handling was reorganized so labels can later be rendered outside the app.
 
 ### Fixed
+- **The floating toolbar shows warnings for what it holds.** A too-narrow barcode Module width and an invalid number value now appear under the toolbar, and controls the selected layers differ on show the ≠ mark above the colour swatches and metallic button.
+- **Editing on the label is steadier.** A press beside a number or choice value no longer drops the cursor, so Backspace can't remove the layer; Delete and the arrow keys leave the layer alone while you edit it. Undo during text editing shows on the label and is not typed back in. The text toolbar moves off text that grows under it, and otherwise holds still, also while you use its Size or Font. Tab moves from Size to the next toolbar button. Bold or white ink on part of a line stays selected on older macOS.
+- **Number steps keep their decimals.** Arrow keys on the label step 5.0 to 6.0 and stop at a fractional limit. Confirming an IME candidate with Enter no longer ends the edit.
+- **Undo and layer changes during an edit on the label.** Re-choosing the current font, or undoing mid-edit, no longer merges your next typing into the previous undo step. Switching a layer to text while its value is being edited no longer breaks the preview.
+- **Clearer screen reader names.** The Layers lock button is named Lock, with its on or off state announced separately. Position and layer settings buttons announce only whether their panel is open.
+- **The floating inspector holds still while you use it,** also when the window has a fractional size. The layer outline no longer sticks when Settings opens over a hovered row.
+- **Dragged guides land on whole output pixels.** A guide you drag or add saves a clean position (0.12 pt steps at 600 DPI) instead of pointer noise. Arrow keys still move a guide by exactly 1 pt (Shift: 10 pt).
+- **Guide badges name the line they follow.** The position guide that sets X now reads "Vertical guide" and the one that sets Y "Horizontal guide", in its reset badge and mixed mark, matching the guide picker.
+- **Show and Lock reset by clicking back.** Returning either to the master's value now also clears a variant's change to it, so no leftover change remains.
+- **Labels with guide anchors generate again.** `npm run generate` no longer refuses a label whose anchor switches between a built-in guide and a guide-and-edge choice.
+- **Guide rows act only on anchored layers.** With several layers selected, Reset offset leaves layers without a guide in place, and matching a differing guide anchors each layer to it without moving it.
+- **Removing a layer keeps its neighbours in place.** A layer bound to a layer a variant adds no longer shifts by its own width when that layer is removed.
+- **Saved variants clear a guide cleanly.** Clearing a guide on a layer a variant adds no longer leaves a value that made later removals, unbinds or detaches fail.
+- **Custom guides stay one guide.** Layers anchored to the same custom guide keep moving together after a bleed change, and a moved guide stays where you put it once its last layer is removed.
+- **Holding an arrow on a guide is one undo step.** It works like nudging a layer. ⌘ and Ctrl shortcuts reach the app while the guide picker is open, and pinching over it no longer zooms the whole page.
+- **Locked layers stay put.** A custom guide that a locked layer is anchored to no longer moves.
+- **Re-picking a layer's current guide changes nothing.** No reset badge appears. Save Master names a promoted guide the way the inspector does, and the past-the-edge warning ignores a guide you are only previewing.
 - The toolbar’s stroke preview stays centered as you adjust the width.
 - Style, ABV and other single-line fields keep their floating controls while you edit them on the label. You can open Style suggestions without reselecting the layer.
 - Text keeps its outline while you edit it on the label, including Style and ABV.
@@ -41,6 +63,18 @@ that section to the new version (see .agents/release-steward.md).
 - **Exported colours and spacing match the preview.** Tinting one copy of an image leaves other copies alone. Enlarged PSD headers keep their intended letter spacing.
 - **Editing controls keep the right selection.** Dragging a layer selects it, Settings keeps focus while you type, Escape cancels a zoom edit, and Up Arrow starts at the last suggestion.
 - **The red dot on a layer with a problem is round.** In the Layers list the dot could draw one pixel taller than it was wide. It is now the same width and height on standard and Retina displays.
+- **Tagged artwork prints the way it previews.** With a printer profile, CMYK PDFs convert PNG and JPEG art from its embedded colour profile (Display P3, Adobe RGB) instead of treating it as sRGB. JPEGs marked as stored RGB are no longer read as YCbCr.
+- **Switching HEX and CMYK on several layers keeps each layer's colour.** Each selected layer converts its own fill or stroke, and strokes that were off stay off.
+- **Typing cmyk(…) in the HEX box keeps focus.** The cursor moves to the cyan field instead of leaving the field, so Backspace no longer deletes the selected layer.
+- **Printer profiles with padding after the profile now import.** Files that other colour tools accept are no longer rejected, and the PDF embeds just the profile.
+- A printer profile over 32 MB now says it is too large instead of asking you to choose the file again.
+- **Smaller mask PDFs.** The separate mask no longer carries an unused copy of each image layer's artwork.
+- CMYK export handles large JPEG photos up to about 80 megapixels instead of failing at about 40.
+- CMYK percentages accept a decimal comma, as typed on phones set to comma locales, and a rejected entry no longer reappears when the colour returns.
+- **Steadier print color previews.** A preview whose artwork cannot load no longer spins forever, and switching tabs keeps the converted colors.
+- **No colour cast in near-black colours without a printer profile.** Above 99% black, CMYK images and HEX colours print black alone; total ink stays at or below 300%.
+- **Smaller CMYK PDFs with photos.** JPEG images stay JPEG in CMYK output, recompressed as CMYK at about their original quality, instead of uncompressed samples about 8 times larger. Like any JPEG save, this is lossy; PNG images keep exact samples.
+- Turning a stroke back on uses the format its picker shows: a CMYK stroke returns as 100% K instead of HEX black.
 
 ## [0.1.125] - 2026-12-12
 

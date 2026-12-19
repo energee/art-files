@@ -63,6 +63,11 @@
 // The bare-stock/flood PDF fixtures have zero changed pixels at 600 DPI.
 // PSD backing geometry is tested; Photoshop visual review remains pending.
 //
+// Collab ON mask PDF re-baselined 2026-12-17 (review of #858): the mask no
+// longer embeds the collab slots' art, which it used only for the soft mask.
+// The 600 DPI raster diff has zero changed pixels
+// (tests/goldens/collab-on-mask-unused-art.diff.png); art/PSD unchanged.
+//
 // Art PDFs re-baselined 2026-09-27 (#339): neutral vectors use DeviceGray.
 // Both 600-DPI RGB raster diffs have zero changed pixels; mask/PSD unchanged.
 //
@@ -148,7 +153,7 @@ describe("collab byte-identity goldens — Collab variant ON, both slots loaded"
   it("art PDF, mask PDF and PSD are byte-for-byte the re-baselined goldens", async () => {
     expect(digests(await shipped(["collab"]))).toEqual({
       art: "0ebb66d399f0d518f9a6bfffaa685f305570004f8dacedbf48ae7502e64ce25f", artLen: 76969,
-      mask: "44fc6ab53d88945c967b4bd979088dd0d558e192abb34aa717946b10843752c2", maskLen: 77449,
+      mask: "164db1af82080ca0cb69f4526db5c710f5ecef2a045e2630112221020622350a", maskLen: 77066,
       psd: "8fa9894c061bd463496d54edbfb8b936e65b3071bf5827afdb7c3aba60821aaa", psdLen: 1179336,
     });
   });

@@ -21,6 +21,20 @@ describe("validateField", () => {
   it("accepts numeric strings for number (form inputs are strings)", () => {
     expect(validateField(decl({ kind: "number", min: 0, max: 20 }), "6.2").ok).toBe(true);
   });
+  it("validates comma decimals numerically, including fractional bounds", () => {
+    const d = decl({ kind: "number", min: 5.7, max: 5.9 });
+    for (const value of ["5,7", "5,8", "5,90", " 5,80 "]) {
+      expect(validateField(d, value).ok, value).toBe(true);
+    }
+    expect(validateField(d, "5,6").error).toBe("Must be at least 5.7.");
+    expect(validateField(d, "6,0").error).toBe("Must be at most 5.9.");
+    expect(validateField(decl({ kind: "number", min: -6, max: -5 }), "-5,8").ok).toBe(true);
+  });
+  it.each(["5,8.0", "5.8,0", "5,,8", "5,8,0", "5,", ",8", "1e1", "0x10", "Infinity"])(
+    "rejects invalid or mixed decimals: %s", (value) => {
+      expect(validateField(decl({ kind: "number" }), value).ok).toBe(false);
+    },
+  );
   it("validates UPC-A check digit for code/upc-a", () => {
     const d = decl({ kind: "code", symbology: "upc-a" });
     expect(validateField(d, "036000291452").ok).toBe(true);   // valid check digit

@@ -140,7 +140,9 @@ it("keeps Position separate from the named layer's actions and settings without 
   const code = field();
   const name = document.querySelector<HTMLInputElement>("#barcode-name")!;
   const properties = document.querySelector<HTMLButtonElement>('button[aria-label$=": Layer properties"]')!;
-  expect(properties.textContent).toBe(name.value);
+  expect(properties.textContent).toBe("");
+  expect(properties.title).toContain(name.value);
+  expect(properties.getAttribute("aria-label")).toContain(name.value);
   const height = document.querySelector("#barcode-h")!;
   const x = document.querySelector("#barcode-x")!;
   expect(x.closest("[hidden]")).not.toBeNull();

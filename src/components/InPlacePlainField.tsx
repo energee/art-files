@@ -9,7 +9,7 @@ import { facesOf } from "@/planLayers";
 import type { LayerBox } from "@/hittestLayers";
 import type { TextLayer, TextLine } from "@/model/layers";
 import { uppercaseOf } from "@/model/layers";
-import { validateLayerInput } from "@/model/fields";
+import { parseNumberInput, validateLayerInput } from "@/model/fields";
 import { PAGE, trackedWidth } from "@/layout";
 import { FACE_WEIGHT } from "@/fonts";
 import { cn } from "@/lib/utils";
@@ -78,6 +78,14 @@ export function InPlacePlainField(props: {
       }}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
+      // The input is only as wide as its value: a press elsewhere in the box
+      // keeps (or brings back) focus in it rather than dropping it to <body>.
+      onMouseDown={(e) => {
+        const input = e.currentTarget.querySelector("input");
+        if (e.target === input) return;
+        e.preventDefault();
+        input?.focus();
+      }}
       onKeyDown={tabOutKey(props.onTabOut)}
     >
       {/* The row the field sits on. Unrotated it just fills the box;
@@ -111,20 +119,27 @@ export function InPlacePlainField(props: {
           }}
           onChange={(e) => onApply([{ ...st, text: e.target.value }])}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            // WebKit's IME-confirming Enter arrives after compositionend as keyCode 229.
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === "Enter" || e.key === "Escape") {
               e.preventDefault(); e.stopPropagation(); onClose();
             }
             if (layer.input !== "number" || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
             e.preventDefault();
             // Keep the native number field's unit step without normalizing
-            // partial decimals (or hiding invalid text) while typing.
-            const n = Number(typed);
+            // partial decimals (or hiding invalid text) while typing, and keep
+            // the typed separator and precision: 5,00 steps to 6,00.
+            const n = typed.trim() ? parseNumberInput(typed) : 0;
             if (!Number.isFinite(n)) return;
-            const digits = Math.min(100, typed.trim().split(".")[1]?.length ?? 0);
-            const stepped = Number((n + (e.key === "ArrowUp" ? 1 : -1)).toFixed(digits));
-            const next = Math.max(layer.min ?? -Infinity, Math.min(layer.max ?? Infinity, stepped));
-            if (String(next) !== typed) onApply([{ ...st, text: String(next) }]);
+            const separator = typed.includes(",") ? "," : ".";
+            const digits = typed.trim().split(separator)[1]?.length ?? 0;
+            const stepped = n + (e.key === "ArrowUp" ? 1 : -1);
+            const clamped = Math.max(layer.min ?? -Infinity, Math.min(layer.max ?? Infinity, stepped));
+            // Retain typed zeros, but never round a fractional bound past itself.
+            const boundDigits = clamped === stepped ? 0 : (String(clamped).split(".")[1]?.length ?? 0);
+            const precision = Math.min(100, Math.max(digits, boundDigits));
+            const next = clamped.toFixed(precision).replace(".", separator);
+            if (next !== typed) onApply([{ ...st, text: next }]);
           }}
           className="min-w-0 shrink-0 bg-transparent text-center outline-none caret-sky-400"
           style={{

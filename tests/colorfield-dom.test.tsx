@@ -1,3 +1,6 @@
+// colorfield-dom.test.tsx — the ink swatch picker (src/components/ColorField.tsx):
+// the toolbar's compact swatches and their picker controls, HEX and CMYK
+// entry, and the phone sheet's inline rows.
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -172,4 +175,20 @@ it("keeps phone fields inline and the stroke width absent until enabled", () => 
   expect(document.querySelector('[aria-label="Quick Fill color"]')).toBeNull();
   click(byLabel("Outer stroke"));
   expect(set).toHaveBeenLastCalledWith({ style: { stroke: "#000000" } });
+});
+
+// Review #858 (ColorField.tsx:158): with the stroke off, the switch turned
+// it on in HEX even when the picker's format menu read CMYK.
+it("turns a stroke on in the format its picker shows", async () => {
+  const { set } = render(text({ style: { ...style, stroke: "none" } }));
+  await open("Quick Stroke color");
+  await open("Stroke color format");
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent === "CMYK")!;
+  await act(async () => {
+    option.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+    option.click();
+  });
+  expect(byLabel("Stroke color format").textContent).toContain("CMYK");
+  click(byLabel("Outer stroke"));
+  expect(set).toHaveBeenLastCalledWith({ style: { stroke: "cmyk(0,0,0,100)" } });
 });

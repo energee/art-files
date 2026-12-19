@@ -48,10 +48,10 @@ View → **Rulers** (`R`) and **Guides** (`G`). 2D only.
 - Ruler zero is the **trimmed** art's top-left, so bleed reads negative
 - Pick inches, millimetres, points or pixels (at the PSD resolution) from the ruler corner, or from View → **Units** when the rulers are hidden. It is the app's one unit: the rulers, the inspector's length fields, the move/resize readout on the canvas and the margin inset all follow it, and it is remembered next time. Font size and letter spacing stay in points. The pixel unit follows Settings → PSD resolution.
 - Locked margin and centre guides come from the trim box and stop at the label's edge; manual guides cross the whole preview. The margin control (ruler corner) sets the safe inset on all four sides
-- Drag from a ruler to add a **manual** guide, or use **Add vertical guide** / **Add horizontal guide** in the ruler-corner settings. Arrow keys move a focused guide by 1 pt (Shift: 10 pt). Kill it with the × in the ruler (on a touch screen the × always shows), by dragging it back into a ruler, or with Delete while it's focused. Manual guides snap to layers as you place them
+- Drag from a ruler to add a **manual** guide, or use **Add vertical guide** / **Add horizontal guide** in the ruler-corner settings. Arrow keys move a focused guide by 1 pt (Shift: 10 pt). Kill it with the × in the ruler (on a touch screen the × always shows), by dragging it back into a ruler, or with Delete while it's focused. Manual guides snap to layers as you place them, and a dragged guide lands on whole output pixels (0.12 pt at 600 DPI)
 - **Guides** is one switch: trim line, margin and centre, and your manual guides, together
 
-Use [Position → Anchor to guide](/docs/inspector#geometry) to attach layers to a manual guide. Moving the guide moves those layers with it, keeping each offset. Deleting the guide detaches the layers without moving them. An ordinary drag that snaps to a guide doesn't attach the layer.
+Use [Position → Anchor to guide](/docs/inspector#geometry) to attach layers to a manual guide. Moving the guide moves those layers with it, keeping each offset. Deleting the guide detaches the layers without moving them. If the label cannot load, fix the reported loading error and try detaching or deleting the guide again; the guide and its layers stay unchanged. An ordinary drag that snaps to a guide doesn't attach the layer.
 
 A manual guide saves with the layers anchored to it. Unused guides stay in their tab. The rulers switch, the Guides switch and the unit are shared by every tab. Guide lines never print.
 
