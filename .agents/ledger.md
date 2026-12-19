@@ -1989,3 +1989,10 @@ no status, no attempts, no delta.
 - delta: Captiva 0.1.127 from main 5fd7f4bd. Synchronized the npm, Cargo and Tauri versions and collected the queued release notes.
 - evidence: release/0.1.127 — 14 release and updater configuration tests passed, plus both release checks (origin/main and --release label-lab-v0.1.126).
 - release: binary-impacting; merging the release PR publishes automatically.
+
+## 2026-12-19 versioned updater URLs
+- finding: [correctness/high] Pending offers could point at downloads removed by the next Pages deployment. The 0.1.126 Apple Silicon Pages URL returned 404 after 0.1.127 went live.
+- status: fixed on fix/versioned-updater-urls
+- delta: Keep latest.json on Pages, but link downloads to the exact GitHub release that supplied the signatures.
+- evidence: fix/versioned-updater-urls on 69a519f3 — generated feeds for 0.1.126 and 0.1.127 matched all eight published archive URLs, SHA-256 digests and signature files. 22 targeted tests and the release check against origin/main passed.
+- release: feed generation only; no binary or version change. Already cached offers require a fresh check.
