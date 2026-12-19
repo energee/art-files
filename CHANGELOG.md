@@ -4,10 +4,12 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
-## [0.1.128] - 2026-12-19
+## [Unreleased]
 
 ### Security
 - Captiva now allows WebAssembly compilation in preparation for Illustrator keyline export. JavaScript evaluation from text and remote scripts remain blocked.
+
+## [0.1.128] - 2026-12-19
 
 ### Changed
 - **Update available**, download progress and **Restart to finish** now appear at the top right of the window.

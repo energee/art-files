@@ -2033,7 +2033,7 @@ no status, no attempts, no delta.
 - finding: [correctness/high] Expanded keylines closed the Lolev wordmark's o counter and left small gaps near the warning's i-dots.
 - status: fixed on feat/ai-export-runtime; Illustrator and physical scan gates open
 - delta: Preserve even-odd keylines, bridge folded interiors, and compare builder output with print on RGB, process plates and White Ink. Added raster PPI and decoded sample checks, shipped and synthetic fixtures, and a code matrix.
-- evidence: feat/ai-export-runtime on 83cdc22a — 192 tests across 17 files, production build, scoped ESLint and release metadata passed. All 168 backed linear and dots QR combinations decoded. Extra halo-only controls: 16 of 36 unreadable on both outputs (all linear symbols on dark, UPC-A on texture). No Illustrator resave verified.
+- evidence: feat/ai-export-runtime on 379eb6d4 — 192 tests across 17 files, production build, scoped ESLint, Knip and release metadata passed. All 168 backed linear and dots QR combinations decoded. Extra halo-only controls: 16 of 36 unreadable on both outputs (all linear symbols on dark, UPC-A on texture). No Illustrator resave verified.
 - release: binary-impacting; existing Illustrator preparation note under Unreleased, no version bump or app command.
 ## 2026-12-19 release-0.1.128
 - status: done
