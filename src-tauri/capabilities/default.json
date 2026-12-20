@@ -19,6 +19,10 @@
     "dialog:allow-message",
     "opener:allow-reveal-item-in-dir",
     {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://*" }, { "url": "http://*" }]
+    },
+    {
       "identifier": "fs:allow-read-file",
       "allow": [
         { "path": "**/*.[lL][aA][bB][eE][lL]" },

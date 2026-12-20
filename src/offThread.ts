@@ -40,18 +40,22 @@ export function buildOffThread<Job>(
   let worker: BuildWorker<Job>;
   try { worker = create(); } catch { return run(job); }
   return new Promise<Uint8Array>((resolve, reject) => {
-    let transferred = false;
+    let posted = false;
     const fallBack = () => {
       worker.terminate();
       run(job).then(resolve, reject);
     };
     worker.onmessage = ({ data }) => {
       if ("ready" in data) {
+        // WebKit can run the worker entry again when a lazy chunk imports
+        // helpers from it (CanvasKit). The first post already handed off
+        // this job; a second would try to send detached pixels.
+        if (posted) return;
         // A job that can't be cloned (DataCloneError) builds here too: a post
         // that throws has moved nothing, and the idle worker is torn down
         // rather than leaked.
         try { worker.postMessage(job, transfer); } catch { fallBack(); return; }
-        transferred = transfer.length > 0;
+        posted = true;
         return;
       }
       worker.terminate();
@@ -62,7 +66,7 @@ export function buildOffThread<Job>(
     // report: build here instead of failing the export, unless the job's
     // pixels already left.
     worker.onerror = () => {
-      if (!transferred) return fallBack();
+      if (!posted || !transfer.length) return fallBack();
       worker.terminate();
       reject(new Error(t("The export stopped unexpectedly. Export again.")));
     };

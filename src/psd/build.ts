@@ -39,7 +39,7 @@ import type { Font } from "@pdf-lib/fontkit";
 import { openFont } from "../fontkit";
 import { glyphPaths } from "../pdf/outline";
 import * as L from "../layout";
-import type { Face, PlacedBarcode, PlacedPaths, PlacedText } from "../plan";
+import type { Face, PlacedBarcode, PlacedImage, PlacedPaths, PlacedText } from "../plan";
 import { digitStartX, strokeSpec } from "../plan";
 import { pageDrawsOn, type PlacedLayer, type PlacedPage } from "../planLayers";
 import { facesOf } from "../planLayers";
@@ -590,6 +590,7 @@ function buildLayers(
             r.stroke?.w,
           ));
         } else if (r.kind === "image") {
+          if (r.printMask && mode === "art") continue;
           // Missing pixels is a no-op on EITHER plate — checked BEFORE the
           // mask branch in rasterItemLayer, matching the PDF and canvas
           // backends: painting the footprint anyway would lay solid white
@@ -635,20 +636,22 @@ function barcodeLayer(name: string, bc: PlacedBarcode, fk: Font, mode: PsdMode):
   );
 }
 
-/** A planned raster image as one PSD layer — the ONE spelling of the
- *  raster-art rules: the natural-size pixels resampled to the placed box;
- *  mask mode recolors them white-ink blue, keeping their alpha, regardless
- *  of the layer's own fill/layer assignment (raster art prints on white ink
- *  under its opaque pixels only — the same rule pdf/build.ts applies, #668). */
+/** A placed raster resampled to its fitted box. Ordinary art prints on white
+ *  ink through its alpha. Print masks instead add ink or knock it out,
+ *  optionally inverting alpha within this box only; neither uses source RGB. */
 function rasterItemLayer(
-  name: string, item: { x: number; y: number; w: number; h: number }, pixels: Rgba, mode: PsdMode,
+  name: string, item: PlacedImage, pixels: Rgba, mode: PsdMode,
 ): Layer {
   const left = Math.round(pos(item.x));
   const top = Math.round(pos(item.y));
   const w = Math.max(1, Math.round(px(item.w)));
   const h = Math.max(1, Math.round(px(item.h)));
   const data = resizeRGBA(pixels, w, h);
-  if (mode === "mask") tintRgba(data, MASK_BLUE);
+  if (mode === "mask") {
+    if (item.printMask?.invert)
+      for (let i = 3; i < data.length; i += 4) data[i] = 255 - data[i];
+    tintRgba(data, item.printMask?.effect === "metallic" ? L.WHITE_HEX : MASK_BLUE);
+  }
   return {
     name, left, top, right: left + w, bottom: top + h,
     imageData: { data, width: w, height: h },

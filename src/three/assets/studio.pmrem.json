@@ -1,0 +1,13 @@
+{
+  "three": "0.187.0",
+  "inputs": {
+    "scripts/inputs/studio.hdr": "ecc9bc6bfc6f783c5450160b1fb36d653d8dcb78284a9863da7df20d6326fd46",
+    "scripts/bake-studio-environment-client.mjs": "c0e2ed3242161caa9edfbfc305e4dad18e8bab1dd3cc860e86e7468c6793ea23",
+    "node_modules/three/build/three.module.js": "104f56145899722094556490d787aae0617cc2fc3382f31df02d724ea1aee341",
+    "node_modules/three/build/three.core.js": "613e370f76638fdef83926642bf256dc9615684922de1ce1f63a8583e5d78578",
+    "node_modules/three/examples/jsm/loaders/HDRLoader.js": "0986b578f9acd14cec74e5ee85e07f45e681b40bcd229a601a0391201f9b5ff1"
+  },
+  "size": 256,
+  "levels": 6,
+  "sha256": "a63b7b6a7a4e53af539b2b920eb09d03562517452572a4f3376e19c02b2f97af"
+}

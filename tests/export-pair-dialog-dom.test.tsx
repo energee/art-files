@@ -77,6 +77,51 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
+it("offers only Illustrator files in the browser picker and writes the outlined file to the handle", async () => {
+  const write = vi.fn();
+  const close = vi.fn();
+  const pick = vi.fn(async () => ({ name: "Chosen.ai", createWritable: async () => ({ write, close }) }));
+  vi.stubGlobal("showSaveFilePicker", pick);
+  try {
+    const core = await import("@tauri-apps/api/core");
+    vi.spyOn(core, "isTauri").mockReturnValue(false);
+    const tab = await mountExport();
+    await act(async () => { await tab.api().exportAi(); });
+    expect(pick).toHaveBeenCalledExactlyOnceWith({
+      suggestedName: "beer.ai", types: [{ description: "AI file", accept: { "application/illustrator": [".ai"] } }],
+    });
+    expect(new TextDecoder().decode(write.mock.calls[0][0].subarray(0, 5))).toBe("%PDF-");
+    expect(close).toHaveBeenCalledOnce();
+    expect(writes()).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("remembers the chosen .ai file separately, asks again for As, and never looks for a mask", async () => {
+  const tab = await mountExport();
+  const labelPath = "/labels/Été IPA.label";
+  const ai = (ask = false) => act(async () => { await tab.api().exportAi({ labelPath, ask }); });
+  save.mockResolvedValueOnce("/out/First.ai").mockResolvedValueOnce(null)
+    .mockResolvedValueOnce("/out/New.ai").mockResolvedValueOnce("/out/Print.pdf");
+  exists.mockResolvedValue(false);
+  await ai();
+  expect(save).toHaveBeenCalledWith({
+    defaultPath: "/labels/Été IPA.ai", filters: [{ name: "AI file", extensions: ["ai"] }],
+  });
+  await ai(true); // cancelled As leaves the first destination alone
+  await ai();
+  await ai(true);
+  expect(save).toHaveBeenCalledTimes(3);
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ defaultPath: "/out/First.ai" }));
+  expect(exists).not.toHaveBeenCalled();
+  await tab.exportPrint({ labelPath });
+  await ai();
+  await tab.exportPrint({ labelPath });
+  expect(writes()).toEqual(["/out/First.ai", "/out/First.ai", "/out/New.ai", "/out/Print.pdf", "/out/New.ai", "/out/Print.pdf"]);
+  expect(save).toHaveBeenCalledTimes(4);
+});
+
 it("writes the mask beside the chosen art file without a second dialog", async () => {
   save.mockResolvedValue("/labels/Renamed.pdf");
   const tab = await mountExport();

@@ -4,11 +4,10 @@
 // field positioned over the layer's drawn glyphs at label metrics, with its
 // Header/Bold/White-ink pill portaled to <body>. Split out of
 // PreviewCompare.tsx (#433), which owns when a session opens and closes.
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { Check, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { LiveView } from "@/useZoomPan";
 import { useTranslation } from "@/i18n";
 import { facesOf } from "@/planLayers";
 import type { LayerBox } from "@/hittestLayers";
@@ -20,7 +19,6 @@ import type { Style } from "@/types";
 import { FACE_WEIGHT } from "@/fonts";
 import { tabOutKey, TextToolbarButtons, useTextField, type LinePaint } from "./TextEditor";
 import { corner, cqh, inkOf, textStroke } from "./previewOverlay";
-import { paneBounds, toolbarPosition } from "./inspectorPlacement";
 import { QuickTypeFields } from "./InspectorQuickTools";
 import type { Patch } from "./LayerInspectorControls";
 import type { CanvasAssets } from "@/canvas/draw";
@@ -43,11 +41,6 @@ function paintFor(faces: { base: Face; bold: Face }, st: Style, proof?: CanvasAs
   };
 }
 
-/** Where the session opened. Inspector edits have no pointer position. */
-export interface RichStart {
-  point?: { x: number; y: number };
-  sheet: HTMLDivElement;
-}
 
 /** The IN-PLACE session for a rich text layer: the same rich-lines engine as
  *  the sidebar field (useTextField), but the contenteditable sits over the
@@ -65,7 +58,7 @@ export function InPlaceRichField(props: {
   onEditType?: (patch: Patch) => void;
   /** The layer's drawn box, label-space points, BLEED_SHIFT applied. */
   box: LayerBox;
-  start: RichStart;
+  point?: { x: number; y: number };
   onTabOut: () => boolean;
   onApply: (lines: TextLine[]) => void;
   onUppercase: (uppercase: boolean) => void;
@@ -75,12 +68,10 @@ export function InPlaceRichField(props: {
    *  as "inside the session" (see PreviewCompare's pointerdown capture effect). */
   fieldRef: React.RefObject<HTMLDivElement | null>;
   toolbarRef: React.RefObject<HTMLDivElement | null>;
-  liveView?: LiveView;
   onOpenProperties?: () => void;
 }) {
   const { t } = useTranslation();
-  const { layer, fontCss, box, start, onApply, onClose, fieldRef, toolbarRef } = props;
-  const { point } = start;
+  const { layer, fontCss, box, point, onApply, onClose, fieldRef, toolbarRef } = props;
   const size = layer.size;
   const leading = (layer.leading ?? 1.2) * size;
   const faces = facesOf(layer);
@@ -102,51 +93,6 @@ export function InPlaceRichField(props: {
       if (rootRef.current?.isConnected && !toolbarRef.current?.contains(document.activeElement)) restoreSelection();
     });
   };
-
-  // The pill moves off text that grows under it, and otherwise holds still:
-  // while typing, and while one of its own controls (Size, Font) is in use.
-  const liveBox = useRef(box);
-  const reposition = useRef(() => {});
-  useLayoutEffect(() => {
-    const pill = toolbarRef.current!;
-    const pane = start.sheet.closest<HTMLElement>('[data-slot="preview-pane"]');
-    const position = () => {
-      const bounds = paneBounds(pane);
-      pill.style.maxWidth = `${bounds.right - bounds.left}px`;
-      const { width, height } = pill.getBoundingClientRect();
-      const { left, top } = toolbarPosition(start.sheet.getBoundingClientRect(), liveBox.current, bounds, width, height);
-      pill.style.left = `${left}px`;
-      pill.style.top = `${top}px`;
-    };
-    reposition.current = position;
-    position();
-    const observer = new ResizeObserver(position);
-    observer.observe(pane ?? start.sheet.parentElement!);
-    observer.observe(start.sheet);
-    observer.observe(pill);
-    const unsubscribe = props.liveView?.subscribe(position);
-    window.visualViewport?.addEventListener("resize", position);
-    window.visualViewport?.addEventListener("scroll", position);
-    return () => {
-      observer.disconnect();
-      unsubscribe?.();
-      window.visualViewport?.removeEventListener("resize", position);
-      window.visualViewport?.removeEventListener("scroll", position);
-    };
-  }, [start, toolbarRef, props.liveView]);
-  useLayoutEffect(() => {
-    liveBox.current = box;
-    const pill = toolbarRef.current;
-    if (!pill || pill.contains(document.activeElement)) return;
-    const sheet = start.sheet.getBoundingClientRect();
-    const scale = sheet.width / PAGE.w;
-    const textLeft = sheet.left + box.x * scale;
-    const textTop = sheet.top + box.y * scale;
-    const p = pill.getBoundingClientRect();
-    const overlaps = p.left < textLeft + box.w * scale && p.right > textLeft
-      && p.top < textTop + box.h * scale && p.bottom > textTop;
-    if (overlaps) reposition.current();
-  }, [box, toolbarRef, start]);
 
   // The hook has seeded the DOM. Let the browser resolve wrapped rows,
   // inline runs, zoom and rotation rather than measuring the text again.

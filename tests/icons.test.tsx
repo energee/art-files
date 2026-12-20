@@ -4,14 +4,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Barcode, Image, QrCode, Type } from "lucide-react";
 import { describe, expect, it } from "vitest";
-import { Can, FourPack, HandMetal, MetalMask, Texture, WhiteInk, layerIcon } from "../src/components/icons";
+import { Can, FourPack, PlateStack, Texture, layerIcon } from "../src/components/icons";
 import type { Layer } from "../src/model/layers";
 
-const layer = (kind: Layer["kind"], role?: "background" | "mask" | "art") => ({ kind, role }) as Layer;
+const layer = (kind: Layer["kind"], role?: "background" | "mask" | "printMask" | "art") => ({ kind, role }) as Layer;
 
 describe("layerIcon", () => {
-  it("gives the two page-art layers their own glyphs", () => {
-    expect(layerIcon(layer("image", "mask"))).toBe(MetalMask);
+  it("gives masks and page texture their print glyphs", () => {
+    expect(layerIcon(layer("image", "mask"))).toBe(PlateStack);
+    expect(layerIcon(layer("image", "printMask"))).toBe(PlateStack);
     expect(layerIcon(layer("image", "background"))).toBe(Texture);
   });
 
@@ -26,7 +27,7 @@ describe("layerIcon", () => {
 
 describe("glyphs", () => {
   it.each([
-    ["HandMetal", HandMetal], ["WhiteInk", WhiteInk], ["MetalMask", MetalMask],
+    ["PlateStack", PlateStack],
     ["Texture", Texture], ["Can", Can], ["FourPack", FourPack],
   ])("%s is decorative, takes a class, and is drawn at the shared stroke weight", (_name, Glyph) => {
     const html = renderToStaticMarkup(createElement(Glyph, { className: "size-4" }));

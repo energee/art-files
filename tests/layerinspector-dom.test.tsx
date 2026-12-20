@@ -438,6 +438,18 @@ describe("LayerInspector geometry follows the kind", () => {
     expect(onChange).toHaveBeenLastCalledWith({ style: { uppercase: true } });
   });
 
+  it("tracks heading changes without losing access to a saved scale on plain text", () => {
+    render(text());
+    expect($("#name-header-scale")).toBeNull();
+    const { onChange } = render(text({ lines: [{ text: "Hazy", ...STYLE, header: true }] }));
+    type($("#name-header-scale")!, "1.5");
+    expect(onChange).toHaveBeenLastCalledWith({ headerScale: 1.5 });
+    render(text({ headerScale: 1.5 }));
+    expect(($("#name-header-scale") as HTMLInputElement).value).toBe("1.5");
+    render(text());
+    expect($("#name-header-scale")).toBeNull();
+  });
+
   it("after blur a field shows exactly the number it applied (#135)", () => {
     // #135: the field kept "1e2" on screen after applying 100. NumberField
     // now owns the text: it rejects what doesn't parse and reformats on blur.
@@ -496,6 +508,123 @@ describe("LayerInspector geometry follows the kind", () => {
     render(image(), { rasterArt: false });
     expect($("#logo-w")).not.toBeNull();
     expect(byLabel("Tint raster")).toBeNull();
+  });
+
+  it("print masks edit alpha effect and inversion, not artwork ink or tint", () => {
+    const mask = image({ id: "print-mask", name: "Mask", role: "printMask" });
+    const { onChange, onDuplicateMask } = render(mask, { rasterArt: true, onDuplicateMask: vi.fn() });
+    expect(byLabel("Effect")!.textContent).toContain("Reveal metallic");
+    expect(byLabel("Invert mask")!.getAttribute("aria-checked")).toBe("false");
+    expect(byLabel("Tint raster")).toBeNull();
+    expect(byLabel("Outer stroke")).toBeNull();
+    expect($("#print-mask-fill")).toBeNull();
+    expect($("#print-mask-x")).not.toBeNull();
+    expect($("#print-mask-y")).not.toBeNull();
+    expect(byLabel("Layer name")).not.toBeNull();
+    expect(byLabel("Enabled")).not.toBeNull();
+    expect(byLabel("Locked")).not.toBeNull();
+    type($("#print-mask-w")!, "70");
+    expect(onChange).toHaveBeenLastCalledWith({ w: 70 });
+    type($("#print-mask-h")!, "45");
+    expect(onChange).toHaveBeenLastCalledWith({ h: 45 });
+    click(byLabel("Invert mask")!);
+    expect(onChange).toHaveBeenLastCalledWith({ invertMask: true });
+    click(byLabel("Duplicate mask")!);
+    expect(onDuplicateMask).toHaveBeenCalledTimes(1);
+    render({ ...mask, maskEffect: "white", invertMask: true }, { onChange });
+    expect(byLabel("Effect")!.textContent).toContain("Add white ink");
+    expect(byLabel("Invert mask")!.getAttribute("aria-checked")).toBe("true");
+    click(byLabel("Invert mask")!);
+    expect(onChange).toHaveBeenLastCalledWith({ invertMask: false });
+  });
+
+  it("print mask effect options write only the mask setting", () => {
+    const { onChange } = render(image({ role: "printMask" }));
+    click(byLabel("Effect")!);
+    const white = [...document.querySelectorAll('[role="option"]')].find((option) => option.textContent === "Add white ink")!;
+    act(() => white.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" })));
+    click(white);
+    expect(onChange).toHaveBeenLastCalledWith({ maskEffect: "white" });
+  });
+
+  it("floating masks expose effect and inversion before opening properties", () => {
+    const mask = image({ role: "printMask" });
+    const anchor: NonNullable<Parameters<typeof LayerInspector>[0]["anchor"]> = {
+      pane: { current: null }, page: () => null, layerId: mask.id,
+      liveView: { get: () => ({ z: 1, x: 0, y: 0 }), set: vi.fn(), subscribe: () => () => {} },
+    };
+    const onSection = vi.fn();
+    const { onChange, onDuplicateMask } = render(mask, {
+      anchor, section: null, onSection, rasterArt: true, onDuplicateMask: vi.fn(),
+    });
+    expect(byLabel("Effect")!.closest("[hidden]")).toBeNull();
+    expect(byLabel("Invert mask")!.closest("[hidden]")).toBeNull();
+    expect($("#logo-w")!.closest("[hidden]")).not.toBeNull();
+    expect(byLabel("Quick Fill color")).toBeNull();
+    expect(byLabel("Tint raster")).toBeNull();
+    click(byLabel("Invert mask")!);
+    expect(onChange).toHaveBeenLastCalledWith({ invertMask: true });
+    render(mask, { anchor, section: "properties", onSection, onChange, onDuplicateMask });
+    expect($("#logo-w")!.closest("[hidden]")).toBeNull();
+    click(byLabel("Duplicate mask")!);
+    expect(onDuplicateMask).toHaveBeenCalledTimes(1);
+    click(byLabel("Position")!);
+    expect(onSection).toHaveBeenLastCalledWith("position");
+    render(mask, { anchor, section: "position", onChange });
+    expect($("#logo-x")!.closest("[hidden]")).toBeNull();
+    type($("#logo-x")!, "35");
+    expect(onChange).toHaveBeenLastCalledWith({ x: 35 });
+  });
+
+  it("mask settings retain their own source reset badges", () => {
+    const { onReset } = render(image({ role: "printMask", maskEffect: "white", invertMask: true }), {
+      overridden: { variant: new Set(["maskEffect"]), label: new Set(["invertMask"]), variantName: "White" },
+    });
+    click(byLabel("Reset Effect to the master")!);
+    expect(onReset).toHaveBeenLastCalledWith("maskEffect", "variant");
+    click(byLabel("Reset Invert mask to this label's master value")!);
+    expect(onReset).toHaveBeenLastCalledWith("invertMask", "label");
+  });
+
+  it("mixed image selections keep geometry but hide non-shared mask and artwork controls", () => {
+    const mask = image({ id: "print-mask", role: "printMask", maskEffect: "white" });
+    render(mask, { rasterArt: true, others: [{ layer: image(), raster: true }], onDuplicateMask: vi.fn() });
+    expect($("#print-mask-w")).not.toBeNull();
+    expect(byLabel("Effect")).toBeNull();
+    expect(byLabel("Invert mask")).toBeNull();
+    expect(byLabel("Duplicate mask")).toBeNull();
+    expect(byLabel("Tint raster")).toBeNull();
+    expect(byLabel("Outer stroke")).toBeNull();
+    render(image(), { rasterArt: true, others: [{ layer: mask, raster: true }] });
+    expect($("#logo-w")).not.toBeNull();
+    expect(byLabel("Effect")).toBeNull();
+    expect(byLabel("Tint raster")).toBeNull();
+    expect(byLabel("Outer stroke")).toBeNull();
+  });
+
+  it("multi-mask controls mark differences and keep duplicate a single-layer action", () => {
+    const mask = image({ role: "printMask" });
+    const { onChange } = render(mask, {
+      others: [{ layer: image({ id: "second-mask", role: "printMask", invertMask: true, maskEffect: "white" }) }],
+      onDuplicateMask: vi.fn(),
+    });
+    expect(byLabel("Effect")).not.toBeNull();
+    expect(byLabel("Invert mask")).not.toBeNull();
+    expect(byLabel("Duplicate mask")).toBeNull();
+    click(byLabel("Selected layers differ. Click to set Effect on all of them.")!);
+    expect(onChange).toHaveBeenLastCalledWith({ maskEffect: undefined });
+    click(byLabel("Selected layers differ. Click to set Invert mask on all of them.")!);
+    expect(onChange).toHaveBeenLastCalledWith({ invertMask: undefined });
+  });
+
+  it("only independently positioned masks expose duplication and effect controls", () => {
+    const onDuplicateMask = vi.fn();
+    for (const role of ["art", "background", "mask"] as const) {
+      render(image({ role }), { onDuplicateMask });
+      expect(byLabel("Duplicate mask")).toBeNull();
+      expect(byLabel("Effect")).toBeNull();
+      expect(byLabel("Invert mask")).toBeNull();
+    }
   });
 
   it("background image layer fills the page without ineffective geometry controls", () => {

@@ -22,6 +22,7 @@ import { ChevronsLeftRight } from "lucide-react";
 import { useTranslation } from "@/i18n";
 import { useStableCallback } from "@/useStableCallback";
 import { drawPlate, type CanvasRenderSource } from "@/canvas/draw";
+import type { PaintedFrame } from "@/useOpeningFrame";
 import { planLayerScene } from "@/planLayers";
 import { hitBoxesFromLayout, hitTestBoxes, selectionBounds, type LayerBox } from "@/hittestLayers";
 import type { ResizeHandle } from "@/model/edit";
@@ -37,7 +38,8 @@ import {
   BLEED, BLEED_STROKE, cornerRadius, dieRadius, GROUP_PAD, HANDLES, pageBox, pagePointOf,
   SEL_PAD, snapColor, type SnapLines,
 } from "./previewOverlay";
-import { InPlaceRichField, type RichStart } from "./InPlaceRichField";
+import { InPlaceRichField } from "./InPlaceRichField";
+import { paneBounds, toolbarPosition } from "./inspectorPlacement";
 import { InPlacePlainField } from "./InPlacePlainField";
 import { usesRichText } from "./TextEditor";
 import { useSheetPress } from "./useSheetPress";
@@ -86,6 +88,7 @@ export const PreviewCompare = forwardRef<
      *  "not ready yet / a 3D view is up / a hidden tab" — nothing shows, so
      *  the canvases empty, and hit-testing is skipped rather than guessed. */
     canvasRender: CanvasRenderSource | null;
+    painted?: React.RefObject<PaintedFrame | null>;
     /** The resolved layers that draw (enabled, values applied), in draw
      *  order — what the display list, the hit boxes and the drag targets are
      *  all computed from, so they cannot disagree. A QR's value trails the
@@ -162,7 +165,7 @@ export const PreviewCompare = forwardRef<
   }
 >(function PreviewCompare(
   {
-    canvasRender, layers, editLayerOf, selected, hover, onPick, onEditText, onEditCommit, onEditUppercase, onEditType, fontFamily, onDrag,
+    canvasRender, painted, layers, editLayerOf, selected, hover, onPick, onEditText, onEditCommit, onEditUppercase, onEditType, fontFamily, onDrag,
     onDragCancel, onResize, onEditSession, onTransforming, liveView, onOpenProperties, onTabOut, onSplit, bleed, cornerRadiusPct, zoom, bleedIn, onRenderError, unit,
   },
   ref,
@@ -209,6 +212,14 @@ export const PreviewCompare = forwardRef<
   const hitBoxes = useMemo(() => plan && !(plan instanceof Error)
     ? hitBoxesFromLayout(layers, plan.boxes) : [], [layers, plan]);
   const boxesById = useMemo(() => new Map(hitBoxes.map((b) => [b.id, b])), [hitBoxes]);
+  // An invisible mask should never intercept a click on the artwork.
+  const artHits = useMemo(() => {
+    let masks: Set<string> | undefined;
+    for (const l of layers) {
+      if (l.kind === "image" && l.role === "printMask") (masks ??= new Set()).add(l.id);
+    }
+    return masks ? hitBoxes.filter((b) => !masks.has(b.id)) : hitBoxes;
+  }, [layers, hitBoxes]);
 
   // The one render path: repaint the visible plates (platesToPaint) straight from the display list
   // on every change, on a rAF so a burst of keystrokes coalesces into one
@@ -217,6 +228,7 @@ export const PreviewCompare = forwardRef<
     if (!canvasRender || !plan) return;
     const raf = requestAnimationFrame(() => {
       try {
+        if (painted) painted.current = null;
         if (plan instanceof Error) throw plan;
         // Long-edge guard: rasterScale alone would let a user-expanded bleed
         // grow the backing store past PREVIEW_RASTER_MAX_EDGE. PAGE.w and
@@ -235,6 +247,10 @@ export const PreviewCompare = forwardRef<
           }
           drawPlate(canvas.getContext("2d")!, plan.items, canvasRender.drawAssets, mode, canvasRender.fontCss);
         }
+        if (painted && artCanvas.current) painted.current = {
+          source: canvasRender, layers, bleedIn, plan: plan.items, art: artCanvas.current,
+          mask: maskShown ? maskCanvas.current : null,
+        };
         onRenderError?.("");
       } catch (err) {
         // Routed to App's error strip; the canvases keep whatever frame
@@ -245,7 +261,7 @@ export const PreviewCompare = forwardRef<
     return () => cancelAnimationFrame(raf);
     // onRenderError is a useState setter in App — identity-stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasRender, plan, rasterScale, bleedIn, maskShown]);
+  }, [canvasRender, plan, rasterScale, bleedIn, maskShown, layers, painted]);
 
   // Which layer under the event, or null — undefined means "can't tell":
   // source not assembled, not laid out, or the click was really the divider.
@@ -257,7 +273,7 @@ export const PreviewCompare = forwardRef<
     if (e.target instanceof Element && e.target.closest('[data-slot="resizable-handle"]')) return undefined;
     const p = pagePointOf(pageElement.current!, e.clientX, e.clientY);
     if (!p) return undefined;
-    return hitTestBoxes(p.xPt, p.yPt, hitBoxes);
+    return hitTestBoxes(p.xPt, p.yPt, p.xPt < PAGE.w * split / 100 ? hitBoxes : artHits);
   }
 
   // Inline text editing: click the selected text layer (or double-click or
@@ -265,7 +281,7 @@ export const PreviewCompare = forwardRef<
   // it IN PLACE over the artwork. Every keystroke goes straight to the
   // document (see onEditText's doc), so the drawn render is the feedback.
   const [editing, setEditing] = useState<string | null>(null);
-  const [richStart, setRichStart] = useState<RichStart>();
+  const [startPoint, setStartPoint] = useState<{ x: number; y: number }>();
   // The open session's click-away boundary.
   const sessionRef = useRef<HTMLDivElement>(null);
   // The pill portals to <body>, so click-away must ask it separately.
@@ -289,11 +305,7 @@ export const PreviewCompare = forwardRef<
         || r.left + (b.x + b.w) * sx > Math.min(from.right, r.right)
         || r.top + (b.y + b.h) * sy > Math.min(from.bottom, r.bottom)) return false;
     }
-    // Every session records its start, not just a rich one: a plain layer
-    // can turn rich while open (an Input change or its undo), and the rich
-    // field it swaps to must start at this layer, not undefined or a stale one.
-    const point = "clientX" in from ? { x: from.clientX, y: from.clientY } : undefined;
-    setRichStart({ point, sheet });
+    setStartPoint("clientX" in from ? { x: from.clientX, y: from.clientY } : undefined);
     hover?.set(null);
     setEditing(id);
     return true;
@@ -384,6 +396,54 @@ export const PreviewCompare = forwardRef<
   );
   const found = editing ? layers.find((l) => l.id === editing) : undefined;
   const editLayer = found && editLayerOf(found);
+
+  // A change of input type can replace the portal mid-session.
+  const toolbarKind = editLayer?.kind !== "text" || !editBox ? null
+    : usesRichText(editLayer) ? "rich" : !editLayer.input && editLayer.choices?.length ? "choices" : null;
+  const position = useStableCallback(() => {
+    const tools = toolbarRef.current;
+    const sheet = pageElement.current;
+    if (!tools || !sheet || !editBox) return;
+    const bounds = paneBounds(sheet.closest<HTMLElement>('[data-slot="preview-pane"]'));
+    tools.style.maxWidth = `${bounds.right - bounds.left}px`;
+    const { width, height } = tools.getBoundingClientRect();
+    const { left, top } = toolbarPosition(sheet.getBoundingClientRect(), editBox, bounds, width, height);
+    tools.style.left = `${left}px`;
+    tools.style.top = `${top}px`;
+  });
+  useLayoutEffect(() => {
+    const tools = toolbarRef.current;
+    const sheet = pageElement.current;
+    if (!toolbarKind || !tools || !sheet) return;
+    const pane = sheet.closest<HTMLElement>('[data-slot="preview-pane"]');
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(pane ?? sheet.parentElement!);
+    observer.observe(sheet);
+    observer.observe(tools);
+    const unsubscribe = liveView?.subscribe(position);
+    window.visualViewport?.addEventListener("resize", position);
+    window.visualViewport?.addEventListener("scroll", position);
+    return () => {
+      observer.disconnect();
+      unsubscribe?.();
+      window.visualViewport?.removeEventListener("resize", position);
+      window.visualViewport?.removeEventListener("scroll", position);
+    };
+  }, [editing, toolbarKind, liveView, position]);
+
+  // Hold still while typing unless the text grows under the toolbar.
+  useLayoutEffect(() => {
+    const tools = toolbarRef.current;
+    if (!tools || !editBox || tools.contains(document.activeElement)) return;
+    const sheet = pageElement.current!.getBoundingClientRect();
+    const scale = sheet.width / PAGE.w;
+    const x = sheet.left + editBox.x * scale;
+    const y = sheet.top + editBox.y * scale;
+    const p = tools.getBoundingClientRect();
+    if (p.left < x + editBox.w * scale && p.right > x
+      && p.top < y + editBox.h * scale && p.bottom > y) position();
+  }, [editBox, position]);
   const hovered = useHoveredLayer(hover);
   const hoverBox = hovered && !transforming && !selected.includes(hovered) && hovered !== editing
     ? boxesById.get(hovered) : undefined;
@@ -418,12 +478,14 @@ export const PreviewCompare = forwardRef<
       }}
       onPointerLeave={() => hover?.set(null)}
     >
-      <canvas ref={artCanvas} className="absolute inset-0 h-full w-full" />
-      <canvas
-        ref={maskCanvas}
-        className="absolute inset-0 h-full w-full"
-        style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}
-      />
+      {(canvasRender || !painted) && <>
+        <canvas ref={artCanvas} className="absolute inset-0 h-full w-full" />
+        <canvas
+          ref={maskCanvas}
+          className="absolute inset-0 h-full w-full"
+          style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}
+        />
+      </>}
       <div role="separator" tabIndex={0} aria-label={t("White ink comparison")} title={t("White ink comparison")}
         aria-orientation="vertical" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(split)}
         data-slot="resizable-handle"
@@ -570,7 +632,7 @@ export const PreviewCompare = forwardRef<
           close();
           return true;
         };
-        if (usesRichText(layer) && richStart) {
+        if (usesRichText(layer)) {
           return (
             <InPlaceRichField
               key={editing}
@@ -582,7 +644,7 @@ export const PreviewCompare = forwardRef<
                 if (onEditType(editing, patch, !edited.current)) edited.current = true;
               })}
               box={b}
-              start={richStart}
+              point={startPoint}
               onTabOut={tabOut}
               onApply={apply}
               onUppercase={(uppercase) => {
@@ -592,7 +654,6 @@ export const PreviewCompare = forwardRef<
               onClose={close}
               fieldRef={sessionRef}
               toolbarRef={toolbarRef}
-              liveView={liveView}
               onOpenProperties={onOpenProperties}
             />
           );
@@ -605,6 +666,7 @@ export const PreviewCompare = forwardRef<
             proof={canvasRender.drawAssets.proof}
             box={b}
             measure={canvasRender.m}
+            toolbarRef={toolbarRef}
             onTabOut={tabOut}
             onApply={apply}
             onClose={close}

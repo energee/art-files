@@ -215,8 +215,9 @@ it("⌘W from a ChoiceBox with a draft prompts rather than closing the tab", asy
     return el!;
   });
   await act(async () => row.click());
+  await act(async () => document.getElementById("styleLine-content")!.click());
   const box = await vi.waitFor(() => {
-    const el = document.querySelector('input[role="combobox"]') as HTMLInputElement | null;
+    const el = document.querySelector('input#styleLine-content[role="combobox"]') as HTMLInputElement | null;
     expect(el).not.toBeNull();
     return el!;
   });

@@ -1,61 +1,14 @@
 import { expect, it } from "vitest";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { run, separate, type GrayPlate } from "./print-plates";
 import { PNG } from "pngjs";
 import { buildArtPdf, buildMaskPdf, buildPrintPdf, type Assets } from "../src/pdf/build";
 import { assets, lolevPlan, onePxPng } from "./fixtures";
 import { PAGE, setBleed, SHIPPED_BLEED_IN } from "../src/layout";
 import type { PlacedLayer } from "../src/planLayers";
-
-function run(bin: string, args: string[]) {
-  const result = spawnSync(bin, args, { encoding: "utf8" });
-  if (result.error) throw result.error;
-  expect(result.status, result.stderr + result.stdout).toBe(0);
-}
-
-interface GrayPlate { width: number; height: number; data: Buffer }
-
-// Ghostscript's uncompressed, one-channel 8-bit TIFF output. Read its IFD
-// rather than adding an image-codec dependency solely for these separations.
-function grayTiff(path: string): GrayPlate {
-  const bytes = readFileSync(path);
-  const le = bytes.toString("ascii", 0, 2) === "II";
-  const u16 = (at: number) => le ? bytes.readUInt16LE(at) : bytes.readUInt16BE(at);
-  const u32 = (at: number) => le ? bytes.readUInt32LE(at) : bytes.readUInt32BE(at);
-  expect(u16(2)).toBe(42);
-  const ifd = u32(4), tags = new Map<number, number[]>();
-  for (let i = 0; i < u16(ifd); i++) {
-    const at = ifd + 2 + 12 * i, type = u16(at + 2), count = u32(at + 4);
-    if (![256, 257, 258, 259, 262, 273, 277, 279].includes(u16(at))) continue;
-    expect([3, 4]).toContain(type);
-    const size = type === 3 ? 2 : 4, start = count * size <= 4 ? at + 8 : u32(at + 8);
-    tags.set(u16(at), Array.from({ length: count }, (_, n) => type === 3 ? u16(start + n * size) : u32(start + n * size)));
-  }
-  expect(tags.get(258)).toEqual([8]); // bits/sample
-  expect(tags.get(259)).toEqual([1]); // no compression
-  expect(tags.get(277) ?? [1]).toEqual([1]); // samples/pixel
-  const width = tags.get(256)![0], height = tags.get(257)![0];
-  const offsets = tags.get(273)!, counts = tags.get(279)!;
-  const data = Buffer.concat(offsets.map((offset, i) => bytes.subarray(offset, offset + counts[i])));
-  expect(data.length).toBe(width * height);
-  // WhiteIsZero and BlackIsZero both occur across GS device versions.
-  if (tags.get(262)![0] === 0) for (let i = 0; i < data.length; i++) data[i] = 255 - data[i];
-  return { width, height, data };
-}
-
-function separate(dir: string, name: string, pdf: Uint8Array) {
-  const input = join(dir, `${name}.pdf`);
-  writeFileSync(input, pdf);
-  run("gs", ["-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=tiffsep", "-r150", "-sCompression=none", `-sOutputFile=${join(dir, `${name}-%d.tif`)}`, input]);
-  const plates = new Map<string, GrayPlate>();
-  for (const file of readdirSync(dir)) {
-    const match = file.match(new RegExp(`^${name}-1\\((.+)\\)\\.tif$`));
-    if (match) plates.set(match[1], grayTiff(join(dir, file)));
-  }
-  return plates;
-}
+import type { PlacedImage } from "../src/plan";
 
 async function compare(items: PlacedLayer[], input: Assets, bleed = SHIPPED_BLEED_IN) {
   const dir = mkdtempSync(join(tmpdir(), "print-separations-"));
@@ -181,6 +134,76 @@ it("preserves transparent mask pixels and partial alpha over earlier white ink",
     maskPixels: { data: new Uint8ClampedArray(mask.data), width: mask.width, height: mask.height },
   });
 }, 30_000);
+
+it.each([false, true])("composites independent alpha masks in order without process ink (CMYK %s)", async (cmyk) => {
+  const png = new PNG({ width: 3, height: 1 });
+  // Neither white RGB nor saturated blue changes alpha-only mask coverage.
+  png.data.set([255, 0, 0, 0, 255, 255, 255, 128, 0, 0, 255, 255]);
+  const image = (id: string, x: number, y: number, effect: "metallic" | "white", invert = false): PlacedImage =>
+    ({ kind: "image", id, asset: "shared", x, y, w: 72, h: 24, printMask: { effect, invert } });
+  const items: PlacedLayer[] = [
+    { kind: "paths", id: "process-underlay", x: 72, y: 72, paths: ["M0 0H288V132H0Z"], fill: "cmyk(20,40,60,0)", layer: "white", stroke: null },
+    { kind: "paths", id: "knockout-base", x: 72, y: 120, paths: ["M0 0H180V24H0Z"], fill: "#ffffff", layer: "metallic", stroke: null },
+    image("metallic", 72, 72, "metallic"),
+    image("metallic-inverted", 180, 72, "metallic", true),
+    image("white", 72, 120, "white"),
+    image("white-inverted", 180, 120, "white", true),
+    image("early-metallic", 288, 72, "metallic"),
+    image("late-white", 288, 72, "white"),
+    image("early-white", 288, 120, "white"),
+    image("late-metallic", 288, 120, "metallic"),
+    { kind: "image", id: "ordinary-art", asset: "shared", x: 72, y: 180, w: 72, h: 24 },
+    { ...image("missing", 180, 180, "metallic"), asset: "missing" },
+  ];
+  const input: Assets = { ...assets, cmyk, images: { shared: { kind: "png", bytes: PNG.sync.write(png) } } };
+  const dir = mkdtempSync(join(tmpdir(), "independent-mask-separations-"));
+  try {
+    const print = separate(dir, "print", await buildPrintPdf(items, input));
+    const art = separate(dir, "art", await buildArtPdf(items, input));
+    const white = print.get("White Ink")!;
+    const at = (pt: number) => Math.round(pt * 150 / 72);
+    const sample = (plate: GrayPlate, x: number, y: number) => plate.data[at(y) * plate.width + at(x)];
+    const row = (x: number, y: number) => [12, 36, 60].map((dx) => sample(white, x + dx, y + 12));
+    // Separation TIFF white=0 ink, black=full ink. Metallic must use tint 0,
+    // not tint 1 or process white, even while the spot pass overprints.
+    expect(row(72, 72)).toEqual([0, 128, 255]);
+    expect(row(180, 72)).toEqual([255, 127, 0]);
+    expect(row(72, 120)).toEqual([255, 127, 0]);
+    expect(row(180, 120)).toEqual([0, 128, 255]);
+    expect(row(288, 72)).toEqual([0, 64, 0]);
+    expect(row(288, 120)).toEqual([0, 128, 255]);
+    expect(row(180, 180)).toEqual([0, 0, 0]);
+    // Inversion stays inside the fitted rectangle.
+    expect(sample(white, 168, 84)).toBe(0);
+    for (const color of ["Cyan", "Magenta", "Yellow", "Black"]) {
+      for (const [x, y] of [[108, 84], [216, 84], [108, 132], [216, 132], [108, 192]])
+        expect(sample(print.get(color)!, x, y), `${color} at ${x},${y}`).toBe(sample(art.get(color)!, x, y));
+    }
+    const maskPdf = await buildMaskPdf(items, input);
+    let red: (x: number, y: number) => number;
+    if (cmyk) {
+      // Mask blue is full cyan, so its cyan separation measures coverage
+      // without a display profile's nonlinear conversion back to RGB.
+      const cyan = separate(dir, "mask", maskPdf).get("Cyan")!;
+      red = (x, y) => sample(cyan, x, y);
+    } else {
+      writeFileSync(join(dir, "mask.pdf"), maskPdf);
+      run("pdftoppm", ["-png", "-singlefile", "-r", "150", join(dir, "mask.pdf"), join(dir, "mask")]);
+      const mask = PNG.sync.read(readFileSync(join(dir, "mask.png")));
+      red = (x, y) => mask.data[(at(y) * mask.width + at(x)) * 4];
+    }
+    const blue = red(156, 84), knockout = red(132, 84);
+    for (const [x, y, coverage] of [
+      [84, 84, 1], [108, 84, 127 / 255], [132, 84, 0],
+      [192, 84, 0], [216, 84, 128 / 255], [240, 84, 1],
+      [84, 132, 0], [108, 132, 128 / 255], [132, 132, 1],
+      [192, 132, 1], [216, 132, 127 / 255], [240, 132, 0],
+      [300, 84, 1], [324, 84, 191 / 255], [348, 84, 1],
+    ]) expect(Math.abs(red(x, y) - (knockout + (blue - knockout) * coverage))).toBeLessThanOrEqual(1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 it("lays White Ink under a transparent image's opaque pixels only (#668)", async () => {
   // 4x4 art: an opaque 2x2 centre inside a fully transparent ring.

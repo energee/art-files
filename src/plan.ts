@@ -8,7 +8,15 @@ import { strokeLayerOf } from "./strokes";
 import * as L from "./layout";
 
 export type Face = "regular" | "semibold" | "bold";
-export type MeasureFace = (text: string, size: number, face: Face, family?: FontFamilyId) => number;
+export type MeasureFace = (text: string, size: number, face: Face, family?: FontFamilyId, layerId?: string) => number;
+
+/** Export measures before drawing. Keep the offending layer for Show layer,
+ *  and the face name in the diagnostic for headless callers. */
+export class MissingGlyphError extends Error {
+  constructor(readonly layerId: string | undefined, readonly characters: string, face: string) {
+    super(`Cannot print ${characters} in ${face}. Replace these characters or choose a font that supports them.`);
+  }
+}
 
 export type StrokeSpec = { fill: Fill; layer: Style["layer"]; w: number };
 
@@ -37,14 +45,15 @@ export interface PlacedText {
 }
 
 /** Vector art placed on the label: pre-scaled absolute path data (see
- *  parseLogo) translated to (x, y), top-left origin. Backends fill with the
- *  nonzero rule (pdf-lib's drawSvgPath and Path2D's default agree); a stroke
+ *  parseLogo) translated to (x, y), top-left origin. Authored paths use the
+ *  nonzero rule; only expanded Illustrator keylines use even-odd. A stroke
  *  paints every path before any fill so overlapping laurel branches keep
  *  clean edges. */
 export interface PlacedPaths {
   readonly kind: "paths";
   readonly id: string;
   readonly paths: readonly string[];
+  readonly fillRule?: "evenodd";
   readonly x: number;
   readonly y: number;
   readonly fill: Fill;
@@ -52,9 +61,8 @@ export interface PlacedPaths {
   readonly stroke: StrokeSpec | null;
 }
 
-/** A raster collab logo's fitted rect. The bytes stay with the backend
- *  (keyed by id); art mode draws the image, mask mode paints the rect
- *  white-ink blue so a full-color logo prints on white ink. */
+/** A fitted raster. Ordinary artwork gets a white underlay; a print mask
+ *  modifies that underlay without drawing any colour. */
 export interface PlacedImage {
   readonly kind: "image";
   readonly id: string;
@@ -69,6 +77,8 @@ export interface PlacedImage {
    *  recolors the bitmap at draw time (#414). The exports ignore it — they
    *  embed bytes already tinted with tintRgba (useExport imageAssets, generate-lib). */
   readonly tint?: Fill;
+  /** Paint only the ink plate, through the fitted image's alpha. */
+  readonly printMask?: { effect: "metallic" | "white"; invert: boolean };
 }
 
 /** The barcode as one item: shared geometry plus everything both plates

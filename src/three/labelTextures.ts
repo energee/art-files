@@ -1,102 +1,123 @@
-// labelTextures.ts — turns the app's canvas-backend plates (art plate +
-// white-ink mask plate) into the canvases the 3D label material consumes: the
-// art itself and a binary per-pixel metalness mask. The plates come from the
-// canvas backend's display-list walk (see canvas/draw.ts), not a PDF raster.
-// The font is whatever CSS family the caller's render source is loaded
-// under (see fonts.ts's gate); drawPlates just forwards it to drawPlate.
+// The preview draws the same plates as the canvas backend. Foil classification
+// happens in the scene's WebGL context, never by reading plate pixels back.
 import { drawPlate, type CanvasAssets } from "@/canvas/draw";
-
-import { deriveMetalnessPixels } from "./metalnessMask";
 import type { PlacedLayer } from "@/planLayers";
-import { PAGE } from "@/layout";
+import { BLEED_SHIFT, PAGE } from "@/layout";
 
-/** Longest rendered edge in px. The label wraps most of the way around the
- *  can, so at typical zoom the texture — not the framebuffer — is what limits
- *  sharpness; the cap still bounds each rebuild's canvases. */
-const MAX_EDGE = 4096;
-
-/** Oversample factor over the page's natural (72dpi) size. Together with
- *  MAX_EDGE this is what sets the label's texel density: preview pages are
- *  small enough that this factor, not MAX_EDGE, is usually what binds. */
-const MAX_SCALE = 4;
+interface MaskPlate {
+  canvas: HTMLCanvasElement;
+  plan: readonly PlacedLayer[];
+  assets: CanvasAssets;
+  fontCss: string;
+  bleedShift: number;
+}
 
 export interface LabelTextures {
-  /** Art plate rendered to a canvas (used as the sRGB color map). */
   art: HTMLCanvasElement;
-  /** Binary metalness mask: white = metallic foil, black = matte white ink.
-   *  Same pixel dimensions as `art`. */
-  metalness: HTMLCanvasElement;
-  /** `metalness`'s pixels, kept so the next rebuild can spot an unchanged mask. */
-  metalnessPixels: Uint8ClampedArray<ArrayBuffer>;
-}
-
-/** Whether two classified masks match. A word at a time: this runs on the main
- *  thread for every edit that leaves the mask alone, which is most of them. */
-function samePixels(
-  a: Uint8ClampedArray<ArrayBuffer>, b: Uint8ClampedArray<ArrayBuffer>,
-): boolean {
-  if (a.length !== b.length) return false;
-  const words = a.length >> 2; // RGBA, so the length is a whole number of words
-  const x = new Uint32Array(a.buffer, a.byteOffset, words), y = new Uint32Array(b.buffer, b.byteOffset, words);
-  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
-  return true;
-}
-
-/**
- * Derive the binary metalness mask from the rendered white-ink plate: the
- * plate's ink (any color — uploaded masks pass through unrecolored) means
- * white ink IS printed there (matte), bare-page pixels mean NO white ink
- * (the metal foil shows through). This is the ONE binarization in the
- * pipeline — the upload is untouched — and canScene's edgeSoftness blur then
- * softens the result, same shape as captiva's soft mask. With no metallic
- * mask dropped, the plate floods solid ink = all matte = all black here,
- * which is the correct "no foil" default.
- */
-async function deriveMetalness(
-  maskRender: HTMLCanvasElement,
-  previous: LabelTextures | null,
-): Promise<Pick<LabelTextures, "metalness" | "metalnessPixels">> {
-  const { width, height } = maskRender;
-  const src = maskRender.getContext("2d")!.getImageData(0, 0, width, height);
-  // The per-pixel classification runs in a worker (see metalnessMask.ts).
-  const pixels = await deriveMetalnessPixels(src.data);
-  if (previous && samePixels(previous.metalnessPixels, pixels)) return previous;
-  const out = document.createElement("canvas");
-  out.width = width;
-  out.height = height;
-  out.getContext("2d")!.putImageData(new ImageData(pixels, width, height), 0, 0);
-  return { metalness: out, metalnessPixels: pixels };
-}
-
-/** Draw both plates from the display list at texture resolution: MAX_SCALE
- *  over the page's natural pt size, long edge capped at MAX_EDGE — the same
- *  texel density the old PDF raster produced. One scale for both plates, so
- *  the maps share the art's UV grid pixel-for-pixel. */
-export function drawPlates(
-  // fontCss required for the same reason drawPlate's is — see its comment.
-  plan: readonly PlacedLayer[], assets: CanvasAssets, fontCss: string,
-): { art: HTMLCanvasElement; mask: HTMLCanvasElement } {
-  const s = Math.min(MAX_SCALE, MAX_EDGE / Math.max(PAGE.w, PAGE.h));
-  const plate = (mode: "art" | "mask") => {
-    const c = document.createElement("canvas");
-    c.width = Math.round(PAGE.w * s);
-    c.height = Math.round(PAGE.h * s);
-    drawPlate(c.getContext("2d")!, plan, assets, mode, fontCss);
-    return c;
+  /** Both plates promote together, never a full-size wrap with a draft mask. */
+  detail?: {
+    plan: readonly PlacedLayer[];
+    width: number;
+    height: number;
+    finish: (pair?: { art: HTMLCanvasElement; mask: HTMLCanvasElement | null }) => LabelTextures;
   };
-  return { art: plate("art"), mask: plate("mask") };
+  /** Null is a solid white-ink flood, not an unpainted metallic page. */
+  mask: MaskPlate | null;
 }
 
-/**
- * Build the 3D label's texture inputs from the two rendered plates. Pixel
- * work only — async because the mask classification runs in a worker;
- * drawing the plates is drawPlates' job. A mask that matches `previous` reuses
- * its canvas, which is how CanScene knows to leave the mask maps alone.
- */
-export async function buildLabelTextures(
-  { art, mask }: { art: HTMLCanvasElement; mask: HTMLCanvasElement },
-  previous: LabelTextures | null,
-): Promise<LabelTextures> {
-  const { metalness, metalnessPixels } = await deriveMetalness(mask, previous);
-  return { art, metalness, metalnessPixels };
+/** Ordinary raster art adds white ink. A print mask can expose stock even
+ *  when no page mask or metallic artwork is present. */
+function needsMask(item: PlacedLayer, assets: CanvasAssets): boolean {
+  switch (item.kind) {
+    case "page": return item.role === "mask" && !!assets.images?.[item.asset];
+    case "image": return item.printMask?.effect === "metallic" && !!item.asset && !!assets.images?.[item.asset];
+    case "barcode": return item.fillLayer === "metallic"
+      || (item.S > 0 && item.stroke !== "none" && item.strokeLayer === "metallic");
+    case "paths":
+    case "text": return item.layer === "metallic" || item.stroke?.layer === "metallic";
+  }
+}
+
+/** Compare the mask painter's inputs, not the artwork's colors. All bitmaps
+ *  are immutable (drawPlate's page cache has the same contract). */
+function sameMaskItem(a: PlacedLayer, b: PlacedLayer, assets: CanvasAssets, previous: CanvasAssets): boolean {
+  if (a.kind === "page" || a.kind === "image") {
+    if (b.kind !== a.kind) return false;
+    if (a.kind === "page" && b.kind === "page") {
+      if (a.role !== b.role) return false;
+      if (a.role === "background") return true;
+    }
+    if (a.kind === "image" && b.kind === "image" && (a.printMask?.effect !== b.printMask?.effect
+      || a.printMask?.invert !== b.printMask?.invert)) return false;
+    return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
+      && (a.asset && assets.images?.[a.asset]) === (b.asset && previous.images?.[b.asset]);
+  }
+  if (a.kind === "barcode") {
+    if (b.kind !== "barcode" || a.fillLayer !== b.fillLayer || a.strokeLayer !== b.strokeLayer
+        || a.S !== b.S || (a.stroke === "none") !== (b.stroke === "none")
+        || a.rotated !== b.rotated || a.textSize !== b.textSize) return false;
+    return a.geo.bars.length === b.geo.bars.length && a.geo.bars.every((bar, i) => {
+      const other = b.geo.bars[i];
+      return bar.x === other.x && bar.yTop === other.yTop && bar.w === other.w && bar.h === other.h;
+    }) && a.digits.length === b.digits.length && a.digits.every((d, i) => {
+      const other = b.digits[i];
+      return d.text === other.text && d.x === other.x && d.y === other.y && d.w === other.w;
+    });
+  }
+  if (b.kind !== a.kind || a.x !== b.x || a.y !== b.y || a.layer !== b.layer
+      || a.stroke?.layer !== b.stroke?.layer || a.stroke?.w !== b.stroke?.w) return false;
+  if (a.kind === "paths") return b.kind === "paths" && a.paths.length === b.paths.length
+    && a.paths.every((path, i) => path === b.paths[i]);
+  return b.kind === "text" && a.text === b.text && a.face === b.face && a.fontFamily === b.fontFamily
+    && a.size === b.size && a.tracking === b.tracking && a.rotated === b.rotated;
+}
+
+export function buildLabelTextures(
+  plan: readonly PlacedLayer[], assets: CanvasAssets, fontCss: string, previous: LabelTextures | null,
+  begin?: (art: HTMLCanvasElement, foil: boolean) => number,
+  opening?: { art: HTMLCanvasElement; mask: HTMLCanvasElement | null },
+): LabelTextures {
+  const scale = Math.min(4, 4096 / Math.max(PAGE.w, PAGE.h));
+  const width = Math.round(PAGE.w * scale), height = Math.round(PAGE.h * scale);
+  const paint = (mode: "art" | "mask", w: number, h: number, canvas = document.createElement("canvas")) => {
+    canvas.width = w;
+    canvas.height = h;
+    drawPlate(canvas.getContext("2d")!, plan, assets, mode, fontCss);
+    return canvas;
+  };
+  const foil = plan.some(item => needsMask(item, assets));
+  const plate = (canvas: HTMLCanvasElement): MaskPlate => ({ canvas, plan, assets, fontCss, bleedShift: BLEED_SHIFT });
+  // Detached 2D canvases are immutable from here on. Never retain a zoomed
+  // backing store larger than the final textures or borrow an active editor.
+  const saved = opening && opening.art.width <= width && opening.art.height <= height ? opening : null;
+  const art = saved?.art ?? document.createElement("canvas");
+  const requested = begin?.(art, foil);
+  const old = previous?.mask;
+  const reuseMask = foil && old && !previous.detail && old.bleedShift === BLEED_SHIFT && old.fontCss === fontCss
+    && old.plan.length === plan.length
+    && plan.every((item, i) => sameMaskItem(item, old.plan[i], assets, old.assets)) ? old : null;
+
+  // Reusing an existing paint costs no raster pass. Without one, only paint
+  // twice when doing so at least halves the opening upload.
+  if (requested && (saved || requested < width * Math.SQRT1_2)) {
+    if (!saved) paint("art", requested, Math.round(PAGE.h * requested / PAGE.w), art);
+    if (art.width !== width || art.height !== height) {
+      const mask = foil ? reuseMask ?? plate(saved?.mask ?? paint("mask", art.width, art.height)) : null;
+      return {
+        art, mask,
+        detail: {
+          width, height, plan,
+          finish: pair => ({
+            art: pair?.art ?? paint("art", width, height),
+            mask: foil ? reuseMask ?? plate(pair?.mask ?? paint("mask", width, height)) : null,
+          }),
+        },
+      };
+    }
+  }
+  const exact = saved?.art.width === width && saved.art.height === height;
+  return {
+    art: exact ? art : paint("art", width, height, saved ? undefined : art),
+    mask: foil ? reuseMask ?? plate((exact && saved.mask) || paint("mask", width, height)) : null,
+  };
 }

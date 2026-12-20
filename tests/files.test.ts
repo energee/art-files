@@ -122,11 +122,15 @@ describe("native file saving", () => {
 
   // The dialog scopes only the exact file it returned and the capability
   // globs cover only .label/.master, so an export's temp would be forbidden.
-  it("writes a PDF/PSD export straight to the dialog-chosen path", async () => {
-    save.mockResolvedValue("/exports/Labradorite.pdf");
-
-    await saveThrough(new Uint8Array([6]), { ...options, name: "Labradorite.pdf" }, download);
-    expect(writeFile).toHaveBeenCalledWith("/exports/Labradorite.pdf", new Uint8Array([6]));
+  it.each(["pdf", "psd", "ai"])("writes a .%s export directly and can reuse the exact dialog path", async (extension) => {
+    const name = `Labradorite.${extension}`;
+    const path = `/exports/${name}`;
+    const filter = { name: extension.toUpperCase(), extensions: [extension] };
+    save.mockResolvedValue(path);
+    const saved = await saveThrough(new Uint8Array([6]), { ...options, name, filter }, download);
+    await saveThrough(new Uint8Array([7]), { ...options, name, filter, target: saved?.target }, download);
+    expect(save).toHaveBeenCalledExactlyOnceWith({ defaultPath: name, filters: [filter] });
+    expect(writeFile.mock.calls).toEqual([[path, new Uint8Array([6])], [path, new Uint8Array([7])]]);
     expect(rename).not.toHaveBeenCalled();
   });
 });

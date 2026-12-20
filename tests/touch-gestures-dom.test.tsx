@@ -55,6 +55,7 @@ beforeEach(async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   Element.prototype.setPointerCapture = () => {};
   down.clear(); primary = null;
+  localStorage.removeItem("labellab.choiceUsage.styleLine-content");
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   await act(async () => {
@@ -477,25 +478,46 @@ it("the inspector opens the only rich text field on the label, and Tab moves to 
   expect(probe.preview!.selected).toEqual(["description"]);
 });
 
-it("keeps the Style picker usable when a second click starts editing on the label", () => {
+it("filters Style on the label and picks a suggestion without selecting the artwork underneath", () => {
   tapAt("styleLine", 1000, sheet, "mouse");
-  const picker = document.querySelector<HTMLInputElement>("#styleLine-content")!;
+  expect(document.querySelector("input#styleLine-content")).toBeNull();
   tapAt("styleLine", 2000, sheet, "mouse");
   const input = editorOf("style") as HTMLInputElement;
   expect(document.activeElement).toBe(input);
-  expect(picker.closest("[hidden], [inert]")).toBeNull();
+  expect(input.getAttribute("role")).toBe("combobox");
 
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Pale");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  expect(picker.value).toBe("Pale");
-  act(() => { picker.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
-  act(() => { picker.focus(); });
-  const choice = document.querySelector<HTMLElement>("#styleLine-content-list [data-choice]")!;
-  act(() => { choice.click(); });
-  expect(layer("styleLine")).toMatchObject({ lines: [{ text: choice.textContent }] });
+  const list = document.getElementById(input.getAttribute("aria-controls")!)!;
+  const choices = [...list.querySelectorAll("[data-choice]")];
+  expect(choices.map((c) => c.textContent)).toEqual(["Hazy India Pale Ale", "Hazy Pale Ale"]);
+  tapAt("name", 3000, choices[1], "mouse");
+  expect(editorOf("style")).toBeNull();
+  expect(layer("styleLine")).toMatchObject({ lines: [{ text: "Hazy Pale Ale" }] });
   expect(probe.preview!.selected).toEqual(["styleLine"]);
+  act(() => { document.getElementById("styleLine-content")!.click(); });
+  expect(document.querySelector("[data-choice]")?.textContent).toBe("Hazy Pale Ale");
+});
+
+it("accepts a highlighted Style with Enter without learning the partially typed value", () => {
+  select("styleLine");
+  act(() => { document.getElementById("styleLine-content")!.click(); });
+  const input = editorOf("style") as HTMLInputElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "india");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const press = (key: string) => act(() => {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
+  press("ArrowDown");
+  expect(document.getElementById(input.getAttribute("aria-activedescendant")!)?.textContent).toBe("Hazy India Pale Ale");
+  press("Enter");
+  expect(editorOf("style")).toBeNull();
+  expect(layer("styleLine")).toMatchObject({ lines: [{ text: "Hazy India Pale Ale" }] });
+  expect(layer("styleLine").choices).not.toContainEqual({ value: "india" });
 });
 
 it("a toolbar click over another layer keeps the original layer selected and editable", () => {

@@ -1,4 +1,4 @@
-import { isMacOS } from "@/keys";
+import { isMacOS, shortcutLabel } from "@/keys";
 // LayerList.tsx — the ONE Layers list of the master-as-layers redesign
 // (spec: docs/superpowers/specs/2026-09-04-master-as-layers-design.md, "UI"
 // and "Removed"). A flat list of the resolved layers, FRONT TO BACK (the
@@ -11,7 +11,7 @@ import { isMacOS } from "@/keys";
 // the Show eye. The list is for building a
 // label, so it carries no mark for what the label changed from its master;
 // the Save Master review lists that.
-// Right-click a row for the complete list of layer actions: Rename, Hide,
+// Right-click a row for the complete list of layer actions: Rename, Duplicate, Hide,
 // Lock (not on page art), Bring Forward, Send Backward, Reset to Master and
 // Remove. It selects the row as it opens, unless the row is part of the
 // selection, and the caller applies each action to the whole selection.
@@ -28,16 +28,16 @@ import { isMacOS } from "@/keys";
 // variant that owns the layer; spec: "Editing target selector" removed).
 import { gestureIds, modsOf, type SelectMods } from "@/selection";
 import { Eye, EyeOff, GripVertical, Lock, LockOpen, Plus } from "lucide-react";
-import { KIND_ICONS, layerIcon } from "./icons";
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import type { LayerKind } from "@/model/layers";
+import { KIND_ICONS, layerIcon, PlateStack } from "./icons";
+import { memo, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
+import type { AddLayerKind } from "@/model/layers";
 import { rowDraws, type LayerRow } from "@/model/rows";
 import { useRowHovered, type LayerHover } from "./layerHover";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "@/i18n";
 import { COARSE, useMedia } from "@/usePhoneLayout";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut,
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 // No shadcn wrapper for it; its Popup/Item parts are the Menu ones, so the
@@ -62,6 +62,9 @@ export interface LayerListProps {
   onToggle: (id: string, prop: "enabled" | "locked", value: boolean) => void;
   /** Inline rename committed (trimmed, non-empty, changed). */
   onRename: (id: string, name: string) => void;
+  /** The Layer menu opens the same inline editor as a double-click. */
+  renameSelected?: React.Ref<() => void>;
+  onDuplicate: (id: string) => void;
   /** Enter on the sole selected nonimage row opens its value editor. */
   onEditContent?: (id: string) => void;
   /** Distance through the owning container’s draw order: positive = toward
@@ -70,7 +73,7 @@ export interface LayerListProps {
   /** Adds to the version the master Select names — a variant when one is
    *  switched to, the base master otherwise. It used to offer a submenu per
    *  variant; the Select decides now, so there is one Add layer. */
-  onAdd: (kind: LayerKind) => void;
+  onAdd: (kind: AddLayerKind) => void;
   /** Where focus goes when the Add layer menu closes; its own button when
    *  unset. App sets the Layers toggle on a phone, where adding closes the
    *  Layers overlay and that button goes inert with it. */
@@ -94,9 +97,10 @@ export interface LayerListProps {
 }
 
 /** "Add layer" menu entries — the same icons the rows use for each kind. */
-const ADD_LAYER_KINDS: { kind: LayerKind; label: string }[] = [
+const ADD_LAYER_KINDS: { kind: AddLayerKind; label: string }[] = [
   { kind: "text", label: "Text" },
   { kind: "image", label: "Image" },
+  { kind: "mask", label: "Mask" },
   { kind: "barcode", label: "Barcode" },
   { kind: "qr", label: "QR" },
 ];
@@ -133,7 +137,7 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
   /** A finger is the primary pointer: the menu offers Select. */
   touch: boolean;
 } & Pick<LayerListProps,
-  "hover" | "onSelect" | "onToggle" | "onRename" | "onEditContent" | "onReorder" | "onRemove" | "onReset" | "selecting" | "onStartSelecting">) {
+  "hover" | "onSelect" | "onToggle" | "onRename" | "renameSelected" | "onDuplicate" | "onEditContent" | "onReorder" | "onRemove" | "onReset" | "selecting" | "onStartSelecting">) {
   const { t } = useTranslation();
   const hintId = useId();
   const { layer } = row;
@@ -166,6 +170,7 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
     variantTitle = t(key, { name: row.variant.name });
   }
   const [renaming, setRenaming] = useState(false);
+  useImperativeHandle(isSelected && !multi ? p.renameSelected : null, () => () => setRenaming(true), []);
   // The menu's Rename opens the rename box in the tap itself (so a phone's
   // keyboard can come up), and tells the closing menu to leave focus there:
   // the row would take focus back and the blur would close the box.
@@ -315,6 +320,7 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
                 data-draft=""
                 defaultValue={name}
                 aria-label={t("Rename {{name}}", { name })}
+                onFocus={(e) => e.currentTarget.select()}
                 onClick={stop}
                 // The row menu would take focus and commit a half-typed name.
                 onContextMenu={stop}
@@ -425,9 +431,18 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
         <DropdownMenuContent className="min-w-48"
           finalFocus={() => { const back = !renamePicked.current; renamePicked.current = false; return back; }}>
           {touch && !p.selecting && <DropdownMenuItem onClick={p.onStartSelecting}>{t("Select")}</DropdownMenuItem>}
-          {!multi && <DropdownMenuItem onClick={() => { renamePicked.current = true; setRenaming(true); }}>{t("Rename")}</DropdownMenuItem>}
-          <DropdownMenuItem onClick={() => p.onToggle(id, "enabled", inactive)}>{inactive ? t("Show") : t("Hide")}</DropdownMenuItem>
-          {!page && <DropdownMenuItem onClick={() => p.onToggle(id, "locked", !locked)}>{locked ? t("Unlock") : t("Lock")}</DropdownMenuItem>}
+          {!multi && <DropdownMenuItem onClick={() => { renamePicked.current = true; setRenaming(true); }}>
+            {t("Rename")}<DropdownMenuShortcut>{shortcutLabel("⌘R")}</DropdownMenuShortcut>
+          </DropdownMenuItem>}
+          {!multi && !page && <DropdownMenuItem onClick={() => p.onDuplicate(id)}>
+            {t("Duplicate")}<DropdownMenuShortcut>{shortcutLabel("⌘D")}</DropdownMenuShortcut>
+          </DropdownMenuItem>}
+          <DropdownMenuItem onClick={() => p.onToggle(id, "enabled", inactive)}>
+            {inactive ? t("Show") : t("Hide")}<DropdownMenuShortcut>{shortcutLabel("⇧⌘H")}</DropdownMenuShortcut>
+          </DropdownMenuItem>
+          {!page && <DropdownMenuItem onClick={() => p.onToggle(id, "locked", !locked)}>
+            {locked ? t("Unlock") : t("Lock")}<DropdownMenuShortcut>{shortcutLabel("⇧⌘L")}</DropdownMenuShortcut>
+          </DropdownMenuItem>}
           <DropdownMenuSeparator />
           <DropdownMenuItem disabled={atFront} onClick={() => p.onReorder(id, 1)}>
             {t("Bring Forward")}<DropdownMenuShortcut>⌥↑</DropdownMenuShortcut>
@@ -447,6 +462,16 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
       </ContextMenu.Root>
     </SidebarMenuItem>
   );
+}
+
+const LABEL_OWNER = Symbol("label");
+type LayerOwner = string | typeof LABEL_OWNER | undefined;
+
+/** Label-only layers form their own reorder group, apart from master rows
+ *  and the layers each variant adds. A variant override is not ownership. */
+function ownerOf(row: LayerRow): LayerOwner {
+  if (row.labelOnly) return LABEL_OWNER;
+  return row.variant && !row.variantOverridden ? row.variant.id : undefined;
 }
 
 function LayerListView(props: LayerListProps): React.JSX.Element {
@@ -474,15 +499,14 @@ function LayerListView(props: LayerListProps): React.JSX.Element {
     setWasSelecting(props.selecting);
     if (!props.selecting) announce(t("Selection finished."));
   }
-  // Rows grouped by owning container (master, or the variant that added the
-  // layer), in VISIBLE order (front first): a layer only reorders among its
+  // Rows grouped by owning container (master, label, or the adding
+  // variant), in VISIBLE order (front first): a layer only reorders among its
   // peers. Computed once per rows change; the drag and the ⌥↑/⌥↓ ends read it.
   // `variant` alone is not ownership: layerRows also sets it on a master
   // layer an enabled variant overrides (with `variantOverridden`), and such a
   // layer still lives — and moves — in master.layers.
-  const ownerOf = (r: LayerRow) => (r.variant && !r.variantOverridden ? r.variant.id : undefined);
   const peersOf = useMemo(() => {
-    const groups = new Map<string | undefined, LayerRow[]>();
+    const groups = new Map<LayerOwner, LayerRow[]>();
     for (let i = rows.length - 1; i >= 0; i--) {
       const r = rows[i];
       const g = groups.get(ownerOf(r)) ?? [];
@@ -591,14 +615,16 @@ function LayerListView(props: LayerListProps): React.JSX.Element {
             }
           />
           <DropdownMenuContent align="end" finalFocus={props.addFocus}>
-            {ADD_LAYER_KINDS.map(({ kind, label }) => {
-              const Icon = KIND_ICONS[kind];
-              return (
-                <DropdownMenuItem key={kind} onClick={() => props.onAdd(kind)}>
-                  <Icon className="size-3.5" /> {t(label)}
-                </DropdownMenuItem>
-              );
-            })}
+            <DropdownMenuGroup>
+              {ADD_LAYER_KINDS.map(({ kind, label }) => {
+                const Icon = kind === "mask" ? PlateStack : KIND_ICONS[kind];
+                return (
+                  <DropdownMenuItem key={kind} onClick={() => props.onAdd(kind)}>
+                    <Icon /> {t(label)}
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
       </SidebarGroupLabel>
@@ -621,6 +647,8 @@ function LayerListView(props: LayerListProps): React.JSX.Element {
               onSelect={props.onSelect}
               onToggle={props.onToggle}
               onRename={props.onRename}
+              renameSelected={props.renameSelected}
+              onDuplicate={props.onDuplicate}
               onEditContent={props.onEditContent}
               onReorder={reorder}
               onRemove={props.onRemove}
@@ -644,9 +672,9 @@ function LayerListView(props: LayerListProps): React.JSX.Element {
  *  list reads off a row belongs here, or it goes stale until something listed
  *  changes. */
 const shownRows = (rows: LayerRow[]) =>
-  JSON.stringify(rows.map(({ layer, variant, variantOverridden, overridden }) => [
+  JSON.stringify(rows.map(({ layer, variant, variantOverridden, overridden, labelOnly }) => [
     layer.id, layer.name, layer.kind, layer.kind === "image" && layer.role, layer.enabled, layer.locked,
-    variant, variantOverridden, overridden,
+    variant, variantOverridden, overridden, labelOnly,
   ]));
 const shownInvalid = (invalid?: ReadonlyMap<string, string>) => JSON.stringify(invalid ? [...invalid] : null);
 

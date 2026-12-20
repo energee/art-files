@@ -96,6 +96,16 @@ vi.mock("../src/masters", async (importOriginal) => {
   };
 });
 vi.mock("../src/psd/build", () => ({ buildPsd: vi.fn(async () => new Uint8Array([3])) }));
+// Destination races need the real editor's plan, but not Illustrator's outline
+// expansion. Hold a finished AI job at the same worker boundary as desktop.
+vi.mock("../src/pdf/offThread", async (importOriginal) => {
+  const pdf = await importOriginal<typeof import("../src/pdf/offThread")>();
+  return {
+    ...pdf,
+    buildPdfOffThread: vi.fn((...args: Parameters<typeof pdf.buildPdfOffThread>) =>
+      args[0].plate === "ai" ? Promise.resolve(new Uint8Array([65, 73])) : pdf.buildPdfOffThread(...args)),
+  };
+});
 // The PSD plates flatten through drawPlate; here they only need a canvas.
 vi.mock("../src/canvas/draw", () => ({ drawPlate: () => undefined }));
 // A desktop save names the file by the path the dialog returned; browsers return a
@@ -104,6 +114,7 @@ const desktopSave = vi.hoisted(() => ({
   path: null as string | null,
   /** Each save's target, in order: null means it went through the dialog. */
   targets: [] as unknown[],
+  writes: [] as { suggested: string; name: string; bytes: Uint8Array; target: unknown }[],
   /** The bound file's mtime on disk, and the overwrite alert's answer (#682). */
   mtime: 1,
   answer: "Cancel",
@@ -125,13 +136,16 @@ vi.mock("../src/files", async (importOriginal) => {
       if (!desktopSave.path) return files.saveThrough(...args);
       const [content, options] = args;
       desktopSave.targets.push(options.target ?? null);
-      const bytes = typeof content === "function" ? content(desktopSave.path) : content;
-      return { name: desktopSave.path, bytes, target: { path: desktopSave.path } };
+      const name = options.target && "path" in options.target ? options.target.path : desktopSave.path;
+      const bytes = typeof content === "function" ? content(name) : content;
+      desktopSave.writes.push({ suggested: options.name, name, bytes, target: options.target ?? null });
+      return { name, bytes, target: { path: name } };
     },
   };
 });
 import { DocumentEditor, type FileToOpen } from "../src/App";
 import { buildPsd } from "../src/psd/build";
+import { buildPdfOffThread } from "../src/pdf/offThread";
 import { lolevMaster } from "./fixtures/lolevMaster";
 import { packLabel, packMaster, unpackLabel, unpackMaster } from "../src/model/files";
 import type { ImageLayer, Master } from "../src/model/layers";
@@ -147,6 +161,7 @@ afterEach(async () => {
   localStorage.clear();
   desktopSave.path = null;
   desktopSave.targets = [];
+  desktopSave.writes = [];
   desktopSave.mtime = 1;
   desktopSave.answer = "Cancel";
   menu.fontError = "";
@@ -1018,6 +1033,158 @@ function openMasterFile(m: Master, assets: Parameters<typeof packMaster>[1] = {}
 const run = (id: string) => act(async () => { await menu.actions.find((c) => c.id === id)!.run(); await new Promise((r) => setTimeout(r, 10)); });
 const reviewRows = () => document.querySelectorAll("[data-row]").length;
 
+const aiWrites = () => desktopSave.writes.filter((write) => write.name.endsWith(".ai"));
+async function exportAi(command = "export-ai") {
+  await run(command);
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(menu.actions.find((action) => action.id === command)!.disabled).toBe(false);
+  }, { timeout: 5000 });
+}
+function aiLabel(name: string, seq = 1): FileToOpen {
+  const bytes = packLabel({ formatVersion: 3, masterId: "lolev", enabledVariants: [], values: { name } }, {});
+  return { seq, file: new File([bytes as unknown as BlobPart], `${name}.label`) };
+}
+/** Stop after the snapshot reaches the worker, before its file can be saved. */
+async function holdAi() {
+  // The app's ES2022 target predates Promise.withResolvers.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const worker = vi.mocked(buildPdfOffThread);
+  worker.mockImplementationOnce(async (job) => {
+    expect(job.plate).toBe("ai");
+    await held;
+    return new Uint8Array([65, 73]);
+  });
+  const before = worker.mock.calls.length;
+  await run("export-ai");
+  await vi.waitFor(() => expect(worker.mock.calls.length).toBe(before + 1), { timeout: 5000 });
+  expect(menu.actions.find((action) => action.id === "export-ai")!.disabled).toBe(true);
+  return release;
+}
+
+it("ai: a first label save drops the unsaved label's destination, preserving spaces and Unicode", async () => {
+  const { saveSlot } = await mount();
+  desktopSave.path = "/Exports/Avant première.ai";
+  await exportAi();
+  await exportAi();
+  desktopSave.path = "/Labels/Été de Montréal.label";
+  await act(async () => { expect(await saveSlot.current!()).toBe(true); });
+  desktopSave.path = "/Exports/Été de Montréal.ai";
+  await exportAi();
+  await exportAi();
+  expect(aiWrites().map(({ suggested, name, target }) => ({ suggested, name, target }))).toEqual([
+    { suggested: "label.ai", name: "/Exports/Avant première.ai", target: null },
+    { suggested: "/Exports/Avant première.ai", name: "/Exports/Avant première.ai", target: { path: "/Exports/Avant première.ai" } },
+    { suggested: "/Labels/Été de Montréal.ai", name: "/Exports/Été de Montréal.ai", target: null },
+    { suggested: "/Exports/Été de Montréal.ai", name: "/Exports/Été de Montréal.ai", target: { path: "/Exports/Été de Montréal.ai" } },
+  ]);
+  expect(aiWrites().map(({ bytes }) => [...bytes])).toEqual([[65, 73], [65, 73], [65, 73], [65, 73]]);
+}, 30_000);
+
+it("ai: Save As changes the label scope, and Illustrator As replaces only its new destination", async () => {
+  const { saveSlot } = await mount();
+  desktopSave.path = "/Labels/Crème Brûlée.label";
+  await act(async () => { expect(await saveSlot.current!()).toBe(true); });
+  desktopSave.path = "/Exports/Original crème.ai";
+  await exportAi();
+  desktopSave.path = "/Labels/Crème Brûlée réserve.label";
+  await run("project-save-as");
+  desktopSave.path = "/Exports/Réserve spéciale.ai";
+  await exportAi();
+  desktopSave.path = "/Exports/Réserve finale.ai";
+  await exportAi("export-ai-as");
+  await exportAi();
+  expect(aiWrites().map(({ suggested, name, target }) => ({ suggested, name, target }))).toEqual([
+    { suggested: "/Labels/Crème Brûlée.ai", name: "/Exports/Original crème.ai", target: null },
+    { suggested: "/Labels/Crème Brûlée réserve.ai", name: "/Exports/Réserve spéciale.ai", target: null },
+    { suggested: "/Exports/Réserve spéciale.ai", name: "/Exports/Réserve finale.ai", target: null },
+    { suggested: "/Exports/Réserve finale.ai", name: "/Exports/Réserve finale.ai", target: { path: "/Exports/Réserve finale.ai" } },
+  ]);
+}, 30_000);
+
+it("ai: opening another unsaved label forgets the previous label's destination", async () => {
+  const { props } = await mount();
+  desktopSave.path = "/Exports/Ancienne bière.ai";
+  await exportAi();
+  await act(async () => root.render(createElement(DocumentEditor, { ...props, fileToOpen: aiLabel("Nouvelle bière") })));
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1, false));
+  desktopSave.path = "/Exports/Nouvelle bière.ai";
+  await exportAi();
+  await exportAi();
+  expect(aiWrites().map(({ suggested, name, target }) => ({ suggested, name, target }))).toEqual([
+    { suggested: "label.ai", name: "/Exports/Ancienne bière.ai", target: null },
+    { suggested: "nouvelle-bi-re.ai", name: "/Exports/Nouvelle bière.ai", target: null },
+    { suggested: "/Exports/Nouvelle bière.ai", name: "/Exports/Nouvelle bière.ai", target: { path: "/Exports/Nouvelle bière.ai" } },
+  ]);
+}, 30_000);
+
+for (const saveAs of [false, true]) {
+  it(`ai: ${saveAs ? "Save As" : "a first save"} during a build cannot remember the old label's destination`, async () => {
+    const { saveSlot } = await mount();
+    if (saveAs) {
+      desktopSave.path = "/Labels/Ancienne bière.label";
+      await act(async () => { expect(await saveSlot.current!()).toBe(true); });
+    }
+    const release = await holdAi();
+    desktopSave.path = "/Labels/Édition suivante.label";
+    if (saveAs) await run("project-save-as");
+    else await act(async () => { expect(await saveSlot.current!()).toBe(true); });
+    desktopSave.path = "/Exports/Ancienne bière.ai";
+    await act(async () => { release(); });
+    await vi.waitFor(() => expect(aiWrites()).toHaveLength(1));
+    await vi.waitFor(() => expect(menu.actions.find((action) => action.id === "export-ai")!.disabled).toBe(false));
+    desktopSave.path = "/Exports/Édition suivante.ai";
+    await exportAi();
+    expect(aiWrites().map(({ suggested, name, target }) => ({ suggested, name, target }))).toEqual([
+      { suggested: saveAs ? "/Labels/Ancienne bière.ai" : "label.ai", name: "/Exports/Ancienne bière.ai", target: null },
+      { suggested: "/Labels/Édition suivante.ai", name: "/Exports/Édition suivante.ai", target: null },
+    ]);
+  }, 30_000);
+}
+
+it("ai: an old build completing after Open cannot plant its target on the replacement label", async () => {
+  const { props } = await mount();
+  const release = await holdAi();
+  await act(async () => root.render(createElement(DocumentEditor, { ...props, fileToOpen: aiLabel("Bière suivante") })));
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1, false));
+  desktopSave.path = "/Exports/Ancienne bière.ai";
+  await act(async () => { release(); });
+  await vi.waitFor(() => expect(aiWrites()).toHaveLength(1));
+  await vi.waitFor(() => expect(menu.actions.find((action) => action.id === "export-ai")!.disabled).toBe(false));
+  await settle();
+  expect(toastTitles()).toEqual([]);
+  desktopSave.path = "/Exports/Bière suivante.ai";
+  await exportAi();
+  expect(aiWrites().map(({ suggested, target }) => ({ suggested, target }))).toEqual([
+    { suggested: "label.ai", target: null },
+    { suggested: "bi-re-suivante.ai", target: null },
+  ]);
+}, 30_000);
+
+it("ai: closing a tab during its build leaves the new tab's destination and toasts alone", async () => {
+  await mount();
+  const release = await holdAi();
+  await act(async () => root.unmount());
+  container.remove();
+  await unmountToaster();
+  await mount(aiLabel("Bière indépendante"));
+  await vi.waitFor(() => expect(menu.actions.find((action) => action.id === "export-ai")!.disabled).toBe(false));
+  desktopSave.path = "/Exports/Tab fermé.ai";
+  await act(async () => { release(); });
+  await vi.waitFor(() => expect(aiWrites()).toHaveLength(1));
+  await settle();
+  expect(toastTitles()).toEqual([]);
+  desktopSave.path = "/Exports/Bière indépendante.ai";
+  await exportAi();
+  await exportAi();
+  expect(aiWrites().map(({ suggested, name, target }) => ({ suggested, name, target }))).toEqual([
+    { suggested: "label.ai", name: "/Exports/Tab fermé.ai", target: null },
+    { suggested: "bi-re-ind-pendante.ai", name: "/Exports/Bière indépendante.ai", target: null },
+    { suggested: "/Exports/Bière indépendante.ai", name: "/Exports/Bière indépendante.ai", target: { path: "/Exports/Bière indépendante.ai" } },
+  ]);
+}, 30_000);
+
 it("Open Master during a Save Master write keeps the opened master, its baseline and its save target", async () => {
   let finish!: () => void;
   const { pick, close } = picker(() => new Promise<void>((resolve) => { finish = resolve; }));
@@ -1713,6 +1880,12 @@ const field = (selector: string) => vi.waitFor(() => {
   expect(el).not.toBeNull();
   return el!;
 });
+// The preview is unavailable in this suite, so Edit opens the inspector fallback.
+const openStyleChoice = async () => {
+  await selectLayer("styleLine");
+  await act(async () => document.getElementById("styleLine-content")!.click());
+  return field('input#styleLine-content[role="combobox"]');
+};
 const openFillHex = async () => {
   const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Quick Fill color"]')!;
   await act(async () => {
@@ -1732,8 +1905,7 @@ const savedLabel = (written: Uint8Array[]) => JSON.stringify(unpackLabel(written
 it("⌘S from a ChoiceBox saves what the field shows (#684)", async () => {
   const written = recordingPicker();
   await mount();
-  await selectLayer("styleLine");
-  const box = await field('input[role="combobox"]');
+  const box = await openStyleChoice();
   await typeInto(box, "Hazy IPA");
   await pressSave(box);
   expect(savedLabel(written)).toContain("Hazy IPA");
@@ -1742,8 +1914,7 @@ it("⌘S from a ChoiceBox saves what the field shows (#684)", async () => {
 it("⌘S with a draft on a clean tab saves it, though the command started disabled (#684)", async () => {
   const written = recordingPicker();
   const { onMeta } = await mount();
-  await selectLayer("styleLine");
-  const box = await field('input[role="combobox"]');
+  const box = await openStyleChoice();
   await pressSave(document.body);
   await vi.waitFor(() => expect(onMeta.mock.lastCall?.[0]).toMatchObject({ dirty: false }));
   await typeInto(box, "Hazy IPA");
@@ -1777,8 +1948,7 @@ it("⌘S from a hex box saves a 3-digit colour that only commits on blur (#684)"
 it("⌘S from a hex box keeps an edit made after the box last rendered (#684, #715)", async () => {
   const written = recordingPicker();
   await mount();
-  await selectLayer("styleLine");
-  await typeInto(await field('input[role="combobox"]'), "Hazy IPA");
+  await typeInto(await openStyleChoice(), "Hazy IPA");
   const hex = await openFillHex();
   await typeInto(hex, "#abc");
   await pressSave(hex);
@@ -1789,8 +1959,7 @@ it("⌘S from a hex box keeps an edit made after the box last rendered (#684, #7
 it("⌘S leaves focus in a field with nothing to commit (#684)", async () => {
   recordingPicker();
   await mount();
-  await selectLayer("styleLine");
-  const box = await field('input[role="combobox"]');
+  const box = await openStyleChoice();
   await act(async () => box.focus());
   await pressSave(box);
   expect(document.activeElement).toBe(box);
