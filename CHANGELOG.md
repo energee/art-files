@@ -10,6 +10,7 @@ that section to the new version (see .agents/release-steward.md).
 - **File → Export → Export Illustrator (.ai)** saves one PDF-compatible file with outlined type and keylines, embedded images and overprinting White Ink. Use **Export Illustrator (.ai) As…** to choose a different destination. Illustrator open and re-save checks are pending.
 
 ### Fixed
+- **File → Open Recent** now shows enough of each folder path to tell apart labels with the same filename, including labels in matching parent folders.
 - Fixed a macOS export failure that stopped Illustrator files with an uploaded white-ink mask from reaching the Save dialog.
 
 ### Security
