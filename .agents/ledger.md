@@ -2029,6 +2029,13 @@ no status, no attempts, no delta.
 - evidence: fix/refresh-expired-update — 103 tests in nine files, TypeScript, scoped ESLint and release check against origin/main passed. Orca with simulated Tauri IPC showed the header at 1024px and exercised 404 → Try again → new offer → Install → Restart to finish. No native installer run.
 - release: binary-impacting; Changed and Fixed under Unreleased, no version bump.
 
+## 2026-12-20 Host Captiva Guide alongside the updater (#629)
+- finding: [UX/med] Operators needed a local development server to use the guide.
+- status: implemented on feat/host-guide; public availability awaits a Pages publish
+- delta: Help opens the searchable guide. Release and feed republish workflows include its static export in the same site as the updater and web app; guide failure does not block updates.
+- evidence: feat/host-guide — 69 menu-related and 25 publishing/pin/docs test passes, scoped ESLint, actionlint, app production build, guide typecheck and static build. Local Pages layout: 14 guide pages, 36 paths and 77 fragments checked; browser Help opened the intended URL, mobile Help showed the action, and static search for “barcode” opened Layers and survived reload. Native APIs tested with mocks. No deployment or native package smoke.
+- release: binary-impacting; Help → Captiva Guide under Unreleased → Added, no version bump.
+
 ## 2026-12-19 Illustrator builder parity and inventory (#597, #769)
 - finding: [correctness/high] Expanded keylines closed the Lolev wordmark's o counter and left small gaps near the warning's i-dots.
 - status: fixed on feat/ai-export-runtime; Illustrator and physical scan gates open

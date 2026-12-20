@@ -8,6 +8,7 @@ that section to the new version (see .agents/release-steward.md).
 
 ### Added
 - **File → Export → Export Illustrator (.ai)** saves one PDF-compatible file with outlined type and keylines, embedded images and overprinting White Ink. Use **Export Illustrator (.ai) As…** to choose a different destination. Illustrator open and re-save checks are pending.
+- **Help → Captiva Guide** opens the searchable operator guide in your browser.
 
 ### Fixed
 - Fixed a macOS export failure that stopped Illustrator files with an uploaded white-ink mask from reaching the Save dialog.

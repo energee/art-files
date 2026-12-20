@@ -178,6 +178,7 @@ const pt: Record<keyof typeof en, string> = {
   "Restart to Update": "Reiniciar para atualizar",
   "Quit Captiva": "Encerrar o Captiva",
   "Help": "Ajuda",
+  "Captiva Guide": "Guia do Captiva",
   "Cancel": "Cancelar",
   "Discard": "Descartar",
   "Saving…": "Salvando…",

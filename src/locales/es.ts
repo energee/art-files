@@ -178,6 +178,7 @@ const es: Record<keyof typeof en, string> = {
   "Restart to Update": "Reiniciar para actualizar",
   "Quit Captiva": "Salir de Captiva",
   "Help": "Ayuda",
+  "Captiva Guide": "Guía de Captiva",
   "Cancel": "Cancelar",
   "Discard": "Descartar",
   "Saving…": "Guardando…",
