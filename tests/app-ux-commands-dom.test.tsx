@@ -12,12 +12,16 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_RENDER } from "../src/settings";
 import { packLabel } from "../src/model/files";
+import { setLanguage } from "../src/i18n";
 import { mountToaster, settle, shown, toastTitles, unmountToaster } from "./real-timer-toaster";
 
 const counts = vi.hoisted(() => ({ masterIndex: 0 }));
 // The preview's font load never settles here (unless a test makes it fail),
 // so the preview stays "rendering" throughout.
-const fonts = vi.hoisted(() => ({ pending: new Promise<never>(() => {}), fail: false, loads: 0 }));
+const fonts = vi.hoisted(() => ({
+  pending: new Promise<never>(() => {}), fail: false, loads: 0,
+  exportLoad: null as Promise<never> | null,
+}));
 // Written against the Lolev layers and its "lolev" id (barcode, QR, Collab),
 // so the shipped master is swapped for the Lolev fixture here.
 vi.mock("../src/model/starterLayers", async () => ({ starterMaster: (await import("./fixtures/lolevMaster")).lolevMaster }));
@@ -40,6 +44,7 @@ vi.mock("../src/fonts", () => ({
     fonts.loads++;
     return fonts.fail ? Promise.reject(new Error("font file is gone")) : fonts.pending;
   },
+  loadFonts: () => fonts.exportLoad,
   labelFontCss: () => "sans-serif",
 }));
 const { DocumentEditor } = await import("../src/App");
@@ -56,7 +61,11 @@ const editorProps = (): ComponentProps<typeof DocumentEditor> => ({
 
 let cleanup: (() => Promise<void>) | null = null;
 beforeEach(() => { localStorage.clear(); counts.masterIndex = 0; fonts.fail = false; fonts.loads = 0; });
-afterEach(async () => { await cleanup?.(); cleanup = null; await unmountToaster(); document.body.replaceChildren(); localStorage.clear(); });
+afterEach(async () => {
+  await cleanup?.(); cleanup = null; await unmountToaster(); document.body.replaceChildren(); localStorage.clear();
+  fonts.exportLoad = null;
+  await setLanguage("en");
+});
 
 async function mount(over: Partial<ComponentProps<typeof DocumentEditor>> = {}) {
   const container = document.createElement("div");
@@ -123,6 +132,46 @@ it("leaves the zoom keys to the tab behind an open dialog", async () => {
   expect(zoomPct(container)).toBe(100);
 });
 
+it.each([{ metaKey: true }, { ctrlKey: true }])("duplicates one selected layer with D and %o", async (mods) => {
+  const { container } = await mount();
+  const row = (id: string) => container.querySelector<HTMLElement>(`[data-layer-id="${id}"] [data-slot="sidebar-menu-button"]`)!;
+  const ids = () => [...container.querySelectorAll<HTMLElement>("[data-layer-id]")].map((el) => el.dataset.layerId!);
+  const original = ids();
+  const duplicate = () => press({ key: "d", ...mods });
+  await duplicate();
+  await act(async () => row("background").click());
+  await duplicate();
+  expect(ids()).toEqual(original);
+  await act(async () => row("name").click());
+  expect(await duplicate()).toBe(true);
+  const copy = ids().find((id) => !original.includes(id))!;
+  expect(ids().filter((id) => id !== copy)).toEqual(original);
+  expect(row(copy).textContent).toContain("Name copy");
+  expect(rowSelected(container, copy)).toBe(true);
+  await press({ key: "z", ...mods });
+  expect(ids()).toEqual(original);
+});
+
+it.each([{ metaKey: true }, { ctrlKey: true }])("renames, hides and locks the selected layer with %o", async (mods) => {
+  const { container } = await mount();
+  const row = container.querySelector<HTMLElement>('[data-layer-id="name"]')!;
+  await act(async () => row.querySelector<HTMLElement>('[data-slot="sidebar-menu-button"]')!.click());
+  await press({ key: "r", ...mods });
+  await vi.waitFor(() => expect(row.querySelector("input")).toBe(document.activeElement));
+  const input = row.querySelector("input")!;
+  input.value = "Brand";
+  await press({ key: "Enter" }, input);
+  expect(row.textContent).toContain("Brand");
+  for (const [key, label] of [["H", "Brand: enabled"], ["L", "Lock Brand"]]) {
+    const state = () => row.querySelector(`[aria-label="${label}"]`)!.getAttribute("aria-pressed");
+    const before = state();
+    expect(await press({ key, shiftKey: true, ...mods })).toBe(true);
+    expect(state()).toBe(before === "true" ? "false" : "true");
+    await press({ key, shiftKey: true, ...mods });
+    expect(state()).toBe(before);
+  }
+});
+
 it("removes the selected layer with Delete or Backspace, but not while typing", async () => {
   const { container } = await mount();
   const select = (id: string) => act(async () => {
@@ -174,7 +223,7 @@ it("leaves Delete and the arrows alone while an in-place session is open", async
 it("offers Add … Layer and Remove Layer in the palette", async () => {
   await mount();
   const rows = await paletteRows();
-  for (const label of ["Add Text Layer", "Add Image Layer", "Add Barcode Layer", "Add QR Layer", "Remove Layer"])
+  for (const label of ["Add Text Layer", "Add Image Layer", "Add Mask Layer", "Add Barcode Layer", "Add QR Layer", "Remove Layer"])
     expect(rows.some((r) => r.startsWith(label)), label).toBe(true);
 });
 
@@ -184,11 +233,12 @@ it("offers the combined PDF and its As… row while the preview is still renderi
   await mount();
   await paletteRows();
   const items = [...document.querySelectorAll<HTMLElement>("[data-slot=command-item]")];
-  for (const label of ["Export PDF", "Export PDF As…", "Export PSD", "Export PSD As…"]) {
+  for (const label of ["Export PDF", "Export PDF As…", "Export PSD", "Export PSD As…", "Export Illustrator (.ai)", "Export Illustrator (.ai) As…"]) {
     const shortcut = (el: HTMLElement) => el.querySelector("[data-slot=command-shortcut]")?.textContent ?? "";
     const row = items.find((el) => el.textContent?.replace(shortcut(el), "") === label);
     expect(row, label).toBeDefined();
     expect(row!.getAttribute("data-disabled"), label).not.toBe("true");
+    if (label.includes("Illustrator")) expect(row!.querySelector("[data-slot=command-shortcut]")).toBeNull();
   }
   expect(items.some((el) => el.textContent?.startsWith("Export PDFs"))).toBe(false);
   expect(items.some((el) => el.textContent?.startsWith("Export PSDs"))).toBe(false);
@@ -202,10 +252,62 @@ it("with two-file export on, ⌘E and ⇧⌘E export the pairs", async () => {
   const rows = paletteGroups().Export;
   expect(rows.map((r) => r.replace(/(⇧?⌘|Ctrl).*$/, ""))).toEqual([
     "Export PDFs", "Export PDFs As…", "Export Label PDF", "Export Mask PDF", "Export PSDs", "Export PSDs As…",
-    "Use CMYK for PDFs",
+    "Export Illustrator (.ai)", "Export Illustrator (.ai) As…", "Use CMYK for PDFs",
   ]);
   expect(rows[0]).toMatch(/^Export PDFs.+E$/);
   expect(rows[4]).toMatch(/^Export PSDs.+E$/);
+});
+
+it.each([
+  [false, "Export Illustrator (.ai)"],
+  [false, "Export Illustrator (.ai) As…"],
+  [true, "Export Illustrator (.ai)"],
+  [true, "Export Illustrator (.ai) As…"],
+] as const)("disables every export during an Illustrator build (pairs: %s, %s)", async (twoFilePdfExport, label) => {
+  let rejectBuild!: (error: Error) => void;
+  fonts.exportLoad = new Promise<never>((_, reject) => { rejectBuild = reject; });
+  const { container } = await mount({ render: { ...DEFAULT_RENDER, twoFilePdfExport } });
+  try {
+    await paletteRows();
+    expect(paletteRow(label).querySelector("[data-slot=command-shortcut]")).toBeNull();
+    await act(async () => { paletteRow(label).click(); });
+    expect(container.querySelector("[data-export-status]")?.textContent).toBe("Building Illustrator (.ai)…");
+    expect(container.querySelector("[data-export-status] .animate-spin")).not.toBeNull();
+    await paletteRows();
+    const rows = [...document.querySelectorAll<HTMLElement>("[data-slot=command-item]")]
+      .filter((row) => row.textContent?.startsWith("Export "));
+    for (const row of rows) expect(row.getAttribute("data-disabled"), row.textContent ?? "").toBe("true");
+  } finally {
+    await act(async () => { rejectBuild(new Error("Export stopped")); });
+    await vi.waitFor(() => expect(container.querySelector("[data-export-status]")?.textContent).toBe(""));
+  }
+});
+
+it("localizes the Illustrator building status", async () => {
+  let rejectBuild!: (error: Error) => void;
+  fonts.exportLoad = new Promise<never>((_, reject) => { rejectBuild = reject; });
+  await setLanguage("de");
+  const { container } = await mount();
+  try {
+    await paletteRows();
+    await act(async () => { paletteRow("Illustrator (.ai) exportieren").click(); });
+    expect(container.querySelector("[data-export-status]")?.textContent).toBe("Illustrator-Datei (.ai) wird erstellt…");
+  } finally {
+    await act(async () => { rejectBuild(new Error("Export stopped")); });
+    await vi.waitFor(() => expect(container.querySelector("[data-export-status]")?.textContent).toBe(""));
+  }
+});
+
+it.each(["Export Illustrator (.ai)", "Export Illustrator (.ai) As…"])("explains a blocked label instead of starting %s", async (label) => {
+  await mountToaster();
+  const { container, rerender } = await mount();
+  await rerender({ fileToOpen: badLabel() });
+  await vi.waitFor(() => expect(container.querySelector('[data-layer-id="barcode"] [aria-label="Invalid value"]')).not.toBeNull());
+  await paletteRows();
+  expect(paletteRow(label).getAttribute("data-disabled")).not.toBe("true");
+  await act(async () => { paletteRow(label).click(); });
+  await shown("Can't export yet");
+  expect(container.querySelector("[data-export-status]")?.textContent).toBe("");
 });
 
 it("shows a failed preview build's bare reason in one toast", async () => {
@@ -322,10 +424,13 @@ it("names palette rows as the menus do, grouped by menu, with a check for what i
     "Open Master…", "Save Master…", "Save Master As…",
   ]);
   expect(groups.Export.map((r) => r.replace(/(⇧?⌘|Ctrl).*$/, ""))).toEqual([
-    "Export PDF", "Export PDF As…", "Export PSD", "Export PSD As…", "Use CMYK for PDFs",
+    "Export PDF", "Export PDF As…", "Export PSD", "Export PSD As…",
+    "Export Illustrator (.ai)", "Export Illustrator (.ai) As…", "Use CMYK for PDFs",
   ]);
   expect(groups.Layer.map((r) => r.replace(/⌫$/, ""))).toEqual([
-    "Add Text Layer", "Add Image Layer", "Add Barcode Layer", "Add QR Layer", "Remove Layer",
+    "Add Text Layer", "Add Image Layer", "Add Mask Layer", "Add Barcode Layer", "Add QR Layer",
+    expect.stringMatching(/^Rename(⌘|Ctrl\+)R$/), expect.stringMatching(/^Duplicate Layer(⌘|Ctrl\+)D$/),
+    expect.stringMatching(/^Hide(⇧⌘|Ctrl\+Shift\+)H$/), expect.stringMatching(/^Lock(⇧⌘|Ctrl\+Shift\+)L$/), "Remove Layer",
   ]);
   expect(groups.View.slice(0, 9).map((r) => r.replace(/(⌘|Ctrl\+)?[0-9A-Z]$/, ""))).toEqual([
     "Label", "Mask", "Rendered", "Can", "One Can", "Four-Pack", "Layers", "Rulers", "Guides",

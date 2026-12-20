@@ -45,7 +45,7 @@
 // callbacks; the header and `content` here still render with every edit.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  EqualNot, Eye, EyeOff, Lock, LockOpen, Move, SlidersHorizontal, Trash2, Type, XIcon,
+  Copy, EqualNot, Eye, EyeOff, Lock, LockOpen, Move, SlidersHorizontal, Trash2, Type, XIcon,
 } from "lucide-react";
 import { isMixed, pickPaths, type Peer } from "@/model/multiEdit";
 import { minModuleWarning } from "@/model/fields";
@@ -64,7 +64,7 @@ import {
 } from "./LayerInspectorControls";
 import type { LengthUnit } from "@/rulers";
 import {
-  BarcodeGeometry, ImageGeometry, Position, QrGeometry, TextGeometry,
+  BarcodeGeometry, ImageGeometry, Position, PrintMaskControls, QrGeometry, TextGeometry,
 } from "./LayerInspectorSections";
 import { FillContract, Vocabulary } from "./LayerInspectorTemplate";
 import { useTranslation } from "@/i18n";
@@ -138,6 +138,8 @@ export function LayerInspector(props: {
   /** The header's Remove button: removes the layer and the rest of the
    *  selection. Absent = no button. */
   onRemove?: () => void;
+  /** Duplicates this independently positioned mask, reusing its image asset. */
+  onDuplicateMask?: () => void;
   /** Shows the header's visible close button. It is a SheetClose, so it
    *  needs the parent Sheet (whose close-press clears the selection, as
    *  Escape does) and returns focus on a keyboard close like Escape. */
@@ -227,6 +229,10 @@ export function LayerInspector(props: {
   }, [editHere, contentId]);
   const editLabel = editOnLabel ? t("Edit {{name}} text", { name: (layer.title ?? layer.name).toLowerCase() }) : undefined;
   const page = layer.kind === "image" && (layer.role === "background" || layer.role === "mask");
+  const printMask = layer.kind === "image" && layer.role === "printMask";
+  const hasMaskPeer = !!props.others?.some((o) => o.layer.kind === "image" && o.layer.role === "printMask");
+  const maskControls = printMask && !props.others?.some((o) => o.layer.kind !== "image" || o.layer.role !== "printMask");
+  const hasInk = !page && !printMask && !hasMaskPeer;
   const enabled = layer.enabled && props.offVariant === undefined;
   const sameKind = !props.others?.some((o) => o.layer.kind !== layer.kind);
   // Page art hides Position, so a position override left on it needs its own reset.
@@ -238,7 +244,7 @@ export function LayerInspector(props: {
   const selectionName = multi ? t("{{count}} layer", { count: props.others!.length + 1 }) : layer.name;
   const propertiesLabel = `${selectionName}: ${t("Layer properties")}`;
   const content = props.content !== undefined && !multi && !editOnLabel;
-  const showBody = properties || position || stalePosition || content || !!props.offVariant || (!multi && props.pastDie);
+  const showBody = maskControls || properties || position || stalePosition || content || !!props.offVariant || (!multi && props.pastDie);
   const editButton = editOnLabel && (
     <Button id={contentId} variant="ghost" size={floating ? "icon-lg" : "icon-sm"} className={cn(!floating && "touch:mr-auto")}
       aria-label={editLabel} title={editLabel} onClick={() => {
@@ -268,7 +274,7 @@ export function LayerInspector(props: {
       <FloatingInspectorGrip anchor={props.anchor} />
       {editButton}
       {hasGeometry && <InspectorQuickTools layer={layer} fontFamily={props.fontFamily} {...ctx} />}
-      {!page && <InspectorInk layer={layer} rasterArt={props.rasterArt} {...ctx} />}
+      {hasInk && <InspectorInk layer={layer} rasterArt={props.rasterArt} {...ctx} />}
       <div className="ml-auto flex min-w-0 items-center gap-1 border-l pl-1.5">
         {!page && (
           <Toggle variant="format" size="icon" aria-label={t("Position")} title={t("Position")} className={disclosure}
@@ -297,7 +303,8 @@ export function LayerInspector(props: {
   // Keep the fields mounted across layout switches so half-typed drafts survive.
   const body = (
     <div hidden={!showBody} className={cn("space-y-1 px-4 py-3", floating &&
-      "pointer-events-auto min-h-0 max-h-[50dvh] w-[min(340px,var(--inspector-max-width,90vw))] self-end overflow-y-auto overscroll-contain rounded-xl border bg-popover shadow-lg")}>
+      "pointer-events-auto min-h-0 max-h-[50dvh] w-[min(340px,var(--inspector-max-width,90vw))] self-end overflow-y-auto overscroll-contain rounded-xl border bg-popover shadow-lg",
+      floating && position && "w-[min(400px,var(--inspector-max-width,90vw))] px-3 py-1.5")}>
       <div id={`${layer.id}-actions`} role="group" aria-label={t("Layer actions")}
         hidden={!properties} className="flex items-center gap-2 touch:flex-wrap">
         {!floating && editButton}
@@ -339,6 +346,12 @@ export function LayerInspector(props: {
           </Button>
           {mixedMark(["locked"], "Locked")}
         </>}
+        {printMask && !multi && props.onDuplicateMask && (
+          <Button variant="ghost" size="icon-sm" aria-label={t("Duplicate mask")} title={t("Duplicate mask")}
+            onClick={props.onDuplicateMask}>
+            <Copy aria-hidden="true" />
+          </Button>
+        )}
         {props.onRemove && (
           <Button variant="ghost" size="icon-sm" aria-label={t("Remove layer")} title={t("Remove layer")}
             className="hover:text-destructive-text" onClick={props.onRemove}>
@@ -361,10 +374,12 @@ export function LayerInspector(props: {
       {content && <div hidden={floating && position} className={cn(properties && "pt-2")}>{props.content}</div>}
 
       {!multi && props.pastDie && <p className="pt-1 text-xs text-destructive-text">{t("Runs past the label edge")}</p>}
+      {maskControls && layer.kind === "image" && <PrintMaskControls layer={layer} {...ctx} />}
       {hasGeometry && (
         <div id={`${layer.id}-properties`} hidden={!properties} className={cn(floating && "mt-2 border-t pt-2")}>
-          {layer.kind === "text" && <TextGeometry layer={layer} fontFamily={props.fontFamily} {...ctx} />}
-          {layer.kind === "image" && <ImageGeometry layer={layer} rasterArt={props.rasterArt} {...ctx} />}
+          {layer.kind === "text" && <TextGeometry layer={layer} fontFamily={props.fontFamily} {...ctx}
+            showHeadingScale={multi || layer.headerScale !== undefined || overridden(["headerScale"]) || layer.lines.some((line) => line.header)} />}
+          {layer.kind === "image" && <ImageGeometry layer={layer} rasterArt={props.rasterArt && !hasMaskPeer} {...ctx} />}
           {layer.kind === "barcode" && <BarcodeGeometry layer={layer} {...ctx} />}
           {layer.kind === "qr" && <QrGeometry layer={layer} {...ctx} />}
         </div>
@@ -384,7 +399,7 @@ export function LayerInspector(props: {
             onPickGuide={props.onPickGuide && onPickGuide} onResetGuide={props.onResetGuide && onResetGuide} onDetachGuide={props.onDetachGuide && onDetachGuide} multi={multi} {...ctx} />
         </div>
       )}
-      {!floating && !page && <InspectorInk layer={layer} rasterArt={props.rasterArt} {...ctx} />}
+      {!floating && hasInk && <InspectorInk layer={layer} rasterArt={props.rasterArt} {...ctx} />}
       {hasTemplate && (
         <details id={`${layer.id}-template`} hidden={!properties} className={floating ? "mt-2" : "mt-7"}>
           <summary className="cursor-pointer rounded py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/40">

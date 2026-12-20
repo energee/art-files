@@ -38,7 +38,8 @@ import {
   BLEED, BLEED_STROKE, cornerRadius, dieRadius, GROUP_PAD, HANDLES, pageBox, pagePointOf,
   SEL_PAD, snapColor, type SnapLines,
 } from "./previewOverlay";
-import { InPlaceRichField, type RichStart } from "./InPlaceRichField";
+import { InPlaceRichField } from "./InPlaceRichField";
+import { paneBounds, toolbarPosition } from "./inspectorPlacement";
 import { InPlacePlainField } from "./InPlacePlainField";
 import { usesRichText } from "./TextEditor";
 import { useSheetPress } from "./useSheetPress";
@@ -211,6 +212,14 @@ export const PreviewCompare = forwardRef<
   const hitBoxes = useMemo(() => plan && !(plan instanceof Error)
     ? hitBoxesFromLayout(layers, plan.boxes) : [], [layers, plan]);
   const boxesById = useMemo(() => new Map(hitBoxes.map((b) => [b.id, b])), [hitBoxes]);
+  // An invisible mask should never intercept a click on the artwork.
+  const artHits = useMemo(() => {
+    let masks: Set<string> | undefined;
+    for (const l of layers) {
+      if (l.kind === "image" && l.role === "printMask") (masks ??= new Set()).add(l.id);
+    }
+    return masks ? hitBoxes.filter((b) => !masks.has(b.id)) : hitBoxes;
+  }, [layers, hitBoxes]);
 
   // The one render path: repaint the visible plates (platesToPaint) straight from the display list
   // on every change, on a rAF so a burst of keystrokes coalesces into one
@@ -264,7 +273,7 @@ export const PreviewCompare = forwardRef<
     if (e.target instanceof Element && e.target.closest('[data-slot="resizable-handle"]')) return undefined;
     const p = pagePointOf(pageElement.current!, e.clientX, e.clientY);
     if (!p) return undefined;
-    return hitTestBoxes(p.xPt, p.yPt, hitBoxes);
+    return hitTestBoxes(p.xPt, p.yPt, p.xPt < PAGE.w * split / 100 ? hitBoxes : artHits);
   }
 
   // Inline text editing: click the selected text layer (or double-click or
@@ -272,7 +281,7 @@ export const PreviewCompare = forwardRef<
   // it IN PLACE over the artwork. Every keystroke goes straight to the
   // document (see onEditText's doc), so the drawn render is the feedback.
   const [editing, setEditing] = useState<string | null>(null);
-  const [richStart, setRichStart] = useState<RichStart>();
+  const [startPoint, setStartPoint] = useState<{ x: number; y: number }>();
   // The open session's click-away boundary.
   const sessionRef = useRef<HTMLDivElement>(null);
   // The pill portals to <body>, so click-away must ask it separately.
@@ -296,11 +305,7 @@ export const PreviewCompare = forwardRef<
         || r.left + (b.x + b.w) * sx > Math.min(from.right, r.right)
         || r.top + (b.y + b.h) * sy > Math.min(from.bottom, r.bottom)) return false;
     }
-    // Every session records its start, not just a rich one: a plain layer
-    // can turn rich while open (an Input change or its undo), and the rich
-    // field it swaps to must start at this layer, not undefined or a stale one.
-    const point = "clientX" in from ? { x: from.clientX, y: from.clientY } : undefined;
-    setRichStart({ point, sheet });
+    setStartPoint("clientX" in from ? { x: from.clientX, y: from.clientY } : undefined);
     hover?.set(null);
     setEditing(id);
     return true;
@@ -391,6 +396,54 @@ export const PreviewCompare = forwardRef<
   );
   const found = editing ? layers.find((l) => l.id === editing) : undefined;
   const editLayer = found && editLayerOf(found);
+
+  // A change of input type can replace the portal mid-session.
+  const toolbarKind = editLayer?.kind !== "text" || !editBox ? null
+    : usesRichText(editLayer) ? "rich" : !editLayer.input && editLayer.choices?.length ? "choices" : null;
+  const position = useStableCallback(() => {
+    const tools = toolbarRef.current;
+    const sheet = pageElement.current;
+    if (!tools || !sheet || !editBox) return;
+    const bounds = paneBounds(sheet.closest<HTMLElement>('[data-slot="preview-pane"]'));
+    tools.style.maxWidth = `${bounds.right - bounds.left}px`;
+    const { width, height } = tools.getBoundingClientRect();
+    const { left, top } = toolbarPosition(sheet.getBoundingClientRect(), editBox, bounds, width, height);
+    tools.style.left = `${left}px`;
+    tools.style.top = `${top}px`;
+  });
+  useLayoutEffect(() => {
+    const tools = toolbarRef.current;
+    const sheet = pageElement.current;
+    if (!toolbarKind || !tools || !sheet) return;
+    const pane = sheet.closest<HTMLElement>('[data-slot="preview-pane"]');
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(pane ?? sheet.parentElement!);
+    observer.observe(sheet);
+    observer.observe(tools);
+    const unsubscribe = liveView?.subscribe(position);
+    window.visualViewport?.addEventListener("resize", position);
+    window.visualViewport?.addEventListener("scroll", position);
+    return () => {
+      observer.disconnect();
+      unsubscribe?.();
+      window.visualViewport?.removeEventListener("resize", position);
+      window.visualViewport?.removeEventListener("scroll", position);
+    };
+  }, [editing, toolbarKind, liveView, position]);
+
+  // Hold still while typing unless the text grows under the toolbar.
+  useLayoutEffect(() => {
+    const tools = toolbarRef.current;
+    if (!tools || !editBox || tools.contains(document.activeElement)) return;
+    const sheet = pageElement.current!.getBoundingClientRect();
+    const scale = sheet.width / PAGE.w;
+    const x = sheet.left + editBox.x * scale;
+    const y = sheet.top + editBox.y * scale;
+    const p = tools.getBoundingClientRect();
+    if (p.left < x + editBox.w * scale && p.right > x
+      && p.top < y + editBox.h * scale && p.bottom > y) position();
+  }, [editBox, position]);
   const hovered = useHoveredLayer(hover);
   const hoverBox = hovered && !transforming && !selected.includes(hovered) && hovered !== editing
     ? boxesById.get(hovered) : undefined;
@@ -579,7 +632,7 @@ export const PreviewCompare = forwardRef<
           close();
           return true;
         };
-        if (usesRichText(layer) && richStart) {
+        if (usesRichText(layer)) {
           return (
             <InPlaceRichField
               key={editing}
@@ -591,7 +644,7 @@ export const PreviewCompare = forwardRef<
                 if (onEditType(editing, patch, !edited.current)) edited.current = true;
               })}
               box={b}
-              start={richStart}
+              point={startPoint}
               onTabOut={tabOut}
               onApply={apply}
               onUppercase={(uppercase) => {
@@ -601,7 +654,6 @@ export const PreviewCompare = forwardRef<
               onClose={close}
               fieldRef={sessionRef}
               toolbarRef={toolbarRef}
-              liveView={liveView}
               onOpenProperties={onOpenProperties}
             />
           );
@@ -614,6 +666,7 @@ export const PreviewCompare = forwardRef<
             proof={canvasRender.drawAssets.proof}
             box={b}
             measure={canvasRender.m}
+            toolbarRef={toolbarRef}
             onTabOut={tabOut}
             onApply={apply}
             onClose={close}

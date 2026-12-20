@@ -4,10 +4,10 @@
 // master), bindings never dangle, drags snap horizontally and never break a
 // binding, and every operation returns a new object without touching its
 // input.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   addLabelLayer, addLayer, addVariant, checkLabelBindings, clearLabelOverride, clearOverride, clearValue,
-  masterDiff, mintLayerId, moveBy, moveLayers, overriddenPaths, patchLayers, removeLayer,
+  duplicateLayerIn, masterDiff, mintLayerId, moveBy, moveLayers, moveLayersIn, overriddenPaths, patchLayers, removeLayer,
   removeLayerIn, removeVariant, removeVariantIn, renameVariant, setLabelOverride, setLayer, setLayerIn, setValue,
   structureOnlyMaster, toggleVariant, whereLayerLives, type Doc,
 } from "../src/model/edit";
@@ -69,6 +69,16 @@ describe("addLayer", () => {
     expect(l.style).toMatchObject({ fill: GOLD, layer: "metallic" });
     expect(() => parseMaster(master)).not.toThrow();
   });
+  it("adds an independent print mask without changing the legacy page mask", () => {
+    const source = lolevMaster();
+    const { master, id } = addLayer(source, "mask");
+    expect(byId(master, id)).toMatchObject({
+      id, kind: "image", role: "printMask", name: "Mask", enabled: true,
+      asset: "", x: CENTER_X, y: 100, anchor: "center", w: 60,
+    });
+    expect(byId(master, "mask")).toEqual(byId(source, "mask"));
+    expect(byId(parseMaster(JSON.parse(JSON.stringify(master))), id)).toEqual(byId(master, id));
+  });
   it("gives every kind a parseable default", () => {
     let m = lolevMaster();
     for (const kind of ["image", "barcode", "qr"] as const) m = addLayer(m, kind).master;
@@ -107,6 +117,84 @@ describe("addLayer", () => {
     addLayer(m, "text");
     addLayer(m, "text", { variant: "collab" });
     expect(m).toEqual(lolevMaster());
+  });
+});
+
+describe("duplicateLayerIn", () => {
+  it("keeps QR references live after copying the displayed code", () => {
+    const master = lolevMaster();
+    const qr = byId<QrLayer>(master, "qr");
+    const { doc, id } = duplicateLayerIn({ master, label: label() },
+      { ...qr, value: "Old", format: "{name}" });
+    expect(doc.label.overrides?.[id]).not.toHaveProperty("format");
+    const name = byId<TextLayer>(master, "name");
+    const values = { name: [{ ...name.lines[0], text: "New" }] };
+    expect(resolveLayers(master, [], values, doc.label.overrides).layers.at(-1))
+      .toMatchObject({ id, value: "NEW" });
+  });
+
+  function maskDoc(): { doc: Doc; layer: ImageLayer } {
+    const added = addLabelLayer({ master: lolevMaster(), label: label() }, "mask");
+    const edited = patchLayers(added.doc, [[added.id, {
+      asset: "template-alpha", x: 110, y: 125, w: 90, h: 45,
+      maskEffect: "white", invertMask: true, binding: { to: "logo", side: "bottom", gap: 4 },
+    }]]);
+    const doc = { ...edited, label: setValue(edited.label, added.id, "shared-alpha") };
+    const layer = resolveLayers(doc.master, [], doc.label.values, doc.label.overrides).layers
+      .find((l) => l.id === added.id) as ImageLayer;
+    return { doc, layer };
+  }
+
+  it("copies the resolved mask on top, and replace, clear and remove affect only the copy", () => {
+    const { doc, layer } = maskDoc();
+    const { doc: duplicated, id } = duplicateLayerIn(doc, layer);
+    const reopen = (d: Doc) => resolveLayers(
+      d.master, d.label.enabledVariants, d.label.values, JSON.parse(JSON.stringify(d.label.overrides)),
+    ).layers;
+    expect(id).not.toBe(layer.id);
+    expect(duplicated.master).toBe(doc.master);
+    expect(reopen(duplicated).at(-1)).toEqual({ ...layer, id, name: "Mask copy" });
+    expect(duplicated.label.overrides?.[id]).not.toBe(duplicated.label.overrides?.[layer.id]);
+    const replaced = patchLayers(duplicated, [[id, { asset: "replacement", maskEffect: "metallic" }]]);
+    expect(reopen(replaced).find((l) => l.id === layer.id)).toEqual(layer);
+    expect(reopen(replaced).at(-1)).toMatchObject({ id, asset: "replacement", maskEffect: "metallic" });
+    const cleared = { ...replaced, label: setValue(replaced.label, id, "") };
+    expect(reopen(cleared).at(-1)).toMatchObject({ id, asset: "" });
+    const removed = reopen(removeLayerIn(cleared, id));
+    expect(removed.find((l) => l.id === layer.id)).toEqual(layer);
+    expect(removed.some((l) => l.id === id)).toBe(false);
+    expect(doc.label.overrides?.[id]).toBeUndefined();
+  });
+
+  it("does not reuse an id with a surviving label layer or a benched value", () => {
+    const random = vi.spyOn(Math, "random")
+      .mockReturnValueOnce(0)
+      .mockReturnValueOnce(0)
+      .mockReturnValueOnce(1 / 0x1000000)
+      .mockReturnValue(2 / 0x1000000);
+    try {
+      const { doc, layer } = maskDoc();
+      const source = { ...doc, label: setValue(doc.label, "mask-000001", "benched-image") };
+      const { doc: next, id } = duplicateLayerIn(source, layer);
+      expect(id).not.toBe(layer.id);
+      expect(id).not.toBe("mask-000001");
+      expect(resolveLayers(next.master, [], next.label.values, next.label.overrides).layers.at(-1))
+        .toMatchObject({ id, asset: layer.asset, maskEffect: "white", invertMask: true });
+    } finally { random.mockRestore(); }
+  });
+
+  it("puts a complete copy on top of the selected variant, with no copied label value", () => {
+    const { doc, layer } = maskDoc();
+    const { doc: next, id } = duplicateLayerIn(doc, layer, "collab");
+    expect(next.label).toBe(doc.label);
+    const copy = { ...layer, id, name: "Mask copy" };
+    expect(collab(next.master).layers[id]).toEqual(copy);
+    expect(Object.keys(collab(next.master).layers).at(-1)).toBe(id);
+    expect(resolveLayers(next.master, [], {}, next.label.overrides).layers.some((l) => l.id === id)).toBe(false);
+    expect(resolveLayers(next.master, ["collab"], {}, next.label.overrides).layers.find((l) => l.id === id))
+      .toEqual(copy);
+    expect(parseMaster(JSON.parse(JSON.stringify(next.master))).variants.find((v) => v.id === "collab")?.layers[id])
+      .toEqual(copy);
   });
 });
 
@@ -241,6 +329,37 @@ describe("moveLayers", () => {
     const m = lolevMaster();
     const ids = m.layers.map((l) => l.id);
     expect(moveLayers(m, [ids[0], "collabLead"], ids[0], 1)).toEqual(moveLayers(m, [ids[0]], ids[0], 1));
+  });
+});
+
+describe("moveLayersIn", () => {
+  it("persists a selected label-only block while leaving template overrides in place", () => {
+    let doc: Doc = { master: lolevMaster(), label: label() };
+    const ids: string[] = [];
+    for (const kind of ["mask", "text", "mask"] as const) {
+      const added = addLabelLayer(doc, kind);
+      doc = added.doc;
+      ids.push(added.id);
+      if (ids.length === 1) doc = { ...doc, label: setLabelOverride(doc.label, "name", { size: 18 }) };
+    }
+    const moved = moveLayersIn(doc, [ids[0], ids[2], "logo", "collabLead"], ids[0], 99);
+    expect(moved.master).toBe(doc.master);
+    expect(Object.keys(moved.label.overrides!)).toEqual([ids[1], "name", ids[0], ids[2]]);
+    const saved: LabelFile = JSON.parse(JSON.stringify(moved.label));
+    expect(resolveLayers(doc.master, [], saved.values, saved.overrides).layers.slice(-3).map((l) => l.id))
+      .toEqual([ids[1], ids[0], ids[2]]);
+    expect(Object.keys(doc.label.overrides!)).toEqual([ids[0], "name", ids[1], ids[2]]);
+    expect(moveLayersIn(moved, [ids[2]], ids[2], 99)).toBe(moved);
+  });
+
+  it("keeps master and variant reorder behavior and preserves the label reference", () => {
+    const doc: Doc = { master: lolevMaster(), label: label() };
+    for (const id of ["logo", "collabCenter"]) {
+      const next = moveLayersIn(doc, [id], id, -1);
+      expect(next.master).toEqual(moveLayers(doc.master, [id], id, -1));
+      expect(next.label).toBe(doc.label);
+    }
+    expect(moveLayersIn(doc, ["background"], "background", -1)).toBe(doc);
   });
 });
 

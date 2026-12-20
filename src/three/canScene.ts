@@ -114,8 +114,9 @@ export function bendPlane(geometry: THREE.PlaneGeometry, radius: number): THREE.
 /** The classifier writes the same value to RGB. Use the central metalness
  *  sample for roughness and bump height too; only the two displaced samples
  *  need to go back to the mask. Keep Three's normal and lighting model. */
-function foilSurface(shader: { fragmentShader: string }) {
-  shader.fragmentShader = shader.fragmentShader
+function foilSurface(shader: THREE.WebGLProgramParametersWithUniforms, flat: THREE.Uniform<boolean>) {
+  shader.uniforms.flatFoil = flat;
+  shader.fragmentShader = "uniform bool flatFoil;\n" + shader.fragmentShader
     .replace("#include <roughnessmap_fragment>", "")
     .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
       float roughnessFactor = mix(${MATTE_ROUGHNESS.toFixed(6)}, ${METALLIC_ROUGHNESS.toFixed(6)}, texelMetalness.b);`)
@@ -125,16 +126,35 @@ function foilSurface(shader: { fragmentShader: string }) {
         texture2D(bumpMap, vBumpMapUv + dFdx(vBumpMapUv)).r,
         texture2D(bumpMap, vBumpMapUv + dFdy(vBumpMapUv)).r
       ) - height;
-      normal = perturbNormalArb(-vViewPosition, normal, slopes, faceDirection);`);
+      normal = perturbNormalArb(-vViewPosition, normal, slopes, faceDirection);`)
+    // Shape the studio reflection before Three applies the foil's colour.
+    .replace("#include <lights_fragment_maps>", `#include <lights_fragment_maps>
+    #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+      if (metalnessFactor > 0.0) {
+        vec3 ray = reflect(-geometryViewDir, geometryNormal);
+        vec3 studio = envMapRotation * transformDirectionByInverseViewMatrix(ray, viewMatrix);
+        float shine;
+        if (flatFoil) {
+          float across = dot(studio.xy, vec2(0.8, 0.6));
+          float key = 1.0 - smoothstep(0.0, 0.065, abs(across - 0.012));
+          float sides = 1.0 - smoothstep(0.0, 0.095, abs(abs(across) - 0.24));
+          shine = (5.0 * key + 3.0 * sides) * max(studio.z, 0.0);
+        } else {
+          float across = abs(studio.z + 0.18 * studio.y);
+          shine = 3.2 * (1.0 - smoothstep(0.0, 0.36, across)) * max(-studio.x, 0.0);
+        }
+        radiance += vec3(shine * metalnessFactor);
+      }
+    #endif`);
 }
 
 /** Signed distance to the trim in label points. The geometry UV spans the
  *  trim, unlike the artwork UV which also accounts for the page bleed.
  *  fwidth converts the antialias band to a screen pixel even on a bent label. */
-function applyDieCut(material: THREE.MeshStandardMaterial, trim: THREE.Uniform<THREE.Vector3>) {
+function applyDieCut(material: THREE.MeshStandardMaterial, trim: THREE.Uniform<THREE.Vector3>, flat: THREE.Uniform<boolean>) {
   material.defines = { ...material.defines, USE_UV: "" };
   material.onBeforeCompile = shader => {
-    if (material.metalnessMap) foilSurface(shader);
+    if (material.metalnessMap) foilSurface(shader, flat);
     shader.uniforms.dieCut = trim;
     shader.fragmentShader = "uniform vec3 dieCut;\n" + shader.fragmentShader.replace(
       "#include <alphamap_fragment>",
@@ -182,7 +202,9 @@ export class CanScene {
   private flat: { front: FlatMesh; back: FlatMesh } | null = null;
   /** The Rendered view's bend, 0 (flat) to 1 (the can's own curvature). */
   private curve = 0;
-  private ambient!: THREE.AmbientLight;
+  private ambient = new THREE.AmbientLight(0xffffff);
+  private fill = new THREE.DirectionalLight(0xf0f4ff);
+  private flatFoil = new THREE.Uniform(false);
   /** Key, fill and rim, turned together by setLight. */
   private rig = new THREE.Group();
   private packGroup: THREE.Group | null = null;
@@ -298,16 +320,29 @@ export class CanScene {
 
   // Ambient + warm key + cool fill + white rim, captiva's positions/tints.
   private setupLights() {
-    this.ambient = new THREE.AmbientLight(0xffffff, this.mode === "flat" ? AMBIENT.flat : AMBIENT.can);
+    this.updateFill();
     this.scene.add(this.ambient);
     const key = new THREE.DirectionalLight(0xfff8f0, 3.5);
     key.position.set(1.9, 1.8, 1.5);
-    const fill = new THREE.DirectionalLight(0xf0f4ff, 0.8);
-    fill.position.set(-1.6, 0.8, -1.2);
     const rim = new THREE.DirectionalLight(0xffffff, 2.0);
     rim.position.set(0.4, 1.0, -1.7);
-    this.rig.add(key, fill, rim);
+    this.rig.add(key, this.fill, rim);
     this.scene.add(this.rig);
+  }
+
+  private updateFill() {
+    this.flatFoil.value = this.mode === "flat";
+    // The can's rear fill misses the sheet. Aim it up from just below
+    // the viewer so the foil catches a reflection even when flat.
+    if (this.mode === "flat") {
+      this.ambient.intensity = AMBIENT.flat;
+      this.fill.position.set(-0.12, -0.38, 1);
+      this.fill.intensity = 2;
+    } else {
+      this.ambient.intensity = AMBIENT.can;
+      this.fill.position.set(-1.6, 0.8, -1.2);
+      this.fill.intensity = 0.8;
+    }
   }
 
   /** Turn the light rig and the HDRI's reflections about the can's axis,
@@ -447,7 +482,10 @@ export class CanScene {
     if (tex.mask) {
       const mask = tex.mask.canvas;
       this.foil ??= new FoilMask(this.renderer);
-      const map = this.foil.update(mask, this.edgeSoftnessRatio * mask.width);
+      // Wide transitions and raised edges read as a bright rim under the frontal light.
+      const blur = this.edgeSoftnessRatio * mask.width * (this.flatFoil.value ? 0.35 : 1);
+      const map = this.foil.update(mask, blur);
+      material.bumpScale = this.flatFoil.value ? 0 : LAYER_DEPTH;
       this.configureTexture(map);
       material.metalnessMap = material.bumpMap = map;
       material.metalness = 1;
@@ -514,10 +552,10 @@ export class CanScene {
     // face uses the artwork; the reverse is matte stock or inside the can.
     this.labelMaterial = new THREE.MeshStandardMaterial({
       transparent: true, side: THREE.FrontSide, roughness: MATTE_ROUGHNESS,
-      bumpScale: LAYER_DEPTH, alphaTest: 0.5, map: this.artMap(art),
+      alphaTest: 0.5, map: this.artMap(art),
       metalness: foil ? 1 : 0, metalnessMap: mask, bumpMap: mask,
     });
-    applyDieCut(this.labelMaterial, this.trim);
+    applyDieCut(this.labelMaterial, this.trim, this.flatFoil);
     if (this.mode !== "flat") this.createDropShadow();
     this.buildLabelMeshes(this.labelMaterial);
 
@@ -590,7 +628,7 @@ export class CanScene {
       color: 0xffffff, metalness: 0, roughness: 0.9, side: THREE.BackSide,
       transparent: true, alphaTest: 0.5,
     }));
-    applyDieCut(back.material, this.trim);
+    applyDieCut(back.material, this.trim, this.flatFoil);
     this.flat = { front, back };
     this.sheet.add(front, back);
 
@@ -630,12 +668,16 @@ export class CanScene {
   /** Switch view. The one gesture that is allowed to move the camera: asking
    *  for a different view IS asking to be shown it from the front. */
   setMode(mode: CanSceneMode) {
+    const foilChanged = (mode === "flat") !== this.flatFoil.value;
     this.mode = mode;
     if (mode !== "flat") {
       void this.loadCan();
       if (this.labelMaterial && !this.shadowMesh) this.createDropShadow();
     }
-    this.ambient.intensity = mode === "flat" ? AMBIENT.flat : AMBIENT.can;
+    if (foilChanged) {
+      this.updateFill();
+      if (this.labelMaterial && this.textures?.mask) this.replaceMaskMap(this.labelMaterial, this.textures);
+    }
     // Frame first: applyMode may build the 4-pack, which lays out against the
     // azimuth frameCamera settles on. Zoom and pan survive the switch (framing
     // re-applies both); only the orbit angle goes back to front-on.

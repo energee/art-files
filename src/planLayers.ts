@@ -24,6 +24,7 @@ import {
 import { markedWords, parseRuns, printableText } from "./description";
 import { strokeLayerOf } from "./strokes";
 import { parseLogo } from "./logo";
+import { t } from "@/i18n";
 import { qrPaths, qrShapes } from "./qr";
 import { upcDigits } from "./upc";
 import {
@@ -152,7 +153,7 @@ function lineAt(
 }
 
 function prepareText(l: TextLayer, measure: MeasureFace): Prepared {
-  const m: MeasureFace = (text, size, face) => measure(text, size, face, l.fontFamily);
+  const m: MeasureFace = (text, size, face) => measure(text, size, face, l.fontFamily, l.id);
   const id = l.id;
   const faces = facesOf(l);
   const faceOf = (r: StyledLine): Face => (r.bold ? faces.bold : faces.base);
@@ -249,6 +250,11 @@ function prepareImage(l: ImageLayer, assets: PlanAssets): Prepared | null {
   const placeX = (box: Box, w: number) => box.x + anchorFraction(l.anchor) * (box.w - w);
   const size = { w: maxW, h: maxH };
   if (entry.art?.kind === "svg") {
+    // A hand-edited file may point at vector art. Keep layout usable so
+    // the operator can replace it, but never print the shape as artwork.
+    if (l.role === "printMask") return {
+      size, emit: () => { throw new Error(t("Import the mask as a transparent PNG.")); },
+    };
     const a = parseLogo(entry.art.svg, maxW, maxH);
     return {
       size,
@@ -261,8 +267,10 @@ function prepareImage(l: ImageLayer, assets: PlanAssets): Prepared | null {
   const s = Math.min(maxW / entry.aspect, maxH);
   const w = entry.aspect * s;
   const h = s;
-  const tint = l.tintRaster ? { tint: l.style.fill } : {};
-  return { size, emit: (box) => [{ kind: "image", id, asset: l.asset, x: placeX(box, w), y: box.y, w, h, ...tint }] };
+  const paint = l.role === "printMask"
+    ? { printMask: { effect: l.maskEffect ?? "metallic", invert: !!l.invertMask } }
+    : l.tintRaster ? { tint: l.style.fill } : {};
+  return { size, emit: (box) => [{ kind: "image", id, asset: l.asset, x: placeX(box, w), y: box.y, w, h, ...paint }] };
 }
 
 // --- barcode --------------------------------------------------------------
@@ -290,7 +298,7 @@ function prepareBarcode(layer: BarcodeLayer, m: MeasureFace): Prepared | null {
   const guardLen = showDigits ? l.h + textSize / 2 + gap : l.h;
   const runLen = (modules.length + 2 * quiet) * mod;
   const rotated = l.rotation === 90;
-  const measure = (t: string) => m(t, textSize, "regular");
+  const measure = (t: string) => m(t, textSize, "regular", undefined, id);
   const style = l.style;
   const S = style.stroke && style.stroke !== "none" ? (style.strokeWidth ?? L.DEFAULT_STROKE_PX) * L.PX : 0;
   // Merged runs of dark modules, never across a guard boundary, so the tall

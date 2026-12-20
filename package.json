@@ -1,7 +1,7 @@
 {
   "name": "label-lab",
   "private": true,
-  "version": "0.1.126",
+  "version": "0.1.128",
   "type": "module",
   "description": "Captiva: create print-ready label artwork and white-ink plates",
   "scripts": {
@@ -53,6 +53,7 @@
     "@tauri-apps/plugin-opener": "^2.7.3",
     "@tauri-apps/plugin-updater": "^2.14.1",
     "ag-psd": "^31.0.3",
+    "canvaskit-wasm": "^0.42.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",

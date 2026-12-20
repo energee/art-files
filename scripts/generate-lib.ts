@@ -325,7 +325,7 @@ export interface InspectReport {
     input?: TextLayer["input"];
     symbology?: string;
     placeholder?: string;
-    role?: "background" | "mask";
+    role?: "background" | "mask" | "printMask";
     variant?: string;
   }[];
 }
@@ -351,7 +351,7 @@ function inspectRow(l: Layer, variant?: string): InspectReport["layers"][number]
     ...(l.kind === "text" && l.input ? { input: l.input } : {}),
     ...(l.kind === "barcode" || (l.kind === "text" && l.symbology) ? { symbology: l.symbology } : {}),
     ...(l.kind === "text" && l.placeholder ? { placeholder: l.placeholder } : {}),
-    ...(l.kind === "image" && (l.role === "background" || l.role === "mask") ? { role: l.role } : {}),
+    ...(l.kind === "image" && l.role && l.role !== "art" ? { role: l.role } : {}),
     ...(variant ? { variant } : {}),
   };
 }
@@ -512,8 +512,11 @@ function resolveJob(input: GenerateInput) {
     }
   }
   for (const layer of resolved.layers) {
-    if (layer.kind === "image" && layer.asset && !files.has(layer.asset))
-      resolved.errors[layer.id] = `missing image asset "${layer.asset}"`;
+    if (layer.kind !== "image" || !layer.asset) continue;
+    const file = files.get(layer.asset);
+    if (!file) resolved.errors[layer.id] = `missing image asset "${layer.asset}"`;
+    else if (layer.role === "printMask" && !/\.png$/i.test(file.name))
+      resolved.errors[layer.id] = "use a transparent PNG for a mask layer";
   }
   return { ...resolved, files };
 }

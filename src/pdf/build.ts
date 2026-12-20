@@ -18,6 +18,7 @@ import {
   PDFHexString,
   PDFName,
   PDFPage,
+  PDFRawStream,
   PDFStream,
   degrees,
   drawImage,
@@ -37,7 +38,8 @@ import {
   translate,
   type Color,
   type PDFObject,
-  type PDFOperator,
+  PDFOperator,
+  PDFOperatorNames,
   type PDFRef,
   type Rotation,
 } from "pdf-lib";
@@ -45,13 +47,15 @@ import fontkit, { type Font, type TypeFeatures } from "@pdf-lib/fontkit";
 import type { FontFamilyId } from "../fontCatalog";
 import type { Fill } from "../types";
 import { bridgeOffsets } from "../strokes";
-import { digitStartX, type Face, type MeasureFace, type Mode, type PlacedBarcode, type PlacedText } from "../plan";
+import { digitStartX, MissingGlyphError, type Face, type MeasureFace, type Mode, type PlacedBarcode, type PlacedImage, type PlacedText } from "../plan";
 import { pageDrawsOn, type PlacedLayer, type PlacedPage } from "../planLayers";
 import * as L from "../layout";
 import { describeCodepoints, VARIATION_SELECTOR } from "../textheight";
 import { version } from "../../package.json";
 import { openFont } from "../fontkit";
-import { outlineText } from "./outline";
+import { barcodeDigit, outlineText } from "./outline";
+import { dilate } from "../ai/expand";
+import { outlineItems, type FaceFont } from "../ai/outline";
 import { embedWhiteInkMask, registerWhiteInk, whiteFill, whiteInkColorSpace, whiteStroke } from "./whiteInk";
 import { convertRasterToCmyk } from "./cmyk";
 import { createPrinterTransform, profileBytes, type PrinterProfile, type PrinterTransform } from "../icc";
@@ -281,12 +285,13 @@ export function drawBarcode(
 type Embedded = Map<string, Awaited<ReturnType<PDFDocument["embedPng"]>>>;
 
 async function embedRasters(
-  doc: PDFDocument, items: readonly PlacedLayer[], assets: Assets, mode: Mode, transform?: PrinterTransform,
+  doc: PDFDocument, items: readonly PlacedLayer[], assets: Assets, mode: Mode | "print", transform?: PrinterTransform,
 ): Promise<Embedded> {
   const embedded: Embedded = new Map();
   for (const r of items) {
     if (r.kind !== "image" && r.kind !== "page") continue;
-    if (r.kind === "page" && !pageDrawsOn(r, mode)) continue;
+    if (r.kind === "page" && !pageDrawsOn(r, mode === "print" ? "art" : mode)) continue;
+    if (r.kind === "image" && r.printMask && mode === "art") continue;
     const asset = r.asset;
     const img = asset ? assets.images?.[asset] : null;
     if (!asset || !img || img.kind === "svg" || embedded.has(asset)) continue;
@@ -299,35 +304,68 @@ async function embedRasters(
   return embedded;
 }
 
-/** White Ink footprint image XObjects by asset id, for every `image`
- *  item's raster that carries alpha: `sample` (one pixel of the plate's ink
- *  in `colorSpace`) over the whole image, cut by the soft mask pdf-lib
- *  embedded for the art, so transparent pixels get no ink and partial alpha
- *  partial coverage, as an uploaded mask's alpha does (embedWhiteInkMask).
- *  Art without alpha (a JPEG, an opaque PNG) gets no entry: its footprint
- *  is its placed rectangle (#668). */
-type Footprints = Map<string, PDFRef>;
+/** Alpha-shaped, constant-color footprints. Cache by asset AND paint: the
+ *  same PNG may be ordinary art, a knockout, and an inverted white mask.
+ *  Opaque images need no XObject; their footprint is a rectangle (or empty
+ *  when inverted). Source RGB never contributes to an independent mask. */
+type Footprints = Map<PlacedImage, PDFRef>;
 
 async function alphaFootprints(
-  doc: PDFDocument, items: readonly PlacedLayer[], embedded: Embedded, colorSpace: PDFObject, sample: number[],
+  doc: PDFDocument, items: readonly PlacedLayer[], embedded: Embedded, colorSpace: PDFObject,
+  whiteSample: number[], metallicSample: number[],
 ): Promise<Footprints> {
   const out: Footprints = new Map();
+  const cached = new Map<string, Map<string, PDFRef>>();
+  const invertedAlpha = new Map<string, PDFRef>();
   for (const r of items) {
-    if (r.kind !== "image" || !r.asset || out.has(r.asset)) continue;
+    if (r.kind !== "image" || !r.asset) continue;
     const image = embedded.get(r.asset);
     if (!image) continue;
+    const effect = r.printMask?.effect ?? "white";
+    const invert = r.printMask?.invert ?? false;
+    const variant = `${effect}:${invert}`;
+    const existing = cached.get(r.asset)?.get(variant);
+    if (existing) { out.set(r, existing); continue; }
     await image.embed(); // the SMask exists only once embedded
-    const smask = doc.context.lookup(image.ref, PDFStream).dict.get(PDFName.of("SMask"));
+    let smask = doc.context.lookup(image.ref, PDFStream).dict.get(PDFName.of("SMask"));
     if (!smask) continue;
-    const samples = new Uint8Array(image.width * image.height * sample.length);
-    // Repeat the pixel by doubling the filled prefix: a block copy per step,
-    // not a JS write per byte of a print-size image (#739).
-    samples.set(sample);
-    for (let filled = sample.length; filled < samples.length; filled *= 2) samples.copyWithin(filled, 0, filled);
-    out.set(r.asset, doc.context.register(doc.context.flateStream(samples, {
-      Type: "XObject", Subtype: "Image", Width: image.width, Height: image.height,
-      ColorSpace: colorSpace, BitsPerComponent: 8, SMask: smask,
-    })));
+    if (invert) {
+      let ref = invertedAlpha.get(r.asset);
+      if (!ref) {
+        // pdf-lib's PNG alpha stream has Decode [0 1]. Reverse its coverage
+        // without decoding/copying the samples or modifying a shared asset.
+        const original = doc.context.lookup(smask, PDFStream);
+        const dict = original.dict.clone(doc.context);
+        dict.set(PDFName.of("Decode"), doc.context.obj([1, 0]));
+        ref = doc.context.register(PDFRawStream.of(dict, original.getContents()));
+        invertedAlpha.set(r.asset, ref);
+      }
+      smask = ref;
+    }
+    let variants = cached.get(r.asset);
+    let ref: PDFRef;
+    const alternate = variants?.get(`${effect}:${!invert}`);
+    if (alternate) {
+      // Inversion changes coverage, not paint. Reuse the compressed color
+      // samples instead of allocating/compressing another print-size image.
+      const original = doc.context.lookup(alternate, PDFStream);
+      const dict = original.dict.clone(doc.context);
+      dict.set(PDFName.of("SMask"), smask);
+      ref = doc.context.register(PDFRawStream.of(dict, original.getContents()));
+    } else {
+      const sample = effect === "white" ? whiteSample : metallicSample;
+      const samples = new Uint8Array(image.width * image.height * sample.length);
+      // Repeat the pixel by doubling the filled prefix (#739).
+      samples.set(sample);
+      for (let filled = sample.length; filled < samples.length; filled *= 2) samples.copyWithin(filled, 0, filled);
+      ref = doc.context.register(doc.context.flateStream(samples, {
+        Type: "XObject", Subtype: "Image", Width: image.width, Height: image.height,
+        ColorSpace: colorSpace, BitsPerComponent: 8, SMask: smask,
+      }));
+    }
+    if (!variants) { variants = new Map(); cached.set(r.asset, variants); }
+    variants.set(variant, ref);
+    out.set(r, ref);
   }
   return out;
 }
@@ -339,9 +377,19 @@ function placeXObject(page: PDFPage, tag: string, ref: PDFRef, x: number, y: num
   }));
 }
 
+/** pdf-lib emits a nonzero fill before restoring graphics state. Keep the
+ *  PathOps union's even-odd fill on both the process and spot passes. */
+function keylineOperators(d: string, x: number, y: number, color: Color) {
+  const ops = drawSvgPath(d, { x, y, color, scale: 1, borderWidth: 0, borderColor: undefined });
+  const fill = ops.length - 2;
+  if (ops[fill].toString() !== PDFOperatorNames.FillNonZero) throw new Error("Expected an SVG fill operator.");
+  ops[fill] = PDFOperator.of(PDFOperatorNames.FillEvenOdd);
+  return ops;
+}
+
 function drawItems(
   page: PDFPage,
-  fonts: Fonts,
+  fonts: Fonts | undefined,
   items: readonly PlacedLayer[],
   embedded: Embedded,
   mode: Mode,
@@ -350,8 +398,8 @@ function drawItems(
   transform?: PrinterTransform,
 ) {
   const faceFont = (f: Face, family?: FontFamilyId, tracked = false) => {
-    const set = tracked ? fonts.tracked! : fonts;
-    const selected = family ? set.families?.[family] : set;
+    const set = tracked ? fonts?.tracked : fonts;
+    const selected = family ? set?.families?.[family] : set;
     if (!selected) throw new Error(`Missing PDF font family: ${family}`);
     return selected[f];
   };
@@ -380,7 +428,10 @@ function drawItems(
         for (const d of r.paths)
           page.drawSvgPath(d, { ...at, color: sc, borderColor: sc, borderWidth: 2 * r.stroke.w });
       }
-      for (const d of r.paths) page.drawSvgPath(d, { ...at, color });
+      for (const d of r.paths) {
+        if (r.fillRule === "evenodd") page.pushOperators(...keylineOperators(d, at.x, at.y, color));
+        else page.drawSvgPath(d, { ...at, color });
+      }
     } else if (r.kind === "page") {
       // Page art covers the PAGE and must not move with the design: it is
       // drawn under the bleed shift the rest of the list sits in (see
@@ -389,6 +440,7 @@ function drawItems(
       withoutBleedShift(page, () =>
         page.drawImage(embedded.get(r.asset)!, { x: r.x, y: y(r.y + r.h), width: r.w, height: r.h }));
     } else if (r.kind === "image") {
+      if (mode === "art" && r.printMask) continue;
       // An image item whose bytes never made it into `embedded` (planLayers
       // places a rect from a stored aspect alone, before/without bytes) is
       // skipped on EITHER plate: no ink, and no mask footprint for art the
@@ -397,12 +449,14 @@ function drawItems(
       if (!emb) continue;
       const rect = { x: r.x, y: y(r.y + r.h), width: r.w, height: r.h };
       if (mode === "art") { page.drawImage(emb, rect); continue; }
-      // Raster art prints on white ink: the mask paints its footprint blue,
-      // following the art's alpha when it has one.
-      const footprint = footprints.get(r.asset!);
+      const footprint = footprints.get(r);
       if (footprint) placeXObject(page, "MaskImage", footprint, rect.x, rect.y, rect.width, rect.height);
-      else page.drawRectangle({ ...rect, color: maskColor("white", cmykOutput) });
-    } else drawBarcode(page, fonts, r, mode, cmykOutput, transform);
+      else if (!r.printMask?.invert)
+        page.drawRectangle({ ...rect, color: maskColor(r.printMask?.effect ?? "white", cmykOutput) });
+    } else {
+      if (!fonts) throw new Error(`${r.id}: barcode was not outlined.`);
+      drawBarcode(page, fonts, r, mode, cmykOutput, transform);
+    }
   }
 }
 
@@ -449,7 +503,7 @@ export async function pdfMeasureFace(
   // when an export is about to stop.
   const faceName = (font: PDFFont) => openFont(bytesOf.get(font)!).fullName ?? font.name;
   if (!embedded[fallback]) throw new Error(`Missing measure font family: ${fallback}`);
-  return (text, size, face, family) => {
+  return (text, size, face, family, layerId) => {
     const selected = embedded[family ?? fallback];
     if (!selected) throw new Error(`Missing measure font family: ${family}`);
     const font = selected[face];
@@ -458,7 +512,7 @@ export async function pdfMeasureFace(
     // glyph by fontkit, so they are never missing.
     const missing = [...new Set([...text].filter((ch) =>
       !VARIATION_SELECTOR.test(ch) && !supported.has(ch.codePointAt(0)!)).map((ch) => ch.codePointAt(0)!))];
-    if (missing.length) throw new Error(`Cannot print ${describeCodepoints(missing)} in ${faceName(font)}. Replace these characters or choose a font that supports them.`);
+    if (missing.length) throw new MissingGlyphError(layerId, describeCodepoints(missing), faceName(font));
     return font.widthOfTextAtSize(text, size);
   };
 }
@@ -469,11 +523,11 @@ export async function pdfMeasureFace(
 const atGeometry = <T>(assets: Assets, read: () => T): T =>
   assets.geometry ? L.withGeometry(assets.geometry, read) : read();
 
-async function newDoc(assets: Assets, items: readonly PlacedLayer[]): Promise<{ doc: PDFDocument; page: PDFPage; fonts: Fonts }> {
+async function newDoc(assets: Assets, items: readonly PlacedLayer[], embedFonts = true) {
   const doc = await PDFDocument.create();
   doc.setCreationDate(PDF_EPOCH);
   doc.setModificationDate(PDF_EPOCH);
-  doc.registerFontkit(fontkit);
+  if (embedFonts) doc.registerFontkit(fontkit);
   const embedAll = async (features?: TypeFeatures): Promise<Fonts> => {
     const embed = (bytes: Assets["fonts"]): Promise<Fonts> => embedFaces(doc, bytes, true, features);
     const fonts = await embed(assets.fonts);
@@ -483,13 +537,13 @@ async function newDoc(assets: Assets, items: readonly PlacedLayer[]): Promise<{ 
     }
     return fonts;
   };
-  const fonts = await embedAll();
+  const fonts = embedFonts ? await embedAll() : undefined;
   // The plan charges letter spacing per character, but Tc adds it per shown
   // glyph, so a ligature (Barlow's f_f_i) would print a tracked run short
   // (#776). Tracked runs draw from a second, ligature-free embed, as the
   // canvas preview does under letterSpacing. Embedded only when a run needs
   // it, so an untracked label's bytes are unchanged.
-  if (items.some((r) => r.kind === "text" && r.tracking)) fonts.tracked = await embedAll({ liga: false });
+  if (fonts && items.some((r) => r.kind === "text" && r.tracking)) fonts.tracked = await embedAll({ liga: false });
   // Provenance for the printer's preflight: the release version, never a
   // build time, so identical input still builds identical bytes.
   doc.setProducer(`Captiva ${version}`);
@@ -587,9 +641,11 @@ export async function buildMaskPdf(items: readonly PlacedLayer[], assets: Assets
   const blue = assets.cmyk
     ? L.rgbToCmyk(L.COLORS.maskBlue).map((c) => Math.round(c * 255 / 100))
     : [L.COLORS.maskBlue.r, L.COLORS.maskBlue.g, L.COLORS.maskBlue.b].map((c) => Math.round(c * 255));
-  const footprints = await alphaFootprints(doc, items, embedded, PDFName.of(assets.cmyk ? "DeviceCMYK" : "DeviceRGB"), blue);
-  // An image item's art was embedded only to lend its soft mask to the
-  // footprint; the mask never draws it, so it leaves the file.
+  const footprints = await alphaFootprints(
+    doc, items, embedded, PDFName.of(assets.cmyk ? "DeviceCMYK" : "DeviceRGB"),
+    blue, assets.cmyk ? [0, 0, 0, 0] : [255, 255, 255],
+  );
+  // Drop source artwork used only for its alpha, not a shared page raster.
   const drawn = new Set(items.flatMap((r) => r.kind === "page" && pageDrawsOn(r, "mask") ? [r.asset] : []));
   for (const [asset, image] of embedded) if (!drawn.has(asset)) doc.context.delete(image.ref);
   atGeometry(assets, () => {
@@ -600,11 +656,24 @@ export async function buildMaskPdf(items: readonly PlacedLayer[], assets: Assets
   return doc.save();
 }
 
+/** Open only the faces used for outlines, once per build, including imported families. */
+function outlineFonts(assets: Assets): FaceFont {
+  const faces = new Map<Uint8Array, Font>();
+  return (face, family) => {
+    const pack = family ? assets.fontFamilies?.[family] : assets.fonts;
+    if (!pack) throw new Error(`Missing PDF font family: ${family}`);
+    const bytes = pack[face];
+    let fk = faces.get(bytes);
+    if (!fk) { fk = openFont(bytes); faces.set(bytes, fk); }
+    return fk;
+  };
+}
+
 /** The same mask geometry, painted only in the printer's spot color.
  *  Builders supply the PDF geometry; replace their known placeholder gray
  *  operators before pushing them, never rewriting a serialized content stream. */
 function drawWhiteInk(
-  page: PDFPage, items: readonly PlacedLayer[], assets: Assets, embedded: Embedded,
+  page: PDFPage, items: readonly PlacedLayer[], font: FaceFont, embedded: Embedded,
   mask: PDFRef | undefined, footprints: Footprints,
 ) {
   const placeholder = grayscale(0);
@@ -628,16 +697,6 @@ function drawWhiteInk(
       borderColor: stroke ? placeholder : undefined, borderWidth: 2 * stroke,
     }), tint);
   };
-  // Each font face is opened at most once per pass, including custom families.
-  const faces = new Map<Uint8Array, Font>();
-  const font = (face: Face, family?: FontFamilyId) => {
-    const pack = family ? assets.fontFamilies?.[family] : assets.fonts;
-    if (!pack) throw new Error(`Missing PDF font family: ${family}`);
-    const bytes = pack[face];
-    let fk = faces.get(bytes);
-    if (!fk) { fk = openFont(bytes); faces.set(bytes, fk); }
-    return fk;
-  };
   if (!mask) withoutBleedShift(page, () => rect(0, 0, L.PAGE.w, L.PAGE.h, 1));
   for (const r of items) {
     if (r.kind === "text") {
@@ -646,21 +705,19 @@ function drawWhiteInk(
       paths(ds, 0, L.PAGE.h, maskTint(r.layer));
     } else if (r.kind === "paths") {
       if (r.stroke) paths(r.paths, r.x, y(r.y), maskTint(r.stroke.layer), r.stroke.w);
-      paths(r.paths, r.x, y(r.y), maskTint(r.layer));
+      if (r.fillRule === "evenodd") {
+        for (const d of r.paths) paint(keylineOperators(d, r.x, y(r.y), placeholder), maskTint(r.layer));
+      } else paths(r.paths, r.x, y(r.y), maskTint(r.layer));
     } else if (r.kind === "page") {
       if (!pageDrawsOn(r, "mask") || !mask) continue;
       withoutBleedShift(page, () => placeXObject(page, "WhiteMask", mask, r.x, y(r.y + r.h), r.w, r.h));
     } else if (r.kind === "image") {
-      const footprint = r.asset ? footprints.get(r.asset) : undefined;
+      const footprint = footprints.get(r);
       if (footprint) placeXObject(page, "WhiteImage", footprint, r.x, y(r.y + r.h), r.w, r.h);
-      else if (r.asset && embedded.has(r.asset)) rect(r.x, y(r.y + r.h), r.w, r.h, 1);
+      else if (r.asset && embedded.has(r.asset) && !r.printMask?.invert)
+        rect(r.x, y(r.y + r.h), r.w, r.h, maskTint(r.printMask?.effect ?? "white"));
     } else {
-      const digits = r.digits.map((d) => outlineText(font("regular"), {
-        kind: "text", id: r.id, text: d.text, face: "regular", size: r.textSize,
-        x: digitStartX(d, r.rotated), y: d.y, rotated: r.rotated,
-        fill: r.fill, layer: r.fillLayer,
-        w: d.w, tracking: 0, stroke: null,
-      }));
+      const digits = r.digits.map((d) => outlineText(font("regular"), barcodeDigit(r, d)));
       if (r.S > 0 && r.stroke !== "none") {
         const tint = maskTint(r.strokeLayer);
         for (const b of r.geo.bars) rect(b.x, y(b.yTop + b.h), b.w, b.h, tint, r.S);
@@ -675,10 +732,22 @@ function drawWhiteInk(
 
 /** One print file: the art followed by an outlined, overprinting White Ink
  *  OCG. An optional output profile does not certify PDF/X conformance. */
-export async function buildPrintPdf(items: readonly PlacedLayer[], assets: Assets): Promise<Uint8Array> {
-  const { doc, page, fonts } = await newDoc(assets, items);
+export function buildPrintPdf(items: readonly PlacedLayer[], assets: Assets): Promise<Uint8Array> {
+  return combinedPdf(items, assets, outlineFonts(assets), true);
+}
+
+/** PDF-compatible Illustrator handoff. Only the input vectors and font
+ *  embedding differ from print; both plates draw the same outlined list. */
+export async function buildAiFile(items: readonly PlacedLayer[], assets: Assets): Promise<Uint8Array> {
+  const font = outlineFonts(assets);
+  const outlined = await outlineItems(items, font, dilate);
+  return combinedPdf(outlined, assets, font, false);
+}
+
+async function combinedPdf(items: readonly PlacedLayer[], assets: Assets, font: FaceFont, embedFonts: boolean): Promise<Uint8Array> {
+  const { doc, page, fonts } = await newDoc(assets, items, embedFonts);
   const transform = printerOutput(doc, assets);
-  const embedded = await embedRasters(doc, items, assets, "art", transform);
+  const embedded = await embedRasters(doc, items, assets, "print", transform);
   atGeometry(assets, () => {
     shiftForBleed(page);
     drawItems(page, fonts, items, embedded, "art", undefined, assets.cmyk, transform);
@@ -691,9 +760,9 @@ export async function buildPrintPdf(items: readonly PlacedLayer[], assets: Asset
     const { data, width, height } = assets.maskPixels;
     mask = embedWhiteInkMask(doc, data, width, height);
   }
-  const footprints = await alphaFootprints(doc, items, embedded, whiteInkColorSpace(doc), [255]);
+  const footprints = await alphaFootprints(doc, items, embedded, whiteInkColorSpace(doc), [255], [0]);
   page.pushOperators(...white.begin);
-  atGeometry(assets, () => drawWhiteInk(page, items, assets, embedded, mask, footprints));
+  atGeometry(assets, () => drawWhiteInk(page, items, font, embedded, mask, footprints));
   page.pushOperators(...white.end);
   doc.setTitle(`${assets.title ?? "Label"} label`);
   return doc.save({ objectsPerTick: Infinity });

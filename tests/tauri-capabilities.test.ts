@@ -59,6 +59,13 @@ describe("desktop master-file access", () => {
     expect(scopedPaths("fs:allow-exists")).not.toContain("**/*-mask.[pP][sS][dD]");
   });
 
+  it("keeps single-file exports including Illustrator scoped to the user's save dialog", () => {
+    expect(caps.permissions).toContain("dialog:allow-save");
+    expect(scopedPaths("fs:allow-write-file").sort()).toEqual([
+      ...documentReads(), "**/*-mask.[pP][dD][fF]", "**/*-mask.[pP][sS][dD]",
+    ].sort());
+  });
+
   // #390: the atomic save writes a temp .label/.master beside the target,
   // renames it over the original and removes it on failure.
   it("can rename and remove the atomic-save temp wherever it can read", () => {
@@ -100,14 +107,12 @@ describe("desktop master-file access", () => {
     expect(caps.permissions).toContain("dialog:allow-message");
   });
 
-  // The "Show in Finder" toast action reveals an export in its folder. The
-  // opener plugin can also open arbitrary paths and URLs, so grant nothing but
-  // the reveal; `opener:default` would add open-url.
-  it("grants only reveal-item-in-dir from the opener plugin", () => {
-    const opener = caps.permissions
-      .map((p) => (typeof p === "string" ? p : p.identifier))
-      .filter((id) => id.startsWith("opener:"));
-    expect(opener).toEqual(["opener:allow-reveal-item-in-dir"]);
+  it("allows revealing exports and opening only web URLs, not arbitrary paths or schemes", () => {
+    const opener = caps.permissions.filter((p) => (typeof p === "string" ? p : p.identifier).startsWith("opener:"));
+    expect(opener).toEqual([
+      "opener:allow-reveal-item-in-dir",
+      { identifier: "opener:allow-open-url", allow: [{ url: "https://*" }, { url: "http://*" }] },
+    ]);
   });
 });
 
@@ -163,10 +168,21 @@ describe("desktop overlay title bar", () => {
 // A null CSP let any injected markup load and run remote code. Everything the
 // app loads is bundled ('self', blob: previews, data: inlined assets) and the
 // updater downloads from Rust, so no directive names a remote host or eval.
+// The one exception is 'wasm-unsafe-eval' in script-src (#597): the AI
+// export compiles CanvasKit's bundled wasm (src/ai/expand.ts). It allows
+// WebAssembly compilation only, never JavaScript eval or new Function.
 describe("desktop content security policy", () => {
+  const csp = tauriConf.app.security.csp ?? "";
+  const directive = (name: string) =>
+    csp.split(";").map((d) => d.trim().split(/\s+/)).find(([n]) => n === name)?.slice(1);
+
   it("is enforced, allows no eval and names no remote host", () => {
-    const csp = tauriConf.app.security.csp ?? "";
     expect(csp).toContain("default-src 'self'");
-    expect(csp).not.toMatch(/unsafe-eval|https?:\/\/(?!ipc\.localhost)|\*/);
+    expect(csp.replace("'wasm-unsafe-eval'", "")).not.toMatch(/unsafe-eval|https?:\/\/(?!ipc\.localhost)|\*/);
+  });
+
+  it("lets scripts compile bundled wasm and nothing broader", () => {
+    expect(directive("script-src")).toEqual(["'self'", "'wasm-unsafe-eval'"]);
+    expect(csp.match(/wasm-unsafe-eval/g)).toHaveLength(1);
   });
 });

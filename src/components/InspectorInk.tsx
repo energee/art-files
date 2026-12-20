@@ -36,7 +36,6 @@ export const InspectorInk = memo(function InspectorInk(props: Ctx & { layer: Lay
       disabled={style.fill === "none"}
       unavailable={props.rasterArt ? t("Raster art always prints on white ink. Use an SVG for metallic.") : undefined}
       onPressedChange={(on) => setStyle({ layer: on ? "metallic" : "white" })}
-      className="size-6 border border-input"
     />
   );
   const fillPlateBadge = !props.rasterArt && badge(["style.layer"], t("Plate"));
@@ -57,8 +56,7 @@ export const InspectorInk = memo(function InspectorInk(props: Ctx & { layer: Lay
   );
   const strokeMetallic = strokeOn && (
     <MetallicToggle label={t("Stroke")} pressed={strokeLayerOf(style) === "metallic"}
-      onPressedChange={(on) => setStyle({ strokeLayer: on ? "metallic" : "white" })}
-      className="size-6 border border-input" />
+      onPressedChange={(on) => setStyle({ strokeLayer: on ? "metallic" : "white" })} />
   );
   // Stored pixels are always at 600 DPI, independent of export settings.
   const strokePx = style.strokeWidth ?? DEFAULT_STROKE_PX;

@@ -47,15 +47,15 @@ import { masterFilter, masterTypes, isAbort } from "@/filePickers";
 import { confirmOverwrite, openThrough, readNativeFile, saveThrough } from "@/files";
 import { useHistory, type Coalesce } from "@/history";
 import type {
-  ImageLayer, LabelFile, Layer, LayerKind, LayerValue, Master,
+  AddLayerKind, ImageLayer, LabelFile, Layer, LayerValue, Master,
 } from "@/model/layers";
-import { PAGE_ART_ID, uppercaseOf, validateLayer } from "@/model/layers";
-import { exportBase as exportBaseOf, foldLabelScale, titleOf, withStoredValue } from "@/model/resolveLayers";
+import { bindingOf, PAGE_ART_ID, uppercaseOf, validateLayer } from "@/model/layers";
+import { applyDiff, exportBase as exportBaseOf, foldLabelScale, titleOf, withStoredValue } from "@/model/resolveLayers";
 import { getPath, type DeepPartial } from "@/model/merge";
 import { formatPatch, isPage, sharedPatch, sharesPath, type Peer } from "@/model/multiEdit";
 import {
   addLabelLayer, addLayer, addVariant, adoptMaster, heldAssetIds, referencedAssetIds, masterAssetIds, masterFontIds, referencedFontIds, bindingPatch, unbindPatch, clearLabelOverride, clearOverride, isLabelOnly,
-  applyPromotions, pinPromoted, checkLabelBindings, masterChanges, masterDiff, type MasterChange, moveBy, removeVariantIn, renameVariant, showVersion, nearestLine, snapDelta, type SnapTarget, moveLayers, resizeBy, type ResizeHandle, overrideBadges, overriddenPaths, patchLayers, removeLayerIn, setContentIn, learnValueIn, setValue, structureOnlyMaster,
+  applyPromotions, pinPromoted, checkLabelBindings, masterChanges, masterDiff, type MasterChange, moveBy, removeVariantIn, renameVariant, showVersion, nearestLine, snapDelta, type SnapTarget, moveLayersIn, duplicateLayerIn, resizeBy, type ResizeHandle, overrideBadges, overriddenPaths, patchLayers, removeLayerIn, setContentIn, learnValueIn, setValue, structureOnlyMaster,
 } from "@/model/edit";
 import { layerRows, rowDraws } from "@/model/rows";
 import { convertConfigV1, convertLabelV2, guideLines } from "@/model/convert";
@@ -73,7 +73,7 @@ import type { Box } from "@/model/place";
 import { makeHiddenPropsEqual, unsaved, type TabMeta } from "@/tabs";
 import { discardCount, dropRecovery, keepRecovery, type RecoveredMaster } from "@/recovery";
 import {
-  assetToFile, imageBundle, previewOnce, readCustomImage, readPacked, readRaster, saveBytes, slotAsset,
+  assetToFile, imageBundle, previewOnce, readCustomImage, readPrintMask, readPacked, readRaster, saveBytes, slotAsset,
   type CustomFile, type LoadedRaster,
 } from "@/assets/io";
 import { useExport } from "@/useExport";
@@ -100,7 +100,7 @@ import { LayerList } from "@/components/LayerList";
 import { createLayerHover } from "@/components/layerHover";
 import { useStableCallback } from "@/useStableCallback";
 import { LayerInspector, type InspectorSection } from "@/components/LayerInspector";
-import { ChoiceBox, TextEditor, tabOutKey, usesRichText } from "@/components/TextEditor";
+import { ChoiceBox, TextEditor, tabOutKey } from "@/components/TextEditor";
 import { FileDrop } from "@/components/FileDrop";
 import { MasterPicker, type LibraryEntry } from "@/components/MasterPicker";
 import { AssetDropOverlay } from "@/components/AssetDropOverlay";
@@ -123,9 +123,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
+import { QrDestination } from "@/components/QrDestination";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { baseName, cn, errMsg } from "@/lib/utils";
@@ -492,6 +490,7 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  where it covers the preview; later size changes leave it as it is. */
   const [sidebarOpen, setSidebarOpen] = useState(!phone);
   const layersToggle = useRef<HTMLButtonElement>(null);
+  const renameSelected = useRef<(() => void) | null>(null);
   /** At least one selected id is a layer that exists (undoing an add leaves
    *  its id selected). */
   const removable = selected.some((id) => rowById.has(id));
@@ -790,7 +789,11 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  goes into the LABEL (addLabelLayer), so ⌘S keeps it; while a variant is
    *  switched to it goes into that variant's diff, which is template work
    *  saved by Save Variant. */
-  function onAddLayer(kind: LayerKind) {
+  function onAddLayer(kind: AddLayerKind) {
+    if (kind === "mask") {
+      setInspectorSection(null);
+      show2d("mask");
+    }
     if (version === null) {
       const { doc, id } = addLabelLayer({ master, label }, kind);
       const layer = doc.label.overrides![id];
@@ -802,6 +805,23 @@ export const DocumentEditor = memo(function DocumentEditor({
     edit((d) => ({ ...d, master: d.master === master ? next : addLayer(d.master, kind, { variant: version }).master }));
     setSelection({ ids: [id], anchor: id });
   }
+  const duplicateLayer = useStableCallback((sourceId: string) => {
+    const layer = rowById.get(sourceId)?.layer;
+    if (!layer || isPage(layer)) return;
+    // A copy can land in a different variant, where its binding target
+    // doesn't exist. Keep its measured position instead of a dangling link.
+    let source = layer;
+    if (bindingOf(layer)) {
+      const box = rowBoxes()?.get(layer.id);
+      if (!box) { waitForBoxes(); return; }
+      source = applyDiff(layer, unbindPatch(layer, box));
+    }
+    const scope = version ?? undefined;
+    const { doc: next, id } = duplicateLayerIn(doc, source, scope);
+    if (edit((d) => d === doc ? next : duplicateLayerIn(d, source, scope, id).doc))
+      setSelection({ ids: [id], anchor: id });
+  });
+
   /** Just after a tab switch the render source is still assembling, so there
    *  are no layer boxes yet, and a layer others bind to can't be removed
    *  without them (#708). A failed assembly never brings them, so it doesn't
@@ -1068,8 +1088,7 @@ export const DocumentEditor = memo(function DocumentEditor({
   // value field; the Layers list marks each with a dot.
   const errorList = Object.entries(errors).map(([id, e]) => `${rowById.get(id)?.layer.name ?? id}: ${e}`);
   const blocked = errorList.length > 0;
-  const selectInvalidLayer = () => {
-    const id = Object.keys(errors)[0];
+  const selectInvalidLayer = (id = Object.keys(errors)[0]) => {
     if (!id) return;
     setSelection({ ids: [id], anchor: id });
     editContent(id);
@@ -1098,6 +1117,15 @@ export const DocumentEditor = memo(function DocumentEditor({
   // replaces it rather than stacking another. The screen-reader status region
   // in the header announces the label becoming blocked.
   const blockedToast = useOwnedToast(active);
+  // A glyph error comes from measuring these rows, not the resolver. Drop
+  // its Show layer action on the next edit, even if a code is now invalid.
+  const glyphBlock = useRef(false);
+  useEffect(() => {
+    if (glyphBlock.current) {
+      glyphBlock.current = false;
+      blockedToast.clear();
+    }
+  }, [rows, blockedToast]);
   useEffect(() => { if (!blocked) blockedToast.clear(); }, [blocked, blockedToast]);
   // The renderers' message and the resolver's warnings (a label overriding a
   // layer the master lacks, an unknown variant, a reference to a missing layer)
@@ -1112,14 +1140,16 @@ export const DocumentEditor = memo(function DocumentEditor({
   useEffect(() => {
     if (warningText) warningToast.set(warningText, "warning"); else warningToast.clear();
   }, [warningText, warningToast]);
-  /** Wraps an export command's `run`: a blocked label shows the toast and
-   *  builds nothing. */
-  const guardExport = (run: () => void) => () => {
-    if (!blocked) return run();
+  function showExportBlock(description: string, layerId?: string) {
+    glyphBlock.current = layerId !== undefined;
     blockedToast.set(t("Can't export yet"), "error", {
-      description: blockedWhy,
-      action: { label: t("Show layer"), onClick: () => { setSidebarOpen(true); selectInvalidRef.current(); } },
+      description,
+      action: { label: t("Show layer"), onClick: () => { setSidebarOpen(true); selectInvalidRef.current(layerId); } },
     });
+  }
+  const guardExport = (run: () => void) => () => {
+    if (blocked) showExportBlock(blockedWhy);
+    else run();
   };
   const invalidLayers = useMemo(() => new Map(Object.entries(errors)), [errors]);
 
@@ -1208,7 +1238,8 @@ export const DocumentEditor = memo(function DocumentEditor({
   async function onLayerImage(layer: ImageLayer, f: File) {
     const assetId = mintCustomAssetId();
     const current = sameDocument();
-    const mint = previewOnce(await readCustomImage(f), f);
+    const read = layer.role === "printMask" ? readPrintMask : readCustomImage;
+    const mint = previewOnce(await read(f), f);
     if (!alive.current || !current()) return;
     setCustomImages((old) => ({ ...old, [assetId]: mint() }));
     // Its own undo step: the decode lands whenever it lands, so the timing
@@ -1271,14 +1302,18 @@ export const DocumentEditor = memo(function DocumentEditor({
   // What the tab strip, window title and export names call this document.
   const title = titleOf(drawLayers) || t("Untitled");
   const exportBase = exportBaseOf(drawLayers);
-  // The PDF/PSD exports and the export-in-flight state (useExport.ts). Its
+  // The PDF/PSD/AI exports and the export-in-flight state (useExport.ts). Its
   // exportStale runs from markDirty and edit above, which only fire from
   // handlers, after this render has declared it.
   const {
     exporting, exportStale, forgetExportPaths,
-    buildFull, exportPdfPlate, exportPsd,
+    buildFull, exportPdfPlate, exportPsd, exportAi,
   } = useExport({
     drawLayers, family, liveImages, planAssets: planAssetsOf, pageArt, title, exportBase,
+    onMissingGlyph: (id, characters) => {
+      const reason = t("This font cannot print {{characters}}. Replace them or choose another font.", { characters });
+      showExportBlock(`${rowById.get(id)?.layer.name ?? id}: ${reason}`, id);
+    },
     // A cancelled pair's warning offers Export again. It runs the menu's own
     // Export … As… command, so the label as it is now applies, and so does the
     // gate: no second export while one runs, and a blocked label shows the
@@ -1665,7 +1700,8 @@ export const DocumentEditor = memo(function DocumentEditor({
 
   /** What a completed Save means here: the document reads saved unless it
    *  changed during the write. */
-  const onProjectSaved = () => {
+  const onProjectSaved = (pathChanged: boolean) => {
+    if (pathChanged) forgetExportPaths();
     const current = savedAssetsRef.current;
     const unchanged = docRef.current === doc && current.texture === texture
       && current.mask === mask && current.customImages === customImages;
@@ -2415,11 +2451,10 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  list, while the key listener dispatches off `key`. A ⌘ key here fires
    *  even inside a text field, so never bind one a field needs (A/C/V/X/Z). */
   const twoD = viewMode === "2d";
-  // Plain fields still need the inspector, notably Style's suggestions.
-  // Only the rich text toolbar replaces it while typing.
+  // The on-label toolbar or suggestions take the floating inspector's place.
   const editingLayer = editSession ? rowById.get(editSession)?.layer : undefined;
-  const richEditing = editingLayer?.kind === "text" && usesRichText(editingLayer);
-  const inspectorHidden = !!picker || (!phone && (transforming || panning || richEditing));
+  const inlineTools = editingLayer?.kind === "text" && !editingLayer.input;
+  const inspectorHidden = !!picker || (!phone && (transforming || panning || inlineTools));
   const inspectorBox = useMemo(() => {
     if (phone || !twoD || !drawBoxes || !selected.length || inspectorHidden) return;
     const layers = previewLayers.filter((l) => selected.includes(l.id));
@@ -2474,6 +2509,10 @@ export const DocumentEditor = memo(function DocumentEditor({
       { id: "export-psd-as", label: t("Export PSD As…"),
         disabled: exportBusy, run: guardExport(() => void exportPsd({ labelPath: filePath, ask: true })) },
     ]),
+    { id: "export-ai", label: t("Export Illustrator (.ai)"),
+      disabled: exportBusy, run: guardExport(() => void exportAi({ labelPath: filePath })) },
+    { id: "export-ai-as", label: t("Export Illustrator (.ai) As…"),
+      disabled: exportBusy, run: guardExport(() => void exportAi({ labelPath: filePath, ask: true })) },
     { id: "pdf-cmyk", label: t("Use CMYK for PDFs"),
       run: () => onRenderChange({ ...render, cmykPdf: !render.cmykPdf }) },
     { id: "undo", label: t("Undo"), shortcut: "⌘Z", disabled: !canUndo, run: mutating(undo) },
@@ -2481,8 +2520,25 @@ export const DocumentEditor = memo(function DocumentEditor({
     { id: "variant-new", label: t("New Variant"), run: onNewVariant },
     { id: "layer-add-text", label: t("Add Text Layer"), run: () => onAddLayer("text") },
     { id: "layer-add-image", label: t("Add Image Layer"), run: () => onAddLayer("image") },
+    { id: "layer-add-mask", label: t("Add Mask Layer"), run: () => onAddLayer("mask") },
     { id: "layer-add-barcode", label: t("Add Barcode Layer"), run: () => onAddLayer("barcode") },
     { id: "layer-add-qr", label: t("Add QR Layer"), run: () => onAddLayer("qr") },
+    { id: "layer-rename", label: t("Rename"), key: "r", mods: "⌘",
+      disabled: settingsOpen || selected.length !== 1 || !inspected,
+      run: () => {
+        setSidebarOpen(true);
+        // Let the menu or palette restore focus before opening the name field.
+        requestAnimationFrame(() => { if (activeRef.current) renameSelected.current?.(); });
+      } },
+    { id: "layer-duplicate", label: t("Duplicate Layer"), key: "d", mods: "⌘",
+      disabled: selected.length !== 1 || !inspected || isPage(inspected.layer),
+      run: () => duplicateLayer(selected[0]) },
+    { id: "layer-visibility", label: inspected && !rowDraws(inspected) ? t("Show") : t("Hide"),
+      key: "h", mods: "⇧⌘", disabled: settingsOpen || !inspected,
+      run: () => { if (inspected) patchShared(inspected.layer, { enabled: !rowDraws(inspected) }); } },
+    { id: "layer-lock", label: inspected?.layer.locked ? t("Unlock") : t("Lock"),
+      key: "l", mods: "⇧⌘", disabled: settingsOpen || !inspected || isPage(inspected.layer),
+      run: () => { if (inspected) patchShared(inspected.layer, { locked: !inspected.layer.locked }); } },
     // Delete/Backspace reach this through their own listener (see above),
     // which stands aside in text fields; the shortcut here is display-only.
     { id: "layer-remove", label: t("Remove Layer"), shortcut: "⌫", disabled: !removable,
@@ -2590,7 +2646,11 @@ export const DocumentEditor = memo(function DocumentEditor({
           onFile={(f) => void onMask(f)} onClear={() => clearLoaded("mask", setMask)} />;
       }
       const file = customImages[layer.asset];
-      return <FileDrop label={t("Image")} accept={{ "image/svg+xml": [".svg"], "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"] }}
+      const printMask = layer.role === "printMask";
+      return <FileDrop label={printMask ? t("Mask") : t("Image")} accept={{
+        "image/svg+xml": [".svg"], "image/png": [".png"],
+        ...(printMask ? { "image/webp": [".webp"] } : { "image/jpeg": [".jpg", ".jpeg"] }),
+      }}
         fileName={file?.name} previewUrl={file?.previewUrl}
         onFile={(f) => onLayerImage(layer, f).then(imageError.clear, (err) => imageError.set(t("Could not load image: {{error}}", { error: errMsg(err) })))}
         // In history (the well names ⌘Z): returns no undo of its own. Its own
@@ -2603,60 +2663,12 @@ export const DocumentEditor = memo(function DocumentEditor({
     // expansion would bake today's beer name into the master. `value` is the
     // template verbatim whenever there are no refs to expand.
     const template = layer.format ?? layer.value;
-    // The error line and the expansion preview are the same in both boxes
-    // below — one node, so a change to either reaches the QR field too.
-    const foot = (
-      <>
-        {errors[layer.id] && <p className="text-xs text-destructive-text">{errors[layer.id]}</p>}
-        {layer.format !== undefined && (
-          <p className="truncate font-mono text-[11px] text-muted-foreground" title={layer.value}>
-            → {layer.value}
-          </p>
-        )}
-      </>
-    );
-    // A QR is a link, not a format string: the literal prefix is the URL and
-    // the one trailing ref is ALWAYS slugified, so the only choice left is
-    // which text layer feeds it. Anything parseLink rejects (a hand-written
-    // multi-ref template) falls through to the raw box below.
+    // Leave hand-written templates (multiple refs, custom transforms) editable verbatim.
     const link = layer.kind === "qr" ? parseLink(template) : undefined;
-    if (link) {
-      // Every text layer can feed the link: its id is the ref, its name is
-      // what the picker shows. Handed to the Select as `items` too, so the
-      // trigger shows an option's label rather than its raw value (#222).
-      const sources = [{ value: "none", label: t("nothing") }, ...rows.flatMap((r) =>
-        r.layer.kind === "text" ? [{ value: r.layer.id, label: r.layer.name }] : [])];
-      const src = link.id ?? "";
-      // The link box types as one session keyed by its id; a suffix pick is
-      // a discrete choice and gets a step of its own (false).
-      const write = (prefix: string, ref: string, coalesce: Coalesce) =>
-        setContent(layer, formatLink(prefix, ref), coalesce);
-      return (
-        <div className="space-y-1">
-          <Label htmlFor={id} className="text-xs text-muted-foreground">{t("Link")}</Label>
-          <Input id={id} className="h-7 font-mono text-xs" value={link.prefix}
-            placeholder="https://example.com/beer/"
-            aria-invalid={errors[layer.id] ? true : undefined}
-            onChange={(e) => write(e.target.value, src, id)} />
-          <div className="flex items-center gap-1.5">
-            <span className="text-[11px] text-muted-foreground">{t("followed by")}</span>
-            <Select items={sources} value={src || "none"} onValueChange={(v) => write(link.prefix, v === "none" ? "" : (v ?? ""), false)}>
-              {/* Tab from the link box reaches this picker; Tab from here moves on. */}
-              <SelectTrigger id={`${id}-src`} size="sm" aria-label={t("Link suffix")}
-                onKeyDown={tabOutKey(() => tabToLayer(layer.id))}
-                className="h-6 w-32 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {sources.map((s) => (
-                  <SelectItem key={s.value} value={s.value} className="text-xs">{s.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          {foot}
-        </div>
-      );
+    if (link && formatLink(link.prefix, link.id ?? "") === template) {
+      return <QrDestination key={id} id={id} link={link} value={layer.value} rows={rows} error={errors[layer.id]}
+        onChange={(next, typing) => setContent(layer, next, typing ? id : false)}
+        onTabOut={() => tabToLayer(layer.id)} />;
     }
     return (
       <div className="space-y-1" onKeyDown={tabOutKey(() => tabToLayer(layer.id))}>
@@ -2676,7 +2688,12 @@ export const DocumentEditor = memo(function DocumentEditor({
             aria-invalid={errors[layer.id] ? true : undefined}
             onChange={(e) => setContent(layer, e.target.value, id)} />
         )}
-        {foot}
+        {errors[layer.id] && <p className="text-xs text-destructive-text">{errors[layer.id]}</p>}
+        {layer.format !== undefined && (
+          <p className="truncate font-mono text-[11px] text-muted-foreground" title={layer.value}>
+            → {layer.value}
+          </p>
+        )}
       </div>
     );
   }
@@ -2702,9 +2719,9 @@ export const DocumentEditor = memo(function DocumentEditor({
   });
   const listRename = useStableCallback((id: string, name: string) => patch(id, { name }));
   const listReorder = useStableCallback((id: string, delta: number) =>
-    editMaster((m) => moveLayers(m, gestureIds(selected, id), id, delta)));
+    edit((d) => moveLayersIn(d, gestureIds(selected, id), id, delta)));
   // On a phone a new layer opens its inspector, which Layers would cover.
-  const listAdd = useStableCallback((kind: LayerKind) => {
+  const listAdd = useStableCallback((kind: AddLayerKind) => {
     onAddLayer(kind);
     if (phone) closeLayers();
   });
@@ -2803,7 +2820,7 @@ export const DocumentEditor = memo(function DocumentEditor({
               onSelect={listSelect}
               onEditContent={listEditContent}
               onToggle={listToggle}
-              onRename={listRename}
+              onRename={listRename} renameSelected={renameSelected} onDuplicate={duplicateLayer}
               onReorder={listReorder}
               onAdd={listAdd} addFocus={phone ? layersToggle : undefined} onRemove={listRemove} invalid={flaggedLayers}
               onReset={listReset}
@@ -2869,9 +2886,10 @@ export const DocumentEditor = memo(function DocumentEditor({
               </Button>
             </div>
           )}
+          {active && <div ref={updateStatusHost} inert={covered} className="ml-auto flex shrink-0 items-center empty:hidden" />}
         </header>
       {/* The slot under the menubar for the workspace tab strip and the
-          plain bars (recovery, the updater). The strip is hidden, not
+          updater's plain bar. The strip is hidden, not
           unmounted, while the Settings page is up: settings belong to the
           app, not to a tab. */}
       {active && <div className={settingsOpen ? "contents *:data-tab-strip:hidden" : "contents"} ref={tabStripHost} inert={covered} />}
@@ -3018,7 +3036,7 @@ export const DocumentEditor = memo(function DocumentEditor({
             <span role="status" data-export-status className="pointer-events-none absolute bottom-2 left-2 flex items-center gap-1.5 text-xs text-muted-foreground">
               {exporting && <>
                 <span className="size-3 animate-spin rounded-full border border-muted-foreground/40 border-t-foreground" />
-                {{ pdf: t("Building PDF…"), pdfs: t("Building PDFs…"), psd: t("Building PSD…"), psds: t("Building PSDs…") }[exporting]}
+                {{ pdf: t("Building PDF…"), pdfs: t("Building PDFs…"), psd: t("Building PSD…"), psds: t("Building PSDs…"), ai: t("Building Illustrator (.ai)…") }[exporting]}
               </>}
             </span>
             {/* Drop a texture or mask anywhere in the window; the overlay
@@ -3135,7 +3153,6 @@ export const DocumentEditor = memo(function DocumentEditor({
                 <span className="w-8 tabular-nums">{curvePct}%</span>
               </label>
             )}
-            {active && <div ref={updateStatusHost} className="ml-auto shrink-0 pl-3" />}
           </div>
         </section>
         {/* One selection-driven Sheet: floating on desktop, docked on phones. Open
@@ -3200,7 +3217,7 @@ export const DocumentEditor = memo(function DocumentEditor({
                   if (box) patch(inspected.layer.id, bindingPatch(inspected.layer, to, side, box));
                 }}
                 onEditText={twoD && rowDraws(inspected) && inspected.layer.kind === "text"
-                  && inspected.layer.input !== "code" && !inspected.layer.choices?.length
+                  && (!inspected.layer.input || (inspected.layer.input === "number" && !inspected.layer.choices?.length))
                   ? () => !!previewPane.current && !!previewRef.current?.editText(
                     inspected.layer.id, previewPane.current.getBoundingClientRect())
                   : undefined}
@@ -3211,6 +3228,7 @@ export const DocumentEditor = memo(function DocumentEditor({
                 others={peersOf(inspected.layer.id)}
                 offVariant={inspected.variant && !inspected.variant.enabled ? inspected.variant.name : undefined}
                 onRemove={() => onRemoveLayer(inspected.layer.id)}
+                onDuplicateMask={() => duplicateLayer(inspected.layer.id)}
                 showCloseButton />
             )}
           </SheetContent>

@@ -54,22 +54,27 @@ describe("file menu", () => {
     expect(ids).not.toContain("project-new");
   });
 
-  it("names the .label commands Label and gives Save Master its ellipsis (it opens a review)", () => {
+  it("names label and Illustrator commands and gives Save Master its review ellipsis", () => {
     const file = APP_MENUS.find((menu) => menu.id === "file-menu")!;
     const texts = file.items.flatMap((entry) => entry.kind === "action" ? [entry.text] : []);
     expect(texts).toEqual([
       "New Tab", "Open Label…", "Close Tab", "Save Label", "Save Label As…",
       "Open Master…", "Save Master…", "Save Master As…",
     ]);
+    const exports = file.items.find((entry) => entry.kind === "submenu" && entry.id === "export-menu");
+    expect(exports?.kind === "submenu" && exports.items.flatMap((entry) =>
+      entry.kind === "action" && entry.id.startsWith("export-ai") ? [entry.text] : [],
+    )).toEqual(["Export Illustrator (.ai)", "Export Illustrator (.ai) As…"]);
   });
 });
 
 describe("layer menu", () => {
-  it("sits between Edit and View with the four Add rows, a separator, then Remove Layer", () => {
+  it("groups selection actions after the Add rows", () => {
     expect(APP_MENUS.map((menu) => menu.text)).toEqual(["File", "Edit", "Layer", "View"]);
     const layer = APP_MENUS.find((menu) => menu.id === "layer-menu")!;
     expect(layer.items.map((entry) => entry.kind === "action" ? entry.id : entry.kind)).toEqual([
-      "layer-add-text", "layer-add-image", "layer-add-barcode", "layer-add-qr", "separator", "layer-remove",
+      "layer-add-text", "layer-add-image", "layer-add-mask", "layer-add-barcode", "layer-add-qr", "separator",
+      "layer-rename", "layer-duplicate", "layer-visibility", "layer-lock", "layer-remove",
     ]);
   });
 });

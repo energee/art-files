@@ -6,9 +6,40 @@ that section to the new version (see .agents/release-steward.md).
 
 ## [Unreleased]
 
+### Added
+- **File → Export → Export Illustrator (.ai)** saves one PDF-compatible file with outlined type and keylines, embedded images and overprinting White Ink. Use **Export Illustrator (.ai) As…** to choose a different destination. Illustrator open and re-save checks are pending.
+
+### Fixed
+- Fixed a macOS export failure that stopped Illustrator files with an uploaded white-ink mask from reaching the Save dialog.
+
+### Security
+- Captiva now allows WebAssembly compilation for Illustrator keyline export. JavaScript evaluation from text and remote scripts remain blocked.
+
+## [0.1.128] - 2026-12-19
+
 ### Changed
-- **Rendered and Can** start preparing when you hover or focus either control. Rendered opens without loading the can model. Switch back from Label or Mask within 30 seconds to reuse an unchanged preview.
-- **Rendered and Can** keep your artwork visible while 3D loads, then sharpen the artwork and foil together. Captiva prepares frequently used views while idle and saves up to eight recent previews locally for reuse. Print exports are unchanged.
+- **Update available**, download progress and **Restart to finish** now appear at the top right of the window.
+- **QR destination** now separates fixed links from links generated from a text field. Preview the URL, see when it uses placeholder text, and open the link before printing.
+
+### Fixed
+- If an update download link expires, **Try again** checks for a fresh link without making you quit and reopen Captiva.
+
+## [0.1.127] - 2026-12-19
+
+### Added
+- **Layer shortcuts:** rename a layer with **⌘R**, hide or show the selection with **⇧⌘H**, and lock or unlock it with **⇧⌘L**. Use Ctrl instead of Command on Windows.
+- Press **⌘D** (Ctrl+D on Windows), or choose **Duplicate** from a layer's right-click menu, to make an independently editable copy of text, artwork, a mask, a barcode or a QR code.
+- **Add layer → Mask** places a transparent PNG, WebP or SVG over part of the label. Reveal metallic stock or add white ink without changing the artwork. Move, resize, invert, duplicate and stack masks alongside the full-page Metallic mask.
+
+### Changed
+- **Rendered and Can** keep your artwork visible while 3D loads, then sharpen the artwork and foil together. Hover or focus either control to start preparing the view. Switch back from Label or Mask within 30 seconds to reuse an unchanged preview.
+- Captiva prepares frequently used views while idle and saves up to eight recent previews locally for reuse. These preview changes don't affect print exports.
+- Edit **Style** directly on the label with the **T** button or a double-click. Type to filter suggestions, pick one with the arrow keys and Enter, or keep your own wording. Frequent picks come first, with the most recent first in a tie. This order stays on your device and doesn't change the master.
+- **Layer properties** pairs related settings and hides unused heading scale on plain text. **Position** puts X, Y, Anchor, Rotate and Bind on one line when space allows.
+- Click the **sliders** to rename, hide, lock or remove a layer and edit its settings. Hover for the layer name, or select several layers to see their count.
+- **Rendered** lights the label from the front and slightly below. Tilt the label or turn **Lighting** in the single-can and four-pack previews to see highlights move across metallic details.
+- **Document recovery** now shows each filename and recovery time in a compact, centered dialog. Press Enter to restore, choose Later to keep the copies for next launch, or confirm before discarding them.
+- The Metallic mask row, metallic fill and stroke controls, and white ink toggle share a stacked-plate icon. The larger metallic controls use a solid icon when on and a dimmed one when off, without a gray box.
 
 ### Fixed
 - Detaching or deleting a guide after a label fails to load now reports the failure instead of saying it is still loading. The guide and its layers stay unchanged until loading succeeds.

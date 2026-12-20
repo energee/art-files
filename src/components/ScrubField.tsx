@@ -155,8 +155,8 @@ export function ScrubField(props: {
   const { t } = useTranslation();
   return (
     <NumberRoot {...props} onChange={(v) => { if (v !== null) props.onChange(v); }}
-      className={cn("group/reset items-center",
-        props.compact ? "grid grid-cols-[minmax(0,1fr)_auto] gap-1" : "flex",
+      className={cn("group/reset flex items-center",
+        props.compact && "flex-wrap gap-1",
         props.inline && "w-20 shrink-0",
         !props.inline && !props.compact && "justify-between gap-2")}>
       {props.inline ? <Label htmlFor={props.id} className="sr-only">{props.label}</Label> : <NumberField.ScrubArea
@@ -180,9 +180,8 @@ export function ScrubField(props: {
           <MoveHorizontal className="size-4" aria-hidden="true" />
         </NumberField.ScrubAreaCursor>
       </NumberField.ScrubArea>}
-      {props.compact && <BadgeSlot badge={props.badge} />}
-      <span className={cn("flex items-center gap-1.5", props.compact && "col-span-2 min-w-0", props.inline && "min-w-0 flex-1")}>
-        {!props.compact && <BadgeSlot badge={props.badge} />}
+      <span className={cn("flex items-center gap-1.5", props.compact && "min-w-0 flex-1 basis-28 [&>span:empty]:hidden", props.inline && "min-w-0 flex-1")}>
+        <BadgeSlot badge={props.badge} />
         <UnitInput unit={props.unit} unitTitle={props.unitTitle} compact={props.compact || props.inline} scrubUnit={props.inline} />
       </span>
     </NumberRoot>

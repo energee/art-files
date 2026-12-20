@@ -5,12 +5,12 @@ description: Edit a layer's content, type, position and colour, or several layer
 
 Pick a layer in the list or on the preview. On desktop, a small toolbar floats beside the selection without resizing the label. For text, **T** edits on the label. Click the size once to replace it, or drag **pt** sideways to adjust it. Alignment, image fit and QR style take one click.
 
-- **Position** (four arrows) opens coordinates, guides, rotation and binding. Click it again to return to the content field.
+- **Position** (four arrows) puts X and Y beside **Anchor to guide** (anchor), **Rotate 90°** (curved arrow) and **Bind to layer** (chain). Guide and binding details appear underneath. Click Position again to return to the content field.
 - The **sliders button** opens layer actions, settings for the selected layer type and any template field settings. Hover to see the layer name. With several layers selected, the button shows the count. Pick another layer to keep working in the same section.
 - The solid **Fill** circle opens colour, saved swatches and plate settings. The **Stroke** ring shows the outline colour and thickness. A slash means the stroke is off. Hover for the width in your current unit, or click to change the colour, width or plate. The **Metallic** button beside the swatches changes the fill plate directly.
 - Hover or focus a changed control to reveal its reset arrow. **Show** and **Lock** have none: click one back to the master's value to clear the change, including one a variant made.
 
-On a phone the inspector opens as a sheet with the settings together.
+On desktop, **Layer properties** pairs wrap width with line spacing, letter spacing with uppercase, and image width with height. On a touch screen the fields stack for easier tapping. On a phone the inspector opens as a sheet with the settings together.
 
 Drag the grip to move the toolbar, or focus the grip and use the arrow keys. Click the grip or press Enter to return it to the selection. The toolbar steps aside while you move, resize or edit a layer on the label.
 
@@ -46,12 +46,12 @@ The **lock** is canvas-only: drag, resize and nudge are off, but values typed he
 
 Sits right under the layer actions, captioned by what it is (Text, Code, Link, Texture…). Depends on the kind:
 
-- **Text and numbers.** In Label, Mask and Compare, the **T** button opens the [on-label editor](/docs/editing) instead of showing a second field. If the layer is out of view, the field opens here instead. Rendered and Can keep the field here. Choice lists (Style) and code boxes stay here in every view. Number layers (ABV) take plain decimals (`6`, `6.5`, `-1`), not `1e1` or `6.`; blank counts as not filled yet. Code-as-text layers validate like a barcode.
+- **Text and numbers.** In Label, Mask and Compare, the **T** button opens the [on-label editor](/docs/editing) instead of showing a second field. For text like **Style**, suggestions appear beside the text as you type. If the layer is out of view, the field opens here instead. Rendered and Can keep the field here. Code boxes stay here in every view. Number layers (ABV) take plain decimals (`6`, `6.5`, `-1`), not `1e1` or `6.`; blank counts as not filled yet. Code-as-text layers validate like a barcode.
 - **Image.** Drop or pick a file. SVG logos take the slot's fill. Rasters print as you authored them.
 - **Barcode.** The code string, plus a choice list if the master offers tiers. A UPC-A can be typed as printed (`0 36000 29145 2` or with hyphens); it is stored as bare digits. A wrong check digit says which digit it should be.
-- **QR.** A **Link** box and a **followed by** picker of text layers (or “nothing”). The selected text is made safe for a link. The Lolev master uses `https://lolev.beer/beer/{name|slug}`; that derived URL is what gets encoded.
+- **QR destination.** Choose **Fixed URL** for a link that stays the same, or **Generate from field** to combine a **Base URL** with a **Source field**. For example, `https://lolev.beer/beer/` and a Name of `Hazy IPA` give `https://lolev.beer/beer/hazy-ipa`. Click the generated web link to open it. An empty field may supply placeholder text, so check the preview before printing.
 
-In a text, barcode or QR layer's box, **Tab** moves to the next layer down the Layers list that has one of those boxes, selects it and puts the cursor in its box. Hidden layers and images are passed over. A box with a choice list keeps what you typed and closes its list on the way out. A QR's **Link** box tabs to its **followed by** picker first. From the last box Tab moves focus as usual. **Shift+Tab** still reaches the text toolbar ([Editing](/docs/editing)).
+In a text, barcode or QR layer's box, **Tab** moves to the next layer down the Layers list that has one of those boxes, selects it and puts the cursor in its box. Hidden layers and images are passed over. A box with a choice list keeps what you typed and closes its list on the way out. A QR's **Base URL** box tabs to **Source field** first. From the last box Tab moves focus as usual. **Shift+Tab** still reaches the text toolbar ([Editing](/docs/editing)).
 
 ## Typography (text)
 
@@ -59,7 +59,7 @@ In a text, barcode or QR layer's box, **Tab** moves to the next layer down the L
 - Size in points, and **printed character height** in millimetres (tallest letter or numeral at export size). A warning names any character the layer's font cannot print; export refuses those until they are replaced or the font changes. To keep the text, import a font that has the characters
 - Align: left, centre, right, justify. A last or only justified line falls back to left
 - Wrap width. Blank means no wrap
-- Line spacing and heading scale
+- Line spacing. **Heading scale** appears when a line is marked as a heading, a scale is already set or multiple text layers are selected.
 - Letter spacing (tracking)
 - **Uppercase.** Display only. Stored text keeps its typed case so `{name|slug}` still reads the original
 

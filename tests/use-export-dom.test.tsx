@@ -100,6 +100,55 @@ async function finish(run: () => Promise<void>) {
 const printPdf = () => finish(() => api.buildFull());
 const pdfPair = () => finish(() => api.buildFull({}, "pair"));
 
+it("Illustrator: a failed build names the intended file without opening a dialog, and cancel is silent", async () => {
+  mount(<Probe />);
+  failBuild = true;
+  await finish(() => api.exportAi({ labelPath: "/work/Été IPA.label" }));
+  expect(names()).toEqual([]);
+  expect(toastTitle()).toBe("Couldn't save Été IPA.ai");
+  expect(text()).toContain("No art");
+  expect(api.exporting).toBeNull();
+  expect(exportsRunning()).toBe(0);
+
+  failBuild = false;
+  save.next = [async () => null];
+  await finish(() => api.exportAi());
+  settleDismissal();
+  expect(names()).toEqual(["Lupula.ai"]);
+  expect(toastCount()).toBe(0);
+  expect(api.exporting).toBeNull();
+  await printPdf();
+  expect(toastTitle()).toBe("Saved Lupula.pdf");
+});
+
+it("Illustrator: holds one job through the write and does not seed a replacement label's destination", async () => {
+  let resolve!: (result: Saved) => void;
+  save.next = [() => new Promise<Saved>((done) => { resolve = done; })];
+  mount(<Probe />);
+  let first!: Promise<void>;
+  await act(async () => {
+    first = api.exportAi();
+    await api.exportAi({ ask: true });
+    await api.buildFull();
+    await api.exportPsd();
+    await untilRequests(1);
+  });
+  expect(api.exporting).toBe("ai");
+  expect(exportsRunning()).toBe(1);
+  expect(builds).toEqual(["before"]);
+  expect(toastTitle()).toBeUndefined();
+  act(() => api.forgetExportPaths());
+  mount(<Probe tag="replacement" />);
+  const path = "/old/Other.ai";
+  await finish(async () => { resolve({ name: path, target: { path }, bytes: new Uint8Array() }); await first; });
+  expect(api.exporting).toBeNull();
+  expect(exportsRunning()).toBe(0);
+  expect(toastCount()).toBe(0);
+  await finish(() => api.exportAi());
+  expect(save.requests[1]).toEqual({ name: "Lupula.ai", target: undefined });
+  expect(toastTitle()).toBe("Saved Lupula.ai");
+});
+
 /** Resolve once the save dialog has been asked for `count` files in all. A real
  *  macrotask wait: unlike vi.waitFor it never moves the faked clock. */
 async function untilRequests(count: number) {
@@ -327,6 +376,7 @@ it("the next export replaces the earlier toast, and leaves another source's alon
 
 it.each([
   ["one-file", () => api.buildFull()],
+  ["Illustrator", () => api.exportAi()],
   ["pair", () => api.buildFull({}, "pair")],
 ])("an edit during the %s export withholds the success toast (#400)", async (_kind, start) => {
   let release!: () => void;
@@ -445,7 +495,7 @@ it("an export asked for while another is building does nothing, and one file is 
   let first!: Promise<void>;
   await act(async () => { first = api.buildFull(); });
   await untilRequests(1);
-  await act(async () => { await api.buildFull(); await api.exportPsd(); await api.exportPdfPlate("art"); });
+  await act(async () => { await api.buildFull(); await api.exportPsd(); await api.exportAi(); await api.exportPdfPlate("art"); });
   expect(names()).toEqual(["Lupula.pdf"]);
   expect(api.exporting).toBe("pdf");
   await finish(async () => { release({ name: "Lupula.pdf", bytes: new Uint8Array() }); await first; });

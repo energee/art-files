@@ -33,6 +33,8 @@ export interface LayerRow {
    *  value is not one, since a reset keeps content; nor is a label-only
    *  layer, whose override is its only definition (isLabelOnly). */
   overridden?: boolean;
+  /** Label-only layers reorder within the label's own stack. */
+  labelOnly?: boolean;
 }
 
 export function variantChips(master: Master, label: LabelFile): VariantChip[] {
@@ -67,10 +69,11 @@ export function layerRows(master: Master, label: LabelFile): {
     const v = touching ?? adder(layer.id);
     const variantOverridden = touching && masterIds.has(layer.id)
       ? chips.get(touching.id) : undefined;
-    const overridden = !!label.overrides?.[layer.id] && !isLabelOnly(master, label, layer.id);
+    const override = label.overrides?.[layer.id];
     return {
       layer, ...(v ? { variant: chips.get(v.id) } : {}),
-      ...(variantOverridden ? { variantOverridden } : {}), ...(overridden ? { overridden } : {}),
+      ...(variantOverridden ? { variantOverridden } : {}),
+      ...(override && (isLabelOnly(master, label, layer.id) ? { labelOnly: true } : { overridden: true })),
     };
   });
   // Layers only an OFF variant would add, raw from its diff — but carrying

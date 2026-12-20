@@ -1657,6 +1657,133 @@ no status, no attempts, no delta.
 - evidence: energee/edit-label-text-in — 206 tests across 16 suites, scoped ESLint, production build and release metadata against origin/main passed. Orca production preview with default_cmyk.icc showed magenta over saturated green and blue, unchanged mid-grey with proof off, proofed mid-grey with both toggles on and unchanged mask pixels. Switching warnings off restored proof-only colours; disabling both restored original pixels.
 - release: binary-impacting; queued preview gamut warning under Unreleased, no version bump.
 
+## 2026-12-17 rendered-front-fill
+- finding: [UX/low] src/three/canScene.ts:288 — rear fill missed the flat label, leaving metallic details dark.
+- status: done
+- attempts: 1/3
+- delta: aim the Rendered fill from the front and below, retaining the can and pack lighting.
+- evidence: feat/label-gamut-preview — 35 scene and CanView tests passed, production build passed, Orca showed brighter foil at 0% and 15% curve. Release check passed against merge base de0ff62; origin/main is already at 0.1.126, ahead of this branch's 0.1.125.
+- release: binary-impacting; queued Rendered lighting under Unreleased, no version bump.
+
+## 2026-12-17 rendered-foil-rim
+- finding: [UX/low] src/three/canScene.ts:450 — frontal light revealed a bright transition around the gold artwork.
+- status: done
+- attempts: 1/3
+- delta: selected the middle sample, 35% of the configured blur and no bump in Rendered only. Restore the wrapped finish when switching back.
+- evidence: feat/label-gamut-preview — 35 scene and CanView tests, production build and release check against de0ff62 passed. Inspected the Lolev logo in Orca at 250% zoom, 0% curve.
+- release: binary-impacting; expanded the Unreleased lighting note, no version bump.
+
+## 2026-12-17 rendered-foil-shine
+- finding: [UX/low] src/three/canScene.ts:131 — flat foil lacked moving highlights under the frontal fill.
+- status: done
+- attempts: 1/3
+- delta: reflect angled studio strips on metallic areas in Rendered only.
+- evidence: feat/label-gamut-preview — 35 scene and CanView tests, production build and release check against de0ff62 passed. Orca at 0% curve showed the highlight move from the crest to the wordmark on tilt with no console errors.
+- release: binary-impacting; updated the Unreleased Rendered note, no version bump.
+
+## 2026-12-17 wrapped-foil-shine
+- finding: [UX/low] src/three/canScene.ts:152 — wrapped foil lacked the moving studio highlights in Rendered.
+- status: done
+- attempts: 1/3
+- delta: added a tall, soft reflection for the curved metallic areas of single cans and four-packs.
+- evidence: feat/label-gamut-preview — 35 scene and CanView tests, production build and release check against de0ff62 passed. Compared Orca screenshots at 0° and 35° Lighting and inspected the four-pack.
+- release: binary-impacting; expanded the Unreleased lighting note to cover both can previews, no version bump.
+
+## 2026-12-17 adaptive-recovery-dialog
+- finding: [UX/low] src/TabsShell.tsx:831 — the startup recovery banner was easy to miss and offered immediate deletion.
+- status: done
+- attempts: 1/3
+- delta: centered filename prompt for one document, dated list for several, focused Restore, Later and confirmed discard.
+- evidence: feat/label-gamut-preview — 55 recovery and i18n tests, scoped ESLint, production build and release check against de0ff62 passed. In an isolated Orca origin, created two documents through the editor and verified both dialogs, Enter to restore one and both, Escape from confirmation and recovery, Later across reload, and confirmed Discard All followed by a clean restart.
+- release: binary-impacting; queued adaptive document recovery under Unreleased, no version bump.
+
+## 2026-12-17 minimal-recovery-dialog
+- finding: [UX/low] src/components/RecoveryDialog.tsx:35 — icons, extra explanatory text and competing colours distracted from Restore.
+- status: done
+- attempts: 1/3
+- delta: one monochrome prompt with local recovery times, one line for a single file and separate rows for multiple files. Only confirmed discard uses red.
+- evidence: feat/label-gamut-preview — 24 recovery dialog and i18n tests including midnight rollover, scoped ESLint, production build and release check against de0ff62 passed. Inspected both layouts in Orca using real unsaved labels and exercised Enter and discard confirmation.
+- release: binary-impacting; updated the Unreleased document recovery note, no version bump.
+
+## 2026-12-17 metallic-stack-icon
+- finding: [UX/low] src/components/icons.tsx:26 — the metallic mask row and plate toggles used different glyphs.
+- status: done
+- attempts: 1/3
+- delta: use the supplied A: Stack drawing for the mask, metallic fill and stroke toggles and white ink underlay.
+- evidence: feat/label-gamut-preview — 244 icon, layer list, inspector and text editor tests passed, along with production build and release check against de0ff62. Inspected the sidebar, floating toolbar and colour popovers in Orca.
+- release: binary-impacting; updated Unreleased printing icons note, no version bump.
+
+## 2026-12-17 metallic-toolbar-size
+- finding: [UX/low] src/components/MetallicToggle.tsx:29 — the small boxed plate icon looked unlike the adjacent toolbar controls.
+- status: done
+- attempts: 1/3
+- delta: 18px plate glyphs with standard icon targets; metallic state uses opacity rather than a persistent gray box.
+- evidence: feat/label-gamut-preview — 164 targeted tests, production build and release check against de0ff62 passed. Orca showed the pressed metallic toggle with a transparent background, no shadow and the same 30px target as Position.
+- release: binary-impacting; updated Unreleased icon note, no version bump.
+
+## 2026-12-17 independent-print-masks
+- finding: [UX/medium] src/App.tsx:741 — the only mask file covered the whole label; local White Ink adjustments required editing it externally.
+- status: done
+- attempts: 1/3
+- delta: Add layer → Mask places independent alpha shapes on the White Ink plate. Supports inversion, knockout or white ink, duplication, reordering and embedded assets alongside the original full-page mask.
+- evidence: feat/label-gamut-preview — 776 tests across 31 targeted files, production build, scoped ESLint and release check against de0ff62 passed. Orca verified SVG, WebP and PNG imports, duplicate replacement, renaming, sizing, visibility, effect and inversion, and matching metallic shapes in Mask, Rendered and Can.
+- release: binary-impacting; queued under Unreleased, no version bump.
+
+## 2026-12-17 sidebar-duplicate
+- finding: [UX/low] src/components/LayerList.tsx:427 — the row menu lacked Duplicate.
+- status: done
+- attempts: 1/3
+- delta: Duplicate selects an independent copy of a single non-page layer and retains dynamic code references.
+- evidence: feat/label-gamut-preview — 326 targeted tests, typecheck, scoped ESLint and release check against de0ff62 passed. Orca verified right-clicking Name and a loaded mask, copy selection and undo.
+- release: binary-impacting; queued under Unreleased, no version bump.
+
+## 2026-12-17 duplicate-shortcut
+- finding: [UX/low] src/App.tsx:2426 — duplicating a layer required a menu or inspector action.
+- status: done
+- attempts: 1/3
+- delta: ⌘D / Ctrl+D duplicates a single selected non-page layer through the Layer menu and palette command.
+- evidence: feat/label-gamut-preview — 233 targeted tests, typecheck, scoped ESLint and release check against de0ff62 passed. Orca verified ⌘D selected Name copy, the row menu displayed ⌘D, and ⌘Z restored the original list.
+- release: binary-impacting; updated the Unreleased duplication note, no version bump.
+
+## 2026-12-17 layer-shortcuts
+- finding: [UX/low] src/App.tsx — rename, visibility and locking required pointer or menu interaction.
+- status: done
+- attempts: 1/3
+- delta: Added keyboard commands and live menu hints for rename, hide/show and lock/unlock.
+- evidence: feat/label-gamut-preview — 255 targeted tests, typecheck, scoped ESLint and release check against de0ff62 passed. Orca renamed Name to Brand, hid and locked it, showed Show and Unlock with their shortcuts, then reversed both toggles.
+- release: binary-impacting; queued under Unreleased, no version bump.
+
+## 2026-12-17 compact-inspector-fields
+- finding: [UX/low] src/components/LayerInspectorSections.tsx — full-width settings and stacked position actions obscured the label.
+- status: done
+- attempts: 2/3
+- delta: Paired text and image settings, moved coordinates inline and grouped Position actions, keeping touch fields stacked.
+- evidence: feat/label-gamut-preview — 501 tests across 20 files, typecheck, scoped ESLint and release check against de0ff62 passed. Orca measured the Name inspector including toolbar at 269→221 px for properties and 185→122 px for Position. Changed and reset wrap width and line spacing.
+- release: binary-impacting; queued under Unreleased, no version bump.
+
+## 2026-12-18 single-line-position
+- finding: [UX/low] src/components/LayerInspectorSections.tsx — Position used two rows and plain text showed unused heading scale.
+- status: done
+- attempts: 1/3
+- delta: Put desktop coordinates and labeled icon actions on one line where space permits. Paired letter spacing with uppercase and kept heading scale available for headings, saved values, overrides and multi-selection.
+- evidence: feat/label-gamut-preview — 280 tests across 12 files, typecheck, scoped ESLint and release check against de0ff62 passed. Orca on 5338 showed one Position row, opened Bind and measured the Name inspector including toolbar at 93 px for Position and 201 px for properties.
+- release: binary-impacting; updated Unreleased, no version bump.
+
+## 2026-12-18 on-label-style-suggestions
+- finding: [UX/low] src/components/InPlacePlainField.tsx — Style needed a separate inspector input for suggestions.
+- status: done
+- attempts: 1/3
+- delta: Shared the suggestion list and keyboard handling across the inspector and on-label text editor. The list uses the inline toolbar's placement and session boundaries.
+- evidence: feat/label-gamut-preview — 262 tests across 12 files, typecheck, scoped ESLint and release check against de0ff62 passed. Orca on 5338 verified filtering, arrow/Enter and pointer selection, custom Rye Saison learned and undone in one step, and inspector pickers in Rendered and Can.
+- release: binary-impacting; queued under Unreleased, no version bump.
+
+## 2026-12-18 rank-choice-suggestions
+- finding: [UX/low] src/components/useChoiceList.tsx — frequently chosen suggestions stayed in template order.
+- status: done
+- attempts: 1/3
+- delta: Remember explicit picks per field locally, rank by frequency then recency, retain original order for unpicked options.
+- evidence: feat/label-gamut-preview — 263 tests across 12 files, typecheck, scoped ESLint and release check against de0ff62 passed. Orca verified pointer and keyboard picks, the 2:1 order, a 2:2 recency tie, filtering in Rendered and persisted counts in another tab on an isolated origin.
+- release: binary-impacting; queued under Unreleased, no version bump.
 ## 2026-12-17 Rendered and Can first entry
 
 - finding: [UX/med] src/three/canScene.ts — opening a 3D preview paid for runtime model and lighting conversion, CPU mask readback, and a second artwork program for the hidden reverse.
@@ -1692,6 +1819,14 @@ no status, no attempts, no delta.
 - evidence: Starter WKWebView at 1440 × 960 @2x, direct click to rAF after textured draw, three fresh processes per condition, shared driver cache and site storage. Median Rendered 297 → 284 ms and Can 287 → 269 ms, warm Mask returns 47 → 53 and 52 → 49 ms. No sub-150 ms claim. Art and mask 1800 × 1136 → 2341 × 1477. Final plate hashes matched the previous renderer and across worker and persistent-cache paths. No early asset fetches. Ignored out/preview-27-32.json.
 - verification: 281 tests in 38 suites including PDF/PSD (spinner suite rerun uncached after shared cache ENOENT), TypeScript/Vite, lint, Knip, baked assets and native studio parity passed. Orca and Chromium SwiftShader exercised Rendered, Can, pack and return via Mask. Windows CI result applies to parent only.
 - release: binary-impacting preview changes; Changed under Unreleased, no version bump. Release steward: Main.
+
+## 2026-12-18 preview-stack-integration
+- finding: [integration/high] PR #875 conflicted with the preview pipeline in #863.
+- status: done
+- attempts: 1/3
+- delta: Retained GPU classification, die cuts, idle preparation and progressive previews. Applied view-specific foil lighting, supported independent masks in worker painting, and invalidated cached masks on effect and inversion changes.
+- evidence: feat/label-gamut-preview with perf/preview-plates at 1a15244d — 380 tests across 28 suites, TypeScript, scoped ESLint and release check against origin/perf/preview-plates passed. Orca showed Rendered, Can, four-pack, Mask and warm Rendered with no console entries.
+- release: binary-impacting; combined both branches' Unreleased notes without a version bump.
 ## 2026-12-17 review-color-findings
 - finding: [correctness/high] src/printerGamut.ts:112, src/pdf/cmyk.ts:28, src/components/ColorField.tsx:211, :225 — review of #858/#860: neutral HEX vectors flagged out of gamut; CMYK PDF ignored embedded iCCP/APP2 profiles and APP14 transform 0; a HEX/CMYK switch on a multi-selection wrote the shown layer's colour to every peer and turned strokes on; a typed cmyk(...) dropped focus to <body>.
 - status: done
@@ -1832,3 +1967,89 @@ no status, no attempts, no delta.
 - delta: Integrated perf/preview-idle through 8631134f and kept the combined artwork, foil and local preview cache note under Unreleased.
 - evidence: perf/preview-plates — 244 tests across 23 files, TypeScript, scoped ESLint and release check against origin/perf/preview-idle passed.
 - release: binary-impacting PR; preserved the published 0.1.126 notes and version.
+
+## 2026-12-19 label editing integration
+- finding: [integration/high] #875 conflicted with #863 after the 0.1.126 release and editor fixes.
+- status: done
+- attempts: 1/3
+- delta: Integrated perf/preview-plates through a9b04637. Shared live toolbar placement between Style and rich text, retained IME and guide fixes, and removed unused artwork from mask PDFs while retaining inverted and knockout footprints.
+- evidence: feat/label-gamut-preview — 972 tests across 39 files passed including a rerun of the shortcut suite after updating its lock label. TypeScript, scoped ESLint and release metadata against origin/perf/preview-plates passed. Orca showed the Style suggestions and the Name toolbar after switching layers.
+- release: binary-impacting PR; additions and changes under Unreleased, no version bump.
+
+## 2026-12-19 Style save and close coverage
+- finding: [correctness/med] Five #875 CI cases expected a permanently visible Style input.
+- status: done
+- attempts: 1/3
+- delta: Open Style through Edit in the save and close suites to exercise the inspector fallback with the preview unavailable.
+- evidence: feat/label-gamut-preview on main b01a41d6 — 112 tests across both files, TypeScript, scoped ESLint and release check against origin/main passed.
+- release: test-only correction; no additional release note or bump.
+
+## 2026-12-19 Illustrator keyline review
+- finding: [correctness/high] #769 — default curve precision missed the print tolerance, failed expansions leaked native paths, and a rejected initialization blocked retries.
+- status: done
+- attempts: 1/3
+- delta: Integrated main 5fd7f4bd, retaining the bundled-font proof guard and CanvasKit lock entries. Raised stroke precision, released paths on failure and reset failed initialization.
+- evidence: feat/ai-export-runtime — 35 tests passed across ai-expand, ai-format-proof and tauri-capabilities. Production build, scoped ESLint, npm dependency tree and release metadata against origin/main passed.
+- release: binary-impacting; WebAssembly policy note under Unreleased, no bump. Draft pending exporter integration and Illustrator verification.
+
+## 2026-12-19 release-0.1.127
+- status: prepared
+- delta: Captiva 0.1.127 from main 5fd7f4bd. Synchronized the npm, Cargo and Tauri versions and collected the queued release notes.
+- evidence: release/0.1.127 — 14 release and updater configuration tests passed, plus both release checks (origin/main and --release label-lab-v0.1.126).
+- release: binary-impacting; merging the release PR publishes automatically.
+
+## 2026-12-19 Illustrator outline pass and builder
+- finding: [correctness/high] #769, #597 tasks 3 and 4 — the proof rejected live keylines and embedded unused fonts.
+- status: done
+- attempts: 1/3
+- delta: The proof uses buildAiFile and includes an expanded text keyline. Each visible glyph and barcode bar has its own fill; the print writer retains the page boxes and White Ink without embedding fonts.
+- evidence: feat/ai-export-runtime on main 69a519f3 — 354 tests across 25 files, production build, scoped ESLint and release metadata passed. Collab off/on print, art and mask PDFs matched main byte-for-byte. Regenerated proof: pdffonts listed no fonts; pdfinfo showed 576 by 360 pt trim, 4.56 pt bleed; Ghostscript separated White Ink. Illustrator verification is still open.
+- release: binary-impacting; WebAssembly policy under Unreleased. No menu change or version bump.
+## 2026-12-19 versioned updater URLs
+- finding: [correctness/high] Pending offers could point at downloads removed by the next Pages deployment. The 0.1.126 Apple Silicon Pages URL returned 404 after 0.1.127 went live.
+- status: fixed on fix/versioned-updater-urls
+- delta: Keep latest.json on Pages, but link downloads to the exact GitHub release that supplied the signatures.
+- evidence: fix/versioned-updater-urls on 69a519f3 — generated feeds for 0.1.126 and 0.1.127 matched all eight published archive URLs, SHA-256 digests and signature files. 22 targeted tests and the release check against origin/main passed.
+- release: feed generation only; no binary or version change. Already cached offers require a fresh check.
+
+## 2026-12-19 QR destination editor
+- finding: [UX/med] QR link editing did not distinguish fixed destinations from generated links or explain placeholder values.
+- status: done
+- attempts: 1/3
+- delta: Added explicit modes, base and source controls, empty-field feedback and a clickable resolved preview. Only web URLs can open externally. No change to QR encoding or existing templates.
+- evidence: fix/qr-destination-editor on eebef38f — 271 tests in nine files, TypeScript, scoped ESLint, offline locked Cargo check and release metadata against origin/main passed. Orca verified a new QR, mode switch, path joining and keyboard source selection. Native external browser launch not exercised.
+- verification: fix/qr-destination-editor stacked on #879 at 7b26d5f0 — 323 tests across 16 files, TypeScript, scoped ESLint and release metadata against origin/fix/refresh-expired-update passed.
+- review: fix/qr-destination-editor after 4e918206 — preserved literal path separators, removed the URL.canParse dependency and named encoded placeholders. 107 tests across six files, TypeScript and scoped ESLint passed. Orca confirmed `beer-style` and the placeholder notice. Older WebKit simulated by removing URL.canParse in the DOM test.
+- release: binary-impacting; Changed under Unreleased, no version bump.
+## 2026-12-19 in-app updater recovery
+- finding: [correctness/med] DesktopUpdater kept missing download URLs for retries and hid pending actions among preview controls.
+- status: done
+- attempts: 1/3
+- delta: Drop expired offers on download HTTP 404/410. Retry and manual checks revalidate the feed, show the replacement version and wait for confirmation. Moved update actions and progress to the top right.
+- evidence: fix/refresh-expired-update — 103 tests in nine files, TypeScript, scoped ESLint and release check against origin/main passed. Orca with simulated Tauri IPC showed the header at 1024px and exercised 404 → Try again → new offer → Install → Restart to finish. No native installer run.
+- release: binary-impacting; Changed and Fixed under Unreleased, no version bump.
+
+## 2026-12-19 Illustrator builder parity and inventory (#597, #769)
+- finding: [correctness/high] Expanded keylines closed the Lolev wordmark's o counter and left small gaps near the warning's i-dots.
+- status: fixed on feat/ai-export-runtime; Illustrator and physical scan gates open
+- delta: Preserve even-odd keylines, bridge folded interiors, and compare builder output with print on RGB, process plates and White Ink. Added raster PPI and decoded sample checks, shipped and synthetic fixtures, and a code matrix.
+- evidence: feat/ai-export-runtime on 379eb6d4 — 192 tests across 17 files, production build, scoped ESLint, Knip and release metadata passed. All 168 backed linear and dots QR combinations decoded. Extra halo-only controls: 16 of 36 unreadable on both outputs (all linear symbols on dark, UPC-A on texture). No Illustrator resave verified.
+- release: binary-impacting; existing Illustrator preparation note under Unreleased, no version bump or app command.
+## 2026-12-19 release-0.1.128
+- status: done
+- delta: Captiva 0.1.128 from main a8bbb639, including the updater and QR destination editor.
+- evidence: fix/qr-destination-editor at 21f99cc9 — 10 QR and semantic colour tests, scoped ESLint, Orca preview and PR checks passed after correcting the slug contrast. release/0.1.128 — 14 release and updater configuration tests passed, plus release checks against origin/main and --release label-lab-v0.1.127.
+- release: 0.1.128 patch release requested; synchronized npm, Cargo and Tauri versions and dated the queued notes.
+
+## 2026-12-19 Illustrator export in the editor (#597, #769)
+- status: tasks 10–15 done on feat/ai-export-runtime; draft pending Illustrator acceptance
+- delta: Added Export Illustrator and As in both export modes and all five languages. Kept the selected path private to the label and tab, including late writes. Missing glyphs and invalid codes offer Show layer. No new filesystem grants.
+- evidence: feat/ai-export-runtime — 512 tests across 28 files, TypeScript, scoped ESLint, Knip, production and docs builds, and release metadata against origin/main passed. Checked the menu and filtered palette. Chrome downloaded label.ai through the production worker: 576 × 360 pt trim, no fonts, White Ink Separation with OP/op true and OPM 1. Dialog tests used mocked Tauri APIs; no packaged desktop or Illustrator acceptance claimed.
+- release: binary-impacting; Illustrator commands under Unreleased → Added, no version bump. Hold release for Illustrator verification.
+
+## 2026-12-20 Packaged Illustrator export smoke (#597, #769)
+- finding: [correctness/high] The macOS webview announced worker readiness twice while loading CanvasKit. The second post reused a detached mask buffer and the export failed before Save.
+- status: fixed on feat/ai-export-runtime; Illustrator certification still blocks release, not code review
+- delta: Send each full-resolution export job once, including after a repeated worker readiness message. Regress with a real transferred mask and compare with direct builder output.
+- evidence: feat/ai-export-runtime — 95 tests in seven export suites, TypeScript, full lint, Knip, production build, release metadata and ad hoc signed macOS package passed. macOS 27.2.1 arm64, isolated bundle ID: opened Été IPA.label with texture and mask, saved through File → Export, cancelled As, then rewrote the same .ai without another dialog. Identical bytes, 576 × 360 pt trim, no fonts, overprint on, 320 × 200 RGB texture and all 64,000 White Ink tint samples verified. Not an Adobe round-trip or printer proof.
+- release: binary-impacting; macOS mask export fix under Unreleased, no version bump.

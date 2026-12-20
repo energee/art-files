@@ -272,13 +272,15 @@ it("rebuilds the native export menu when the two-file setting swaps the export c
   };
   try {
     await render(false);
-    for (const id of ["export-pdf", "export-psd"]) expect(native.items.has(id)).toBe(true);
+    for (const id of ["export-pdf", "export-psd", "export-ai", "export-ai-as"]) expect(native.items.has(id)).toBe(true);
     for (const id of ["export-both", "export-art", "export-mask", "export-psds"]) expect(native.items.has(id)).toBe(false);
     await render(true);
-    for (const id of ["export-both", "export-art", "export-mask", "export-psds"]) expect(native.items.has(id)).toBe(true);
+    for (const id of ["export-both", "export-art", "export-mask", "export-psds", "export-ai", "export-ai-as"]) expect(native.items.has(id)).toBe(true);
     for (const id of ["export-pdf", "export-psd"]) expect(native.items.has(id)).toBe(false);
     native.items.get("export-mask")!.action!();
-    expect(ran).toEqual(["export-mask"]);
+    native.items.get("export-ai")!.action!();
+    native.items.get("export-ai-as")!.action!();
+    expect(ran).toEqual(["export-mask", "export-ai", "export-ai-as"]);
     await render(false);
     expect(native.items.has("export-both")).toBe(false);
     expect(native.items.has("export-pdf")).toBe(true);

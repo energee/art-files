@@ -25,6 +25,23 @@ it("omits the mask only for a flood with no visible knockouts", () => {
   expect(mask({ ...paths, layer: "metallic" })).not.toBeNull();
 });
 
+it("creates foil for a standalone knockout and invalidates cached plates on inversion and effect edits", () => {
+  const item = { kind: "image", id: "spot", asset: "stamp", x: 0, y: 0, w: 10, h: 10,
+    printMask: { effect: "metallic", invert: false } } as const;
+  const assets = { images: { stamp: {} as ImageBitmap } };
+  expect(mask(item)).toBeNull();
+  const first = buildLabelTextures([item], assets, "serif", null);
+  expect(first.mask).not.toBeNull();
+  const inverted = { ...item, printMask: { ...item.printMask, invert: true } };
+  const next = buildLabelTextures([inverted], assets, "serif", first);
+  expect(next.mask).not.toBe(first.mask);
+  const white = { ...item, printMask: { effect: "white", invert: true } } as const;
+  expect(buildLabelTextures([white], assets, "serif", next).mask).toBeNull();
+  const foil = { ...paths, layer: "metallic" } as const;
+  const mixed = buildLabelTextures([foil, inverted], assets, "serif", null);
+  expect(buildLabelTextures([foil, white], assets, "serif", mixed).mask).not.toBe(mixed.mask);
+});
+
 it("refines both small opening plates and never reuses a draft mask on edits", () => {
   const plan = [{ ...paths, layer: "metallic" as const }];
   const full = buildLabelTextures(plan, {}, "serif", null);

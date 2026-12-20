@@ -1,5 +1,5 @@
-// recovery-dialog-dom.test.tsx — the shell's boot-time "Recover unsaved
-// work?" dialog (#394): Restore queues each snapshot as an open carrying its
+// recovery-dialog-dom.test.tsx — the shell's boot-time dialog (#394):
+// Restore queues each snapshot as an open carrying its
 // key (the editor drops it once the open lands), Discard drops them, and
 // Escape only hides the dialog — the snapshots stay for the next launch.
 // @vitest-environment happy-dom
@@ -60,27 +60,23 @@ afterEach(async () => {
 });
 
 import { dialogOpen } from "../src/keys";
-const dialog = () => Array.from(document.querySelectorAll('[role="dialog"]'))
-  .find((d) => d.textContent?.includes("Recover unsaved work?")) ?? null;
+const dialog = () => Array.from(document.querySelectorAll('[role="dialog"]')).at(-1) ?? null;
 const press = async (label: string) => {
   const button = Array.from(dialog()!.querySelectorAll("button")).find((b) => (b.getAttribute("aria-label") ?? b.textContent) === label)!;
   await act(async () => { button.click(); });
 };
 
-it("offers Discard as an icon button that keeps its name, and Restore as a word", () => {
-  const [discard, restore] = Array.from(dialog()!.querySelectorAll("button"));
-  expect(discard.getAttribute("aria-label")).toBe("Discard");
-  expect(discard.getAttribute("title")).toBe("Discard");
-  expect(discard.querySelector("svg")).not.toBeNull();
-  expect(discard.textContent).toBe("");
-  expect(restore.textContent).toBe("Restore");
-  expect(restore.querySelector("svg")).toBeNull();
+it("blocks editor shortcuts while offering a single file without a list", () => {
+  expect(dialogOpen()).toBe(true);
+  expect(dialog()!.textContent).toContain("Restore unsaved changes?");
+  expect(dialog()!.querySelector("ul")).toBeNull();
 });
 
-it("is a plain bar: nothing dims and the label's shortcuts keep working", () => {
-  expect(dialog()!.getAttribute("data-bar")).toBe("plain");
-  expect(document.querySelector('[data-slot="dialog-overlay"]')).toBeNull();
-  expect(dialogOpen()).toBe(false);
+it("Later keeps the snapshot for the next launch", async () => {
+  await press("Later");
+  expect(dialog()).toBeNull();
+  expect(mocks.dropped).toEqual([]);
+  expect(mocks.opened).toEqual([]);
 });
 
 it("Restore opens each snapshot with its key and leaves the drop to the editor", async () => {
@@ -91,7 +87,10 @@ it("Restore opens each snapshot with its key and leaves the drop to the editor",
   expect(mocks.dropped).not.toContain("old:1");
 });
 
-it("Discard drops the snapshots", async () => {
+it("Discard only drops snapshots after confirmation", async () => {
+  await press("Discard");
+  expect(dialog()!.textContent).toContain("Discard unsaved changes?");
+  expect(mocks.dropped).toEqual([]);
   await press("Discard");
   expect(mocks.dropped).toContain("old:1");
   expect(mocks.opened).toHaveLength(0);
@@ -154,12 +153,22 @@ it("on desktop, opening the file a restore is rebinding focuses that tab", async
 
 it("on desktop, two snapshots of one file rebind only the first", async () => {
   await act(async () => { root.unmount(); });
-  mocks.snaps = [ALPHA, { ...ALPHA, key: "old:2" }];
+  const today = new Date(2026, 11, 17, 0, 5);
+  const yesterday = new Date(2026, 11, 16, 23, 55);
+  mocks.snaps = [{ ...ALPHA, savedAt: +yesterday }, { ...ALPHA, key: "old:2", savedAt: +today }];
   root = createRoot(container);
-  await act(async () => { root.render(createElement(TabsShell)); });
+  vi.useFakeTimers({ toFake: ["Date"], now: today });
+  try {
+    await act(async () => { root.render(createElement(TabsShell)); });
+    const times = dialog()!.querySelectorAll("li time");
+    expect(times[0].textContent).toMatch(/^Yesterday, /);
+    expect(times[1].textContent).toMatch(/^Today, /);
+  } finally {
+    vi.useRealTimers();
+  }
   mocks.tauri = true; // after mount, like the tests above: the shell's window wiring stays off
   mocks.mtime = 4;
-  await press("Restore");
+  await press("Restore All");
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   // The mock editor records every render, so key the opens by snapshot.
   const rebind = new Map((mocks.opened as { recovered: string; recoveredPath: { rebind: boolean } }[])
