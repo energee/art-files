@@ -12,6 +12,7 @@ that section to the new version (see .agents/release-steward.md).
 ### Fixed
 - **File → Open Recent** now shows enough of each folder path to tell apart labels with the same filename, including labels in matching parent folders.
 - Fixed a macOS export failure that stopped Illustrator files with an uploaded white-ink mask from reaching the Save dialog.
+- The empty Layers list now uses the selected language.
 
 ### Security
 - Captiva now allows WebAssembly compilation for Illustrator keyline export. JavaScript evaluation from text and remote scripts remain blocked.

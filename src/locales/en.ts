@@ -134,6 +134,7 @@ const en = {
   "File": "File",
   "Edit": "Edit",
   "Layer": "Layer",
+  "No layers.": "No layers.",
   "View": "View",
   "Redo": "Redo",
   "Settings…": "Settings…",

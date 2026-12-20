@@ -135,6 +135,7 @@ const fr: Record<keyof typeof en, string> = {
   "File": "Fichier",
   "Edit": "Édition",
   "Layer": "Calque",
+  "No layers.": "Aucun calque.",
   "View": "Affichage",
   "Redo": "Rétablir",
   "Settings…": "Réglages…",
