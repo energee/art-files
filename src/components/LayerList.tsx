@@ -659,7 +659,7 @@ function LayerListView(props: LayerListProps): React.JSX.Element {
             />
           ))}
         </SidebarMenu>
-        {shown.length === 0 && <p className="px-2 py-2 text-[11px] text-sidebar-foreground/50">No layers.</p>}
+        {shown.length === 0 && <p className="px-2 py-2 text-[11px] text-sidebar-foreground/50">{t("No layers.")}</p>}
       </SidebarGroupContent>
     </SidebarGroup>
   );
