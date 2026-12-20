@@ -2048,11 +2048,28 @@ no status, no attempts, no delta.
 - evidence: fix/qr-destination-editor at 21f99cc9 — 10 QR and semantic colour tests, scoped ESLint, Orca preview and PR checks passed after correcting the slug contrast. release/0.1.128 — 14 release and updater configuration tests passed, plus release checks against origin/main and --release label-lab-v0.1.127.
 - release: 0.1.128 patch release requested; synchronized npm, Cargo and Tauri versions and dated the queued notes.
 
+## 2026-12-20 Headless QR capacity validation (#849)
+- finding: [fail-fast/med] scripts/generate-lib.ts — --check accepted QR payloads that the print encoder rejected during generation.
+- status: fixed on fix/queue-849
+- attempts: 1/3
+- delta: Validate resolved QR payloads with the print encoder and resolved style, rotation and error correction during preflight. Report the layer and encoded byte count without writing output. Cover UTF-8, reference expansion, disabled and empty layers, --set replacement and batch error collection.
+- evidence: fix/queue-849 — npm test -- tests/generate.test.ts tests/generate-cli.test.ts tests/qr-options.test.ts passed 99 tests across three files. Spawned CLI cases using the actual Lolev master and a values job confirmed that 1,300 ASCII bytes fail both --check and generation at H, while both succeed at L; --check and failures create no output directory.
+- release: non-binary CLI validation and tests only; no Unreleased entry or version bump.
+
 ## 2026-12-19 Illustrator export in the editor (#597, #769)
 - status: tasks 10–15 done on feat/ai-export-runtime; draft pending Illustrator acceptance
 - delta: Added Export Illustrator and As in both export modes and all five languages. Kept the selected path private to the label and tab, including late writes. Missing glyphs and invalid codes offer Show layer. No new filesystem grants.
 - evidence: feat/ai-export-runtime — 512 tests across 28 files, TypeScript, scoped ESLint, Knip, production and docs builds, and release metadata against origin/main passed. Checked the menu and filtered palette. Chrome downloaded label.ai through the production worker: 576 × 360 pt trim, no fonts, White Ink Separation with OP/op true and OPM 1. Dialog tests used mocked Tauri APIs; no packaged desktop or Illustrator acceptance claimed.
 - release: binary-impacting; Illustrator commands under Unreleased → Added, no version bump. Hold release for Illustrator verification.
+
+## 2026-12-20 Open Recent path disambiguation (#847)
+- finding: [correctness/low] Matching filenames under matching parent folders produced indistinguishable Open Recent rows.
+- status: done
+- attempts: 1/3
+- delta: Expand each matching filename's folder suffix only as far as needed, retaining filesystem roots, Windows drives and UNC server/share distinctions. Preserve literal backslashes in POSIX filenames and folders. Native menu rebuilds retain the original open paths and escape ampersands in the titles.
+- evidence: fix/queue-847 — 34 focused tests passed across recent, appmenu-recent-dom and tabs-open-recent-dom; scoped ESLint passed for the implementation and changed suites.
+- verification: POSIX, Windows drive and UNC path fixtures exercised pure titles and the mocked Tauri menu rebuild/open flow. No packaged macOS, Windows or Linux native menu run; build and release checks remain with the release steward.
+- release: binary-impacting; Fixed bullet under Unreleased, no version bump.
 
 ## 2026-12-20 Packaged Illustrator export smoke (#597, #769)
 - finding: [correctness/high] The macOS webview announced worker readiness twice while loading CanvasKit. The second post reused a detached mask buffer and the export failed before Save.
@@ -2060,3 +2077,10 @@ no status, no attempts, no delta.
 - delta: Send each full-resolution export job once, including after a repeated worker readiness message. Regress with a real transferred mask and compare with direct builder output.
 - evidence: feat/ai-export-runtime — 95 tests in seven export suites, TypeScript, full lint, Knip, production build, release metadata and ad hoc signed macOS package passed. macOS 27.2.1 arm64, isolated bundle ID: opened Été IPA.label with texture and mask, saved through File → Export, cancelled As, then rewrote the same .ai without another dialog. Identical bytes, 576 × 360 pt trim, no fonts, overprint on, 320 × 200 RGB texture and all 64,000 White Ink tint samples verified. Not an Adobe round-trip or printer proof.
 - release: binary-impacting; macOS mask export fix under Unreleased, no version bump.
+
+## 2026-12-20 Empty Layers translation (#848)
+- finding: [correctness/low] The empty list always displayed English.
+- status: done
+- delta: The message follows the active language, including changes with an empty document open.
+- evidence: fix/queue-848 — 107 tests across LayerList, i18n and typing rerender suites and production build passed. Opened an empty master in the French browser UI and saw “Aucun calque.”
+- release: binary-impacting; queued under Unreleased → Fixed, no version bump.

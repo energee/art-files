@@ -25,6 +25,7 @@ import type { PlanAssets } from "../src/plan";
 import { planLayers } from "../src/planLayers";
 import { buildArtPdf, buildMaskPdf, buildPrintPdf, pdfMeasureFace, type Assets, type CollabImage } from "../src/pdf/build";
 import { buildPsd, type PsdAssets, type Rgba } from "../src/psd/build";
+import { qrShapes } from "../src/qr";
 import { createMissingGlyphCheck, describeCodepoints } from "../src/textheight";
 import type { Style } from "../src/types";
 
@@ -809,10 +810,15 @@ async function runGenerateJob(io: GenerateIo, args: GenerateArgs): Promise<numbe
     if (Object.keys(resolved.errors).length) errors.push(errorText(resolved.errors));
     // Without --check, buildLabel reports these warnings as it builds.
     if (args.check) for (const w of resolved.warnings) warn(w);
-    // A character the font lacks would print as an empty box; the build
-    // refuses it, so name the layer now rather than mid-batch. So is a font
-    // neither the master nor the label carries.
+    // Reject unencodable QR values, missing glyphs and unavailable fonts
+    // before building, naming the layer rather than failing mid-batch.
     for (const l of resolved.layers) {
+      if (l.kind === "qr") {
+        // Use the print encoder and resolved options, including UTF-8 capacity.
+        try { qrShapes(l.value, { style: l.qrStyle, ecLevel: l.ecLevel, rotation: l.rotation }); }
+        catch (e) { errors.push(`${l.id}: ${e instanceof Error ? e.message : e}`); }
+        continue;
+      }
       if (l.kind !== "text") continue;
       const family = l.fontFamily ?? master.fontFamily ?? "poppins";
       let missing: number[];
