@@ -2061,3 +2061,10 @@ no status, no attempts, no delta.
 - delta: Send each full-resolution export job once, including after a repeated worker readiness message. Regress with a real transferred mask and compare with direct builder output.
 - evidence: feat/ai-export-runtime — 95 tests in seven export suites, TypeScript, full lint, Knip, production build, release metadata and ad hoc signed macOS package passed. macOS 27.2.1 arm64, isolated bundle ID: opened Été IPA.label with texture and mask, saved through File → Export, cancelled As, then rewrote the same .ai without another dialog. Identical bytes, 576 × 360 pt trim, no fonts, overprint on, 320 × 200 RGB texture and all 64,000 White Ink tint samples verified. Not an Adobe round-trip or printer proof.
 - release: binary-impacting; macOS mask export fix under Unreleased, no version bump.
+
+## 2026-12-20 Empty Layers translation (#848)
+- finding: [correctness/low] The empty list always displayed English.
+- status: done
+- delta: The message follows the active language, including changes with an empty document open.
+- evidence: fix/queue-848 — 107 tests across LayerList, i18n and typing rerender suites and production build passed. Opened an empty master in the French browser UI and saw “Aucun calque.”
+- release: binary-impacting; queued under Unreleased → Fixed, no version bump.
