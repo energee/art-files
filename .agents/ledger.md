@@ -2084,3 +2084,8 @@ no status, no attempts, no delta.
 - delta: The message follows the active language, including changes with an empty document open.
 - evidence: fix/queue-848 — 107 tests across LayerList, i18n and typing rerender suites and production build passed. Opened an empty master in the French browser UI and saw “Aucun calque.”
 - release: binary-impacting; queued under Unreleased → Fixed, no version bump.
+
+## 2026-12-20 release-0.1.129
+- status: draft on release/captiva-0.1.129; publication blocked by #769 Illustrator acceptance
+- delta: Synchronized the patch version and collected the Illustrator, guide, Open Recent, empty Layers and QR preflight changes.
+- evidence: release/captiva-0.1.129 — 11 release tests, production build, release notes extraction and Cargo metadata passed. No Illustrator round-trip certification or publication.
