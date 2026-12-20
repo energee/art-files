@@ -1,5 +1,5 @@
 import { isMacOS } from "@/keys";
-// AppMenu.tsx — one File/Edit/Layer/View menu layout, rendered as shadcn chrome in
+// AppMenu.tsx — one File/Edit/Layer/View/Help menu layout, rendered as shadcn chrome in
 // the browser and installed as the native application menu under Tauri. The
 // desktop menu also carries File → Open Recent, rebuilt from src/recent.ts.
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -166,6 +166,11 @@ export const APP_MENUS: SubmenuEntry[] = [
       // Ours rather than the row AppKit inserts on first open.
       { kind: "predefined", item: "Separator" },
       { kind: "predefined", item: "Fullscreen", text: "Enter Full Screen" },
+    ],
+  },
+  {
+    kind: "submenu", id: "help-menu", text: "Help", items: [
+      { kind: "action", id: "help-guide", text: "Captiva Guide" },
     ],
   },
 ];
@@ -348,7 +353,6 @@ type NativeMenuLabels = {
   showAll: string;
   clearMenu: string;
   quit: string;
-  help: string;
   update: { check: string; restart: string };
 };
 const DEFAULT_NATIVE_MENU_LABELS: NativeMenuLabels = {
@@ -359,7 +363,6 @@ const DEFAULT_NATIVE_MENU_LABELS: NativeMenuLabels = {
   showAll: "Show All",
   clearMenu: "Clear Menu",
   quit: "Quit Captiva",
-  help: "Help",
   update: { check: "Check for Updates…", restart: "Restart to Update" },
 };
 
@@ -608,7 +611,21 @@ function useNativeMenu(
           ...menu,
           items: menu.items.filter((entry) => !("id" in entry && (entry.id === "settings" || entry.id === "edit-settings"))),
         })) : menus;
-        const roots = await Promise.all(shown.map(native));
+        const roots = await Promise.all(shown.map(async (entry) => {
+          if (isMacOS() || entry.id !== "help-menu") return native(entry);
+          // Windows and Linux keep the updater under the shared Help menu;
+          // macOS keeps it in the application menu.
+          const items = await Promise.all(entry.items.map(native));
+          const separator = await api.PredefinedMenuItem.new({ item: "Separator" });
+          const updater = await api.MenuItem.new({
+            id: `check-for-updates${tag}`, text: labels.update.check,
+            action: () => updateRef.current(),
+          });
+          resources.push(separator, updater);
+          const help = await api.Submenu.new({ id: entry.id, text: entry.text, items: [...items, separator, updater] });
+          resources.push(help);
+          return help;
+        }));
         // On macOS the first submenu is the conventional application menu;
         // the browser renderer must not show it. Other desktop platforms put
         // File first and receive their window-local menu bar normally.
@@ -621,15 +638,6 @@ function useNativeMenu(
           const settings = actionsIn(menus).find((entry) => entry.id === "settings")!;
           roots.unshift(await macApplicationMenu(
             api, resources, () => updateRef.current(), quit, await native(settings), tag, labels));
-        } else {
-          const updater = await api.MenuItem.new({
-            id: `check-for-updates${tag}`, text: labels.update.check,
-            action: () => updateRef.current(),
-          });
-          resources.push(updater);
-          const help = await api.Submenu.new({ id: "help-menu", text: labels.help, items: [updater] });
-          resources.push(help);
-          roots.push(help);
         }
         const menu = await api.Menu.new({ id: "label-lab-menu", items: roots });
         resources.push(menu);
@@ -775,7 +783,6 @@ export const AppMenu = memo(function AppMenu(props: {
     showAll: t("Show All"),
     clearMenu: t("Clear Menu"),
     quit: t("Quit Captiva"),
-    help: t("Help"),
     update: { check: t(UPDATE_ITEM_TEXT.check), restart: t(UPDATE_ITEM_TEXT.restart) },
   }), [t]);
   const commands = Object.fromEntries(props.actions.map((command) => [command.id, command]));

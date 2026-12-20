@@ -179,6 +179,7 @@ const de: Record<keyof typeof en, string> = {
   "Restart to Update": "Zum Aktualisieren neu starten",
   "Quit Captiva": "Captiva beenden",
   "Help": "Hilfe",
+  "Captiva Guide": "Captiva-Handbuch",
   "Cancel": "Abbrechen",
   "Discard": "Verwerfen",
   "Saving…": "Wird gespeichert…",

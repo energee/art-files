@@ -4,7 +4,8 @@ import { ImageResponse } from 'next/og';
 import { generate as DefaultImage } from 'fumadocs-ui/og';
 import { appName } from '@/lib/shared';
 
-export const revalidate = false;
+export const dynamic = 'force-static';
+export const dynamicParams = false;
 
 export async function GET(_req: Request, { params }: RouteContext<'/og/docs/[...slug]'>) {
   const { slug } = await params;

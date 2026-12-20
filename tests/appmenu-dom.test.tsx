@@ -2,11 +2,18 @@
 // appmenu-dom.test.tsx — the in-window menu draws text rows without icons.
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { APP_MENUS, AppMenu, actionsIn } from "@/components/AppMenu";
+import { openGuide } from "@/guide";
+import { setLanguage } from "@/i18n";
+import { notify } from "@/notify";
 import { setViewport } from "./viewport";
 
-afterEach(() => { setViewport(1024, 768); });
+afterEach(async () => {
+  setViewport(1024, 768);
+  vi.restoreAllMocks();
+  await setLanguage("en");
+});
 
 /** `checked` and `disabled` (command ids) set row state, for parity checks. */
 async function renderMenu(checked: Record<string, boolean> = {}, disabled: readonly string[] = []) {
@@ -16,7 +23,9 @@ async function renderMenu(checked: Record<string, boolean> = {}, disabled: reado
   await act(async () => {
     root.render(createElement(AppMenu, {
       actions: actionsIn(APP_MENUS).map((entry) => ({
-        id: entry.id, label: entry.text, run: () => undefined, disabled: disabled.includes(entry.id),
+        id: entry.id, label: entry.text,
+        run: entry.id === "help-guide" ? () => void openGuide() : () => undefined,
+        disabled: disabled.includes(entry.id),
       })),
       checked,
       onNativeError: () => undefined,
@@ -49,6 +58,37 @@ function menuItem(label: string) {
   if (!(item instanceof HTMLElement)) throw new Error(`${label} item missing`);
   return item;
 }
+
+it.each([false, true])("opens Help → Captiva Guide safely in a new browser tab (phone: %s)", async (phone) => {
+  if (phone) setViewport(390, 844);
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const { container, root } = await renderMenu();
+  try {
+    await openMenu(container, phone ? "Menu" : "Help");
+    if (phone) await press(subTrigger("Help"));
+    expect([...document.querySelectorAll("[role=menuitem]")].some((el) => el.textContent === "Check for Updates…")).toBe(false);
+    await press(menuItem("Captiva Guide"));
+    expect(open).toHaveBeenCalledExactlyOnceWith("https://energ.ee/art-files/guide/docs/", "_blank", "noopener,noreferrer");
+  } finally {
+    await act(async () => { root.unmount(); });
+    container.remove();
+  }
+});
+
+it("localizes Help and the guide action and reports browser opening errors", async () => {
+  await setLanguage("de");
+  vi.spyOn(window, "open").mockImplementation(() => { throw new Error("navigation denied"); });
+  const error = vi.spyOn(notify, "error").mockReturnValue("guide-error");
+  const { container, root } = await renderMenu();
+  try {
+    await openMenu(container, "Hilfe");
+    await press(menuItem("Captiva-Handbuch"));
+    expect(error).toHaveBeenCalledExactlyOnceWith("Captiva-Handbuch konnte nicht geöffnet werden: navigation denied");
+  } finally {
+    await act(async () => { root.unmount(); });
+    container.remove();
+  }
+});
 
 it("disables both Illustrator rows while busy without showing shortcuts", async () => {
   const { container, root } = await renderMenu({}, ["export-ai", "export-ai-as"]);
@@ -92,11 +132,10 @@ const escape = () => act(async () => {
 const subTrigger = (name: string) => [...document.querySelectorAll("[data-slot=menubar-sub-trigger]")]
   .find((el) => el.textContent === name) as HTMLElement;
 
-it("folds File, Edit, Layer and View into one ☰ menu on a phone", async () => {
+it("folds all desktop menus into one ☰ menu on a phone", async () => {
   const props = [{ "view-label": true }, ["redo"]] as const;
   const desktop = await renderMenu(...props);
   const titles = [...desktop.container.querySelectorAll("[data-slot=menubar-trigger]")].map((el) => el.textContent);
-  expect(titles).toEqual(["File", "Edit", "Layer", "View"]);
   await openMenu(desktop.container, "Edit");
   const redoDisabled = menuItem("Redo").hasAttribute("data-disabled");
   await escape();

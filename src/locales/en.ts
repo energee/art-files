@@ -178,6 +178,7 @@ const en = {
   "Restart to Update": "Restart to Update",
   "Quit Captiva": "Quit Captiva",
   "Help": "Help",
+  "Captiva Guide": "Captiva Guide",
   "Cancel": "Cancel",
   "Discard": "Discard",
   "Saving…": "Saving…",
