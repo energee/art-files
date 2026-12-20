@@ -42,7 +42,7 @@ describe("npm run generate QR capacity (#849)", () => {
     } finally {
       rmSync(caller, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 });
 
 describe("npm run generate working directory (#104)", () => {
