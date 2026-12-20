@@ -14,11 +14,14 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_RENDER } from "../src/settings";
 import { packLabel } from "../src/model/files";
+import { buildPdfOffThread } from "../src/pdf/offThread";
+import type { PdfJob } from "../src/pdf/offThread";
+import { assets } from "./fixtures";
 import { headerMessages, mountToaster, settle, shown, toastTitles, unmountToaster } from "./real-timer-toaster";
 
 // An export that starts asks for the fonts first; one that never settles shows
 // that a build began without waiting for a PDF to be made.
-const build = vi.hoisted(() => ({ loadFonts: vi.fn(() => new Promise<never>(() => {})) }));
+const build = vi.hoisted(() => ({ loadFonts: vi.fn<() => Promise<typeof assets.fonts>>(() => new Promise<never>(() => {})) }));
 // Written against the Lolev layers and its "lolev" id (barcode, QR, Collab),
 // so the shipped master is swapped for the Lolev fixture here.
 vi.mock("../src/model/starterLayers", async () => ({ starterMaster: (await import("./fixtures/lolevMaster")).lolevMaster }));
@@ -32,6 +35,12 @@ vi.mock("../src/fonts", () => ({
   loadLabelFaces: () => new Promise<never>(() => {}),
   labelFontCss: () => "sans-serif",
   loadFonts: build.loadFonts,
+}));
+// AI jobs still use the real fonts, validation and planner. Only the worker's
+// CPU-heavy outline expansion is replaced, so a job can pause during an edit.
+vi.mock("../src/pdf/offThread", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/pdf/offThread")>(),
+  buildPdfOffThread: vi.fn(async (_job: PdfJob) => new Uint8Array([65, 73])),
 }));
 // Loaded once up front so an export that does start finds the module ready.
 await import("../src/pdf/build");
@@ -50,6 +59,8 @@ afterEach(async () => {
   document.body.replaceChildren();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  pick.mockReset();
+  build.loadFonts.mockReset().mockImplementation(() => new Promise<never>(() => {}));
   localStorage.clear();
 });
 
@@ -152,6 +163,125 @@ it("Export PDF in the menu is enabled while blocked and shows the same toast", a
   expect(toastTitles()).toEqual(["Can't export yet"]);
   expect(description()).toBe(reasonOf(container));
   expect(build.loadFonts).not.toHaveBeenCalled();
+}, 30_000);
+
+for (const command of ["Export Illustrator (.ai)", "Export Illustrator (.ai) As…"]) {
+  it(`${command}: invalid codes reuse the blocked toast and Show layer without starting a job`, async () => {
+    const { container } = await mountBlocked();
+    await press({ key: "b", metaKey: true });
+    expect(sidebarState(container)).toBe("collapsed");
+    await openExportMenu(container);
+    const row = menuItem(command);
+    expect(row).toBeDefined();
+    expect(row.hasAttribute("data-disabled")).toBe(false);
+    expect(row.getAttribute("aria-disabled")).not.toBe("true");
+    await act(async () => { row.click(); });
+    await shown("Can't export yet");
+    expect(toastTitles()).toEqual(["Can't export yet"]);
+    expect(document.querySelector("[data-sonner-toast]")!.getAttribute("data-type")).toBe("error");
+    expect(description()).toBe(reasonOf(container));
+    expect(build.loadFonts).not.toHaveBeenCalled();
+    expect(buildPdfOffThread).not.toHaveBeenCalled();
+    expect(pick).not.toHaveBeenCalled();
+    await act(async () => { showLayer().click(); });
+    expect(sidebarState(container)).toBe("expanded");
+    expect(rowSelected(container, "barcode")).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector("#barcode-content")));
+  }, 30_000);
+
+  it(`${command}: missing glyphs reuse the blocked toast and Show layer instead of saving a broken file`, async () => {
+    build.loadFonts.mockImplementation(async () => assets.fonts);
+    const opened = vi.fn();
+    const bytes = packLabel({
+      formatVersion: 3, masterId: "lolev", enabledVariants: [], values: { name: "Bière 🧪" },
+    }, {});
+    const { container } = await mount({
+      fileToOpen: { seq: 1, file: new File([bytes as unknown as BlobPart], "Bière spéciale.label") },
+      onOpenSettled: opened,
+    });
+    await vi.waitFor(() => expect(opened).toHaveBeenCalledWith(1, false));
+    await press({ key: "b", metaKey: true });
+    await openExportMenu(container);
+    await act(async () => { menuItem(command).click(); });
+    await shown("Can't export yet");
+    expect(toastTitles()).toEqual(["Can't export yet"]);
+    expect(document.querySelector("[data-sonner-toast]")!.getAttribute("data-type")).toBe("error");
+    expect(description()).toContain("This font cannot print");
+    expect(description()).toContain("U+1F9EA");
+    expect(description()).toContain("Replace them or choose another font.");
+    expect(buildPdfOffThread).not.toHaveBeenCalled();
+    expect(pick).not.toHaveBeenCalled();
+    await act(async () => { showLayer().click(); });
+    expect(sidebarState(container)).toBe("expanded");
+    expect(rowSelected(container, "name")).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector("#name-content")));
+  }, 30_000);
+}
+
+it("ai: an edit during the worker build saves the original snapshot without confirming it as current", async () => {
+  build.loadFonts.mockImplementation(async () => assets.fonts);
+  // The app's ES2022 target predates Promise.withResolvers.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const worker = vi.mocked(buildPdfOffThread);
+  worker.mockImplementationOnce(async (job) => {
+    expect(job.plate).toBe("ai");
+    await held;
+    return new Uint8Array([65, 73]);
+  });
+  const written: Uint8Array[] = [];
+  pick.mockImplementation(async ({ suggestedName }: { suggestedName: string }) => ({
+    name: suggestedName,
+    createWritable: async () => ({
+      write: async (bytes: Uint8Array) => { written.push(bytes); },
+      close: async () => {},
+    }),
+  }));
+  const opened = vi.fn();
+  const bytes = packLabel({
+    formatVersion: 3, masterId: "lolev", enabledVariants: [], values: { name: "Avant" },
+  }, {});
+  const { container } = await mount({
+    fileToOpen: { seq: 1, file: new File([bytes as unknown as BlobPart], "Avant.label") },
+    onOpenSettled: opened,
+  });
+  await vi.waitFor(() => expect(opened).toHaveBeenCalledWith(1, false));
+  await openExportMenu(container);
+  await act(async () => { menuItem("Export Illustrator (.ai)").click(); });
+  await vi.waitFor(() => expect(worker).toHaveBeenCalledOnce());
+  expect(pick).not.toHaveBeenCalled();
+  const original = worker.mock.calls[0][0];
+  expect(original.plate).toBe("ai");
+  const printedText = (job: PdfJob) => job.items.filter((item) => item.kind === "text")
+    .map((item) => item.text).join(" ");
+  expect(printedText(original)).toContain("AVANT");
+
+  await act(async () => {
+    (container.querySelector('[data-layer-id="name"] [data-slot="sidebar-menu-button"]') as HTMLElement).click();
+  });
+  await act(async () => { document.querySelector<HTMLElement>("#name-content")!.click(); });
+  const field = document.querySelector<HTMLDivElement>("#name-content[contenteditable=true]")!;
+  expect(field).not.toBeNull();
+  await act(async () => { field.focus(); });
+  await act(async () => {
+    field.firstElementChild!.textContent = "Après";
+    field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: "Après" }));
+  });
+  await act(async () => { field.blur(); });
+  await act(async () => { release(); });
+  await vi.waitFor(() => expect(written).toEqual([new Uint8Array([65, 73])]));
+  await settle();
+  expect(toastTitles()).toEqual([]);
+  expect(printedText(original)).toContain("AVANT");
+  expect(printedText(original)).not.toContain("APRÈS");
+
+  await openExportMenu(container);
+  await act(async () => { menuItem("Export Illustrator (.ai)").click(); });
+  await vi.waitFor(() => expect(worker).toHaveBeenCalledTimes(2));
+  expect(printedText(worker.mock.calls[1][0])).toContain("APRÈS");
+  await shown("Saved apr-s.ai");
+  expect(pick.mock.calls.map(([options]) => options.suggestedName)).toEqual(["avant.ai", "apr-s.ai"]);
+  expect(written).toEqual([new Uint8Array([65, 73]), new Uint8Array([65, 73])]);
 }, 30_000);
 
 it("the export rows are still disabled while an export is running", async () => {

@@ -1,27 +1,14 @@
 // ai-format-proof.ts — the #597 format gate: writes proof/ai-format-proof.ai,
-// a PDF-compatible Illustrator file built by the real print-PDF builder from
-// a display list whose text is pre-converted to glyph outlines. It answers
-// one question in Illustrator: does buildPrintPdf's PDF, with no live type,
-// open as selectable vector paths, an embedded transparent raster and a
-// White Ink spot that overprints? It is not the exporter (docs/plans/ai-export.md).
-//
+// a PDF-compatible file for checking editable outlines, embedded artwork
+// and overprinting White Ink in Illustrator (docs/plans/ai-export.md).
 // Run: npx tsx scripts/ai-format-proof.ts
-//
-// Strokes: the QR keyline arrives already expanded (planLayers grows the
-// modules into a filled path). Expanding a text or logo stroke needs a path
-// boolean engine the repo does not have yet (plan Task 2), so this proof
-// draws text and the logo unstroked and fails fast on any live stroke.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
-import type { Font } from "@pdf-lib/fontkit";
-import { buildPrintPdf, pdfMeasureFace, type Assets } from "../src/pdf/build";
-import { outlineText } from "../src/pdf/outline";
-import { openFont } from "../src/fontkit";
-import { FONT_FAMILIES, isImportedFontId, type BundledFontId, type FontFamilyId } from "../src/fontCatalog";
-import { digitStartX } from "../src/plan";
-import { planLayers, type PlacedLayer } from "../src/planLayers";
+import { buildAiFile, pdfMeasureFace, type Assets } from "../src/pdf/build";
+import { FONT_FAMILIES, type BundledFontId } from "../src/fontCatalog";
+import { planLayers } from "../src/planLayers";
 import { svgAspect } from "../src/logo";
 import { CENTER_X, GOLD, PAGE } from "../src/layout";
 import type { Layer } from "../src/model/layers";
@@ -88,7 +75,7 @@ function proofLayers(): Layer[] {
       x: 0, anchor: "left", y: 0, w: PAGE.w, h: PAGE.h, style: { ...METAL } },
     { kind: "image", id: "logo", name: "Logo", enabled: true, asset: LOGO, x: CENTER_X, anchor: "center",
       y: 30, w: 120, style: { ...METAL } },
-    text({ id: "ligatures", x: 40, y: 150 }, "office B8 AVATAR", 44),
+    text({ id: "ligatures", x: 40, y: 150 }, "office B8 AVATAR", 44, { style: { ...METAL, ...BLACK_KEYLINE } }),
     text({ id: "white-ink", x: 60, y: 182 }, "WHITE INK 0O8", 30,
       { style: { fill: "#FFFFFF", layer: "white" }, lines: [{ text: "WHITE INK 0O8", fill: "#FFFFFF", layer: "white" }] }),
     text({ id: "rotated", x: 540, y: 150, rotation: 90 }, "WAVE TOWER office", 14, { faces: { base: "regular", bold: "bold" } }),
@@ -101,34 +88,6 @@ function proofLayers(): Layer[] {
   ];
 }
 
-const rectPath = (b: { x: number; yTop: number; w: number; h: number }) =>
-  `M ${b.x} ${b.yTop} h ${b.w} v ${b.h} h ${-b.w} Z`;
-
-/** Replace every live-type or live-stroke item with filled `paths` items in
- *  label space (x 0, y 0, as outlineText's paths expect). Rasters pass
- *  through. A stroke has no outline engine here yet, so it throws rather
- *  than ship a live stroke. */
-export function outlineItems(items: readonly PlacedLayer[], font: (face: "regular" | "semibold" | "bold", family?: FontFamilyId) => Font): PlacedLayer[] {
-  const noStroke = (id: string) => { throw new Error(`${id}: stroke expansion is not part of the format proof`); };
-  return items.flatMap((r): PlacedLayer[] => {
-    if (r.kind === "text") {
-      if (r.stroke) noStroke(r.id);
-      return [{ kind: "paths", id: r.id, paths: outlineText(font(r.face, r.fontFamily), r), x: 0, y: 0, fill: r.fill, layer: r.layer, stroke: null }];
-    }
-    if (r.kind === "paths" && r.stroke) noStroke(r.id);
-    if (r.kind !== "barcode") return [r];
-    if (r.S > 0 && r.stroke !== "none") noStroke(r.id);
-    const digits = r.digits.flatMap((d) => outlineText(font("regular"), {
-      kind: "text", id: r.id, text: d.text, face: "regular", size: r.textSize,
-      x: digitStartX(d, r.rotated), y: d.y, rotated: r.rotated,
-      fill: r.fill, layer: r.fillLayer, w: d.w, tracking: 0, stroke: null,
-    }));
-    return [{ kind: "paths", id: r.id, paths: [r.geo.bars.map(rectPath).join(" "), ...digits], x: 0, y: 0, fill: r.fill, layer: r.fillLayer, stroke: null }];
-  });
-}
-
-/** The proof file's bytes: plan with the export measure, outline, then the
- *  unchanged print-PDF builder. */
 export async function buildAiFormatProof(): Promise<Uint8Array> {
   const poppins = pack("poppins");
   const barlow = pack("barlow-condensed");
@@ -141,14 +100,7 @@ export async function buildAiFormatProof(): Promise<Uint8Array> {
     custom: { [LOGO]: { aspect: svgAspect(logo), art: { kind: "svg", svg: logo } }, [RASTER]: { aspect: 1 },
       [MASK]: { aspect: mask.width / mask.height } },
   });
-  const opened = new Map<Uint8Array, Font>();
-  const font = (face: "regular" | "semibold" | "bold", family: FontFamilyId = "poppins") => {
-    if (isImportedFontId(family)) throw new Error(`The proof draws only bundled families, not ${family}.`);
-    const bytes = fontFamilies[family][face];
-    if (!opened.has(bytes)) opened.set(bytes, openFont(bytes));
-    return opened.get(bytes)!;
-  };
-  return buildPrintPdf(outlineItems(items, font), {
+  return buildAiFile(items, {
     fonts: poppins, fontFamilies, title: "AI format proof",
     images: {
       [LOGO]: { kind: "svg", svg: logo },

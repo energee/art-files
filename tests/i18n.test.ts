@@ -116,6 +116,16 @@ describe("language selection", () => {
 });
 
 describe("catalog coverage", () => {
+  it.each(["en", "de", "es", "fr", "pt"])("localizes Illustrator export actions and progress in %s", async (language) => {
+    const { default: catalog } = await import(`../src/locales/${language}.ts`);
+    for (const key of ["Export Illustrator (.ai)", "Export Illustrator (.ai) As…", "Building Illustrator (.ai)…"]) {
+      expect(catalog[key]).toContain("Illustrator");
+      expect(catalog[key]).toContain(".ai");
+      expect(catalog[key]).not.toContain("—");
+      if (language !== "en") expect(catalog[key]).not.toBe(key);
+    }
+  });
+
   it("has an English entry for every literal t()/translate() key in src", async () => {
     const { default: en } = await import("../src/locales/en");
     const { globSync } = await import("node:fs");

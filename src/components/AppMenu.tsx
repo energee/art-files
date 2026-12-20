@@ -85,6 +85,8 @@ export const APP_MENUS: SubmenuEntry[] = [
           { kind: "action", id: "export-psd-as", text: "Export PSD As…", optional: true },
           { kind: "action", id: "export-psds", text: "Export PSDs", optional: true },
           { kind: "action", id: "export-psds-as", text: "Export PSDs As…", optional: true },
+          { kind: "action", id: "export-ai", text: "Export Illustrator (.ai)" },
+          { kind: "action", id: "export-ai-as", text: "Export Illustrator (.ai) As…" },
           { kind: "separator", id: "pdf-options" },
           { kind: "action", id: "pdf-cmyk", text: "Use CMYK for PDFs", check: true },
         ],
