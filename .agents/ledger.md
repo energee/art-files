@@ -2055,6 +2055,15 @@ no status, no attempts, no delta.
 - evidence: feat/ai-export-runtime — 512 tests across 28 files, TypeScript, scoped ESLint, Knip, production and docs builds, and release metadata against origin/main passed. Checked the menu and filtered palette. Chrome downloaded label.ai through the production worker: 576 × 360 pt trim, no fonts, White Ink Separation with OP/op true and OPM 1. Dialog tests used mocked Tauri APIs; no packaged desktop or Illustrator acceptance claimed.
 - release: binary-impacting; Illustrator commands under Unreleased → Added, no version bump. Hold release for Illustrator verification.
 
+## 2026-12-20 Open Recent path disambiguation (#847)
+- finding: [correctness/low] Matching filenames under matching parent folders produced indistinguishable Open Recent rows.
+- status: done
+- attempts: 1/3
+- delta: Expand each matching filename's folder suffix only as far as needed, retaining filesystem roots, Windows drives and UNC server/share distinctions. Preserve literal backslashes in POSIX filenames and folders. Native menu rebuilds retain the original open paths and escape ampersands in the titles.
+- evidence: fix/queue-847 — 34 focused tests passed across recent, appmenu-recent-dom and tabs-open-recent-dom; scoped ESLint passed for the implementation and changed suites.
+- verification: POSIX, Windows drive and UNC path fixtures exercised pure titles and the mocked Tauri menu rebuild/open flow. No packaged macOS, Windows or Linux native menu run; build and release checks remain with the release steward.
+- release: binary-impacting; Fixed bullet under Unreleased, no version bump.
+
 ## 2026-12-20 Packaged Illustrator export smoke (#597, #769)
 - finding: [correctness/high] The macOS webview announced worker readiness twice while loading CanvasKit. The second post reused a detached mask buffer and the export failed before Save.
 - status: fixed on feat/ai-export-runtime; Illustrator certification still blocks release, not code review

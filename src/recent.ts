@@ -53,11 +53,35 @@ export function openRecent(path: string) {
   opener?.(path);
 }
 
-/** Menu titles: the file name, plus its folder when two names match (native
- *  menu rows have no room for the full path). */
+/** Menu titles: the file name, plus the shortest distinguishing folder suffix
+ *  when names match. Keep drive and root information when needed. */
 export function recentTitles(paths: string[]): string[] {
-  const parts = paths.map((p) => p.split(/[\\/]/));
-  const names = parts.map((segs) => segs[segs.length - 1]);
-  return names.map((name, i) => names.indexOf(name) !== names.lastIndexOf(name)
-    ? `${name} — ${parts[i][parts[i].length - 2] ?? ""}` : name);
+  const entries = paths.map((path) => {
+    // Backslashes are valid filename characters on macOS and Linux.
+    const windows = /^(?:[a-z]:[\\/]|\\\\)/i.test(path);
+    const folders = path.split(windows ? /[\\/]/ : /\//);
+    const name = folders.pop()!;
+    const separator = windows && path.includes("\\") ? "\\" : "/";
+    return { name, folders, separator };
+  });
+
+  return entries.map((entry) => {
+    if (!entries.some((other) => other !== entry && other.name === entry.name)) return entry.name;
+
+    let depth = 1;
+    let folder = recentFolder(entry.folders, entry.separator, depth);
+    while (depth < entry.folders.length && entries.some((other) =>
+      other !== entry && other.name === entry.name &&
+      recentFolder(other.folders, other.separator, depth) === folder)) {
+      folder = recentFolder(entry.folders, entry.separator, ++depth);
+    }
+    return `${entry.name}: ${folder}`;
+  });
+}
+
+function recentFolder(folders: string[], separator: string, depth: number): string {
+  if (!folders.length) return ".";
+  const suffix = folders.slice(-depth).join(separator);
+  if (!suffix) return separator;
+  return folders.length === 1 && /^[a-z]:$/i.test(suffix) ? suffix + separator : suffix;
 }

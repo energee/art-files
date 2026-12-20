@@ -451,8 +451,8 @@ describe("MasterPicker", () => {
     expect(d.lolev).toBe("Built in");
     expect(d.fork).toBe("No file");
     expect(d.solo).toBe("");
-    expect(d.a).toBe("lolev.master — Labels");
-    expect(d.b).toMatch(/^lolev\.master — Shared · Used /);
+    expect(d.a).toBe("lolev.master: Labels");
+    expect(d.b).toMatch(/^lolev\.master: Shared · Used /);
   });
 
   it("gives each master row its name as the option label, apart from the detail", () => {
