@@ -1984,12 +1984,27 @@ no status, no attempts, no delta.
 - evidence: feat/label-gamut-preview on main b01a41d6 — 112 tests across both files, TypeScript, scoped ESLint and release check against origin/main passed.
 - release: test-only correction; no additional release note or bump.
 
+## 2026-12-19 Illustrator keyline review
+- finding: [correctness/high] #769 — default curve precision missed the print tolerance, failed expansions leaked native paths, and a rejected initialization blocked retries.
+- status: done
+- attempts: 1/3
+- delta: Integrated main 5fd7f4bd, retaining the bundled-font proof guard and CanvasKit lock entries. Raised stroke precision, released paths on failure and reset failed initialization.
+- evidence: feat/ai-export-runtime — 35 tests passed across ai-expand, ai-format-proof and tauri-capabilities. Production build, scoped ESLint, npm dependency tree and release metadata against origin/main passed.
+- release: binary-impacting; WebAssembly policy note under Unreleased, no bump. Draft pending exporter integration and Illustrator verification.
+
 ## 2026-12-19 release-0.1.127
 - status: prepared
 - delta: Captiva 0.1.127 from main 5fd7f4bd. Synchronized the npm, Cargo and Tauri versions and collected the queued release notes.
 - evidence: release/0.1.127 — 14 release and updater configuration tests passed, plus both release checks (origin/main and --release label-lab-v0.1.126).
 - release: binary-impacting; merging the release PR publishes automatically.
 
+## 2026-12-19 Illustrator outline pass and builder
+- finding: [correctness/high] #769, #597 tasks 3 and 4 — the proof rejected live keylines and embedded unused fonts.
+- status: done
+- attempts: 1/3
+- delta: The proof uses buildAiFile and includes an expanded text keyline. Each visible glyph and barcode bar has its own fill; the print writer retains the page boxes and White Ink without embedding fonts.
+- evidence: feat/ai-export-runtime on main 69a519f3 — 354 tests across 25 files, production build, scoped ESLint and release metadata passed. Collab off/on print, art and mask PDFs matched main byte-for-byte. Regenerated proof: pdffonts listed no fonts; pdfinfo showed 576 by 360 pt trim, 4.56 pt bleed; Ghostscript separated White Ink. Illustrator verification is still open.
+- release: binary-impacting; WebAssembly policy under Unreleased. No menu change or version bump.
 ## 2026-12-19 versioned updater URLs
 - finding: [correctness/high] Pending offers could point at downloads removed by the next Pages deployment. The 0.1.126 Apple Silicon Pages URL returned 404 after 0.1.127 went live.
 - status: fixed on fix/versioned-updater-urls
@@ -2014,8 +2029,27 @@ no status, no attempts, no delta.
 - evidence: fix/refresh-expired-update — 103 tests in nine files, TypeScript, scoped ESLint and release check against origin/main passed. Orca with simulated Tauri IPC showed the header at 1024px and exercised 404 → Try again → new offer → Install → Restart to finish. No native installer run.
 - release: binary-impacting; Changed and Fixed under Unreleased, no version bump.
 
+## 2026-12-19 Illustrator builder parity and inventory (#597, #769)
+- finding: [correctness/high] Expanded keylines closed the Lolev wordmark's o counter and left small gaps near the warning's i-dots.
+- status: fixed on feat/ai-export-runtime; Illustrator and physical scan gates open
+- delta: Preserve even-odd keylines, bridge folded interiors, and compare builder output with print on RGB, process plates and White Ink. Added raster PPI and decoded sample checks, shipped and synthetic fixtures, and a code matrix.
+- evidence: feat/ai-export-runtime on 379eb6d4 — 192 tests across 17 files, production build, scoped ESLint, Knip and release metadata passed. All 168 backed linear and dots QR combinations decoded. Extra halo-only controls: 16 of 36 unreadable on both outputs (all linear symbols on dark, UPC-A on texture). No Illustrator resave verified.
+- release: binary-impacting; existing Illustrator preparation note under Unreleased, no version bump or app command.
 ## 2026-12-19 release-0.1.128
 - status: done
 - delta: Captiva 0.1.128 from main a8bbb639, including the updater and QR destination editor.
 - evidence: fix/qr-destination-editor at 21f99cc9 — 10 QR and semantic colour tests, scoped ESLint, Orca preview and PR checks passed after correcting the slug contrast. release/0.1.128 — 14 release and updater configuration tests passed, plus release checks against origin/main and --release label-lab-v0.1.127.
 - release: 0.1.128 patch release requested; synchronized npm, Cargo and Tauri versions and dated the queued notes.
+
+## 2026-12-19 Illustrator export in the editor (#597, #769)
+- status: tasks 10–15 done on feat/ai-export-runtime; draft pending Illustrator acceptance
+- delta: Added Export Illustrator and As in both export modes and all five languages. Kept the selected path private to the label and tab, including late writes. Missing glyphs and invalid codes offer Show layer. No new filesystem grants.
+- evidence: feat/ai-export-runtime — 512 tests across 28 files, TypeScript, scoped ESLint, Knip, production and docs builds, and release metadata against origin/main passed. Checked the menu and filtered palette. Chrome downloaded label.ai through the production worker: 576 × 360 pt trim, no fonts, White Ink Separation with OP/op true and OPM 1. Dialog tests used mocked Tauri APIs; no packaged desktop or Illustrator acceptance claimed.
+- release: binary-impacting; Illustrator commands under Unreleased → Added, no version bump. Hold release for Illustrator verification.
+
+## 2026-12-20 Packaged Illustrator export smoke (#597, #769)
+- finding: [correctness/high] The macOS webview announced worker readiness twice while loading CanvasKit. The second post reused a detached mask buffer and the export failed before Save.
+- status: fixed on feat/ai-export-runtime; Illustrator certification still blocks release, not code review
+- delta: Send each full-resolution export job once, including after a repeated worker readiness message. Regress with a real transferred mask and compare with direct builder output.
+- evidence: feat/ai-export-runtime — 95 tests in seven export suites, TypeScript, full lint, Knip, production build, release metadata and ad hoc signed macOS package passed. macOS 27.2.1 arm64, isolated bundle ID: opened Été IPA.label with texture and mask, saved through File → Export, cancelled As, then rewrote the same .ai without another dialog. Identical bytes, 576 × 360 pt trim, no fonts, overprint on, 320 × 200 RGB texture and all 64,000 White Ink tint samples verified. Not an Adobe round-trip or printer proof.
+- release: binary-impacting; macOS mask export fix under Unreleased, no version bump.

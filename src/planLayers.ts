@@ -153,7 +153,7 @@ function lineAt(
 }
 
 function prepareText(l: TextLayer, measure: MeasureFace): Prepared {
-  const m: MeasureFace = (text, size, face) => measure(text, size, face, l.fontFamily);
+  const m: MeasureFace = (text, size, face) => measure(text, size, face, l.fontFamily, l.id);
   const id = l.id;
   const faces = facesOf(l);
   const faceOf = (r: StyledLine): Face => (r.bold ? faces.bold : faces.base);
@@ -298,7 +298,7 @@ function prepareBarcode(layer: BarcodeLayer, m: MeasureFace): Prepared | null {
   const guardLen = showDigits ? l.h + textSize / 2 + gap : l.h;
   const runLen = (modules.length + 2 * quiet) * mod;
   const rotated = l.rotation === 90;
-  const measure = (t: string) => m(t, textSize, "regular");
+  const measure = (t: string) => m(t, textSize, "regular", undefined, id);
   const style = l.style;
   const S = style.stroke && style.stroke !== "none" ? (style.strokeWidth ?? L.DEFAULT_STROKE_PX) * L.PX : 0;
   // Merged runs of dark modules, never across a guard boundary, so the tall

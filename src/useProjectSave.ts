@@ -23,7 +23,7 @@ type ProjectSaveInputs = {
   exportBase: string;
   /** Marks the document saved; returns whether it was unchanged during the
    *  write — the close-tab caller must not close over edits made meanwhile. */
-  onSaved: () => boolean;
+  onSaved: (pathChanged: boolean) => boolean;
   /** Reports a failed save (App.tsx passes notify.error). */
   onError: (error: string) => void;
 };
@@ -131,7 +131,7 @@ export function useProjectSave({
       if (binds.current !== bindsAtStart) return false;
       if (saved.target && "path" in saved.target) bindPath(saved.target.path);
       else if (saved.target && "handle" in saved.target) bindHandle(saved.target.handle);
-      return onSaved();
+      return onSaved(projectPath.current !== (bound ?? null));
     } catch (err) {
       onError(t("Could not save label: {{error}}", { error: errMsg(err) }));
       return false;

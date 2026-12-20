@@ -25,8 +25,8 @@ function fakeWorker(run: (job: PdfJob) => Promise<Uint8Array> = runPdfJob) {
       queueMicrotask(() => handler?.({ data: { ready: true } }));
     },
     onerror: null,
-    postMessage(job) {
-      run(structuredClone(job)).then((bytes) => w.onmessage?.({ data: { bytes } satisfies BuildReply }));
+    postMessage(job, transfer) {
+      run(structuredClone(job, { transfer })).then((bytes) => w.onmessage?.({ data: { bytes } satisfies BuildReply }));
     },
     terminate() {},
   };
@@ -43,7 +43,7 @@ const job = async (plate: PdfJob["plate"], geometry = SHIPPED): Promise<PdfJob> 
   },
 });
 
-it.each(["print", "art", "mask"] as const)("a worker's %s PDF is the main thread's, byte for byte", async (plate) => {
+it.each(["print", "art", "mask", "ai"] as const)("a worker's %s output is the main thread's, byte for byte", async (plate) => {
   const j = await job(plate);
   const main = await runPdfJob(j);
   const off = await buildPdfOffThread(j, () => fakeWorker());
@@ -64,6 +64,21 @@ it("a fallback builds the worker's bytes at the job's geometry, whatever the liv
   L.setBleed(0.125);
   const off = await buildPdfOffThread(j); // no Worker in Node
   expect(Buffer.from(off).equals(Buffer.from(inWorker))).toBe(true);
+});
+
+it("finishes the original Illustrator job when loading CanvasKit announces worker readiness again", async () => {
+  const j = await job("ai");
+  j.items = [...j.items, { kind: "page", id: "mask", role: "mask", asset: "art", x: 0, y: 0, w: 100, h: 100 }];
+  const data = new Uint8ClampedArray([90, 0, 255, 127]);
+  j.assets.maskPixels = { data, width: 1, height: 1 };
+  const expected = await runPdfJob(j);
+  const worker = fakeWorker((received) => {
+    queueMicrotask(() => worker.onmessage?.({ data: { ready: true } }));
+    return runPdfJob(received);
+  });
+  const result = await buildPdfOffThread(j, () => worker, [data.buffer]);
+  expect(data.byteLength).toBe(0);
+  expect(Buffer.from(result).equals(Buffer.from(expected))).toBe(true);
 });
 
 it("hands a print job's mask pixels to the worker instead of copying them (#780)", async () => {

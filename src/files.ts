@@ -182,7 +182,7 @@ export async function saveThrough(
 }
 
 /** Write a desktop save. .label/.master paths go through the atomic temp +
- *  rename; anything else (PDF/PSD exports) is written directly, because the
+ *  rename; exports (PDF, PSD, AI) are written directly, because the
  *  dialog scopes only the exact file it returned and the capability globs
  *  cover only .label/.master and `-mask.pdf`/`-mask.psd` (no rename/remove),
  *  so a temp beside an export would be forbidden. */

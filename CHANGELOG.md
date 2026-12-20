@@ -4,6 +4,17 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Added
+- **File → Export → Export Illustrator (.ai)** saves one PDF-compatible file with outlined type and keylines, embedded images and overprinting White Ink. Use **Export Illustrator (.ai) As…** to choose a different destination. Illustrator open and re-save checks are pending.
+
+### Fixed
+- Fixed a macOS export failure that stopped Illustrator files with an uploaded white-ink mask from reaching the Save dialog.
+
+### Security
+- Captiva now allows WebAssembly compilation for Illustrator keyline export. JavaScript evaluation from text and remote scripts remain blocked.
+
 ## [0.1.128] - 2026-12-19
 
 ### Changed

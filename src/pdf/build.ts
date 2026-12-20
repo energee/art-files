@@ -38,7 +38,8 @@ import {
   translate,
   type Color,
   type PDFObject,
-  type PDFOperator,
+  PDFOperator,
+  PDFOperatorNames,
   type PDFRef,
   type Rotation,
 } from "pdf-lib";
@@ -46,13 +47,15 @@ import fontkit, { type Font, type TypeFeatures } from "@pdf-lib/fontkit";
 import type { FontFamilyId } from "../fontCatalog";
 import type { Fill } from "../types";
 import { bridgeOffsets } from "../strokes";
-import { digitStartX, type Face, type MeasureFace, type Mode, type PlacedBarcode, type PlacedImage, type PlacedText } from "../plan";
+import { digitStartX, MissingGlyphError, type Face, type MeasureFace, type Mode, type PlacedBarcode, type PlacedImage, type PlacedText } from "../plan";
 import { pageDrawsOn, type PlacedLayer, type PlacedPage } from "../planLayers";
 import * as L from "../layout";
 import { describeCodepoints, VARIATION_SELECTOR } from "../textheight";
 import { version } from "../../package.json";
 import { openFont } from "../fontkit";
-import { outlineText } from "./outline";
+import { barcodeDigit, outlineText } from "./outline";
+import { dilate } from "../ai/expand";
+import { outlineItems, type FaceFont } from "../ai/outline";
 import { embedWhiteInkMask, registerWhiteInk, whiteFill, whiteInkColorSpace, whiteStroke } from "./whiteInk";
 import { convertRasterToCmyk } from "./cmyk";
 import { createPrinterTransform, profileBytes, type PrinterProfile, type PrinterTransform } from "../icc";
@@ -374,9 +377,19 @@ function placeXObject(page: PDFPage, tag: string, ref: PDFRef, x: number, y: num
   }));
 }
 
+/** pdf-lib emits a nonzero fill before restoring graphics state. Keep the
+ *  PathOps union's even-odd fill on both the process and spot passes. */
+function keylineOperators(d: string, x: number, y: number, color: Color) {
+  const ops = drawSvgPath(d, { x, y, color, scale: 1, borderWidth: 0, borderColor: undefined });
+  const fill = ops.length - 2;
+  if (ops[fill].toString() !== PDFOperatorNames.FillNonZero) throw new Error("Expected an SVG fill operator.");
+  ops[fill] = PDFOperator.of(PDFOperatorNames.FillEvenOdd);
+  return ops;
+}
+
 function drawItems(
   page: PDFPage,
-  fonts: Fonts,
+  fonts: Fonts | undefined,
   items: readonly PlacedLayer[],
   embedded: Embedded,
   mode: Mode,
@@ -385,8 +398,8 @@ function drawItems(
   transform?: PrinterTransform,
 ) {
   const faceFont = (f: Face, family?: FontFamilyId, tracked = false) => {
-    const set = tracked ? fonts.tracked! : fonts;
-    const selected = family ? set.families?.[family] : set;
+    const set = tracked ? fonts?.tracked : fonts;
+    const selected = family ? set?.families?.[family] : set;
     if (!selected) throw new Error(`Missing PDF font family: ${family}`);
     return selected[f];
   };
@@ -415,7 +428,10 @@ function drawItems(
         for (const d of r.paths)
           page.drawSvgPath(d, { ...at, color: sc, borderColor: sc, borderWidth: 2 * r.stroke.w });
       }
-      for (const d of r.paths) page.drawSvgPath(d, { ...at, color });
+      for (const d of r.paths) {
+        if (r.fillRule === "evenodd") page.pushOperators(...keylineOperators(d, at.x, at.y, color));
+        else page.drawSvgPath(d, { ...at, color });
+      }
     } else if (r.kind === "page") {
       // Page art covers the PAGE and must not move with the design: it is
       // drawn under the bleed shift the rest of the list sits in (see
@@ -437,7 +453,10 @@ function drawItems(
       if (footprint) placeXObject(page, "MaskImage", footprint, rect.x, rect.y, rect.width, rect.height);
       else if (!r.printMask?.invert)
         page.drawRectangle({ ...rect, color: maskColor(r.printMask?.effect ?? "white", cmykOutput) });
-    } else drawBarcode(page, fonts, r, mode, cmykOutput, transform);
+    } else {
+      if (!fonts) throw new Error(`${r.id}: barcode was not outlined.`);
+      drawBarcode(page, fonts, r, mode, cmykOutput, transform);
+    }
   }
 }
 
@@ -484,7 +503,7 @@ export async function pdfMeasureFace(
   // when an export is about to stop.
   const faceName = (font: PDFFont) => openFont(bytesOf.get(font)!).fullName ?? font.name;
   if (!embedded[fallback]) throw new Error(`Missing measure font family: ${fallback}`);
-  return (text, size, face, family) => {
+  return (text, size, face, family, layerId) => {
     const selected = embedded[family ?? fallback];
     if (!selected) throw new Error(`Missing measure font family: ${family}`);
     const font = selected[face];
@@ -493,7 +512,7 @@ export async function pdfMeasureFace(
     // glyph by fontkit, so they are never missing.
     const missing = [...new Set([...text].filter((ch) =>
       !VARIATION_SELECTOR.test(ch) && !supported.has(ch.codePointAt(0)!)).map((ch) => ch.codePointAt(0)!))];
-    if (missing.length) throw new Error(`Cannot print ${describeCodepoints(missing)} in ${faceName(font)}. Replace these characters or choose a font that supports them.`);
+    if (missing.length) throw new MissingGlyphError(layerId, describeCodepoints(missing), faceName(font));
     return font.widthOfTextAtSize(text, size);
   };
 }
@@ -504,11 +523,11 @@ export async function pdfMeasureFace(
 const atGeometry = <T>(assets: Assets, read: () => T): T =>
   assets.geometry ? L.withGeometry(assets.geometry, read) : read();
 
-async function newDoc(assets: Assets, items: readonly PlacedLayer[]): Promise<{ doc: PDFDocument; page: PDFPage; fonts: Fonts }> {
+async function newDoc(assets: Assets, items: readonly PlacedLayer[], embedFonts = true) {
   const doc = await PDFDocument.create();
   doc.setCreationDate(PDF_EPOCH);
   doc.setModificationDate(PDF_EPOCH);
-  doc.registerFontkit(fontkit);
+  if (embedFonts) doc.registerFontkit(fontkit);
   const embedAll = async (features?: TypeFeatures): Promise<Fonts> => {
     const embed = (bytes: Assets["fonts"]): Promise<Fonts> => embedFaces(doc, bytes, true, features);
     const fonts = await embed(assets.fonts);
@@ -518,13 +537,13 @@ async function newDoc(assets: Assets, items: readonly PlacedLayer[]): Promise<{ 
     }
     return fonts;
   };
-  const fonts = await embedAll();
+  const fonts = embedFonts ? await embedAll() : undefined;
   // The plan charges letter spacing per character, but Tc adds it per shown
   // glyph, so a ligature (Barlow's f_f_i) would print a tracked run short
   // (#776). Tracked runs draw from a second, ligature-free embed, as the
   // canvas preview does under letterSpacing. Embedded only when a run needs
   // it, so an untracked label's bytes are unchanged.
-  if (items.some((r) => r.kind === "text" && r.tracking)) fonts.tracked = await embedAll({ liga: false });
+  if (fonts && items.some((r) => r.kind === "text" && r.tracking)) fonts.tracked = await embedAll({ liga: false });
   // Provenance for the printer's preflight: the release version, never a
   // build time, so identical input still builds identical bytes.
   doc.setProducer(`Captiva ${version}`);
@@ -637,11 +656,24 @@ export async function buildMaskPdf(items: readonly PlacedLayer[], assets: Assets
   return doc.save();
 }
 
+/** Open only the faces used for outlines, once per build, including imported families. */
+function outlineFonts(assets: Assets): FaceFont {
+  const faces = new Map<Uint8Array, Font>();
+  return (face, family) => {
+    const pack = family ? assets.fontFamilies?.[family] : assets.fonts;
+    if (!pack) throw new Error(`Missing PDF font family: ${family}`);
+    const bytes = pack[face];
+    let fk = faces.get(bytes);
+    if (!fk) { fk = openFont(bytes); faces.set(bytes, fk); }
+    return fk;
+  };
+}
+
 /** The same mask geometry, painted only in the printer's spot color.
  *  Builders supply the PDF geometry; replace their known placeholder gray
  *  operators before pushing them, never rewriting a serialized content stream. */
 function drawWhiteInk(
-  page: PDFPage, items: readonly PlacedLayer[], assets: Assets, embedded: Embedded,
+  page: PDFPage, items: readonly PlacedLayer[], font: FaceFont, embedded: Embedded,
   mask: PDFRef | undefined, footprints: Footprints,
 ) {
   const placeholder = grayscale(0);
@@ -665,16 +697,6 @@ function drawWhiteInk(
       borderColor: stroke ? placeholder : undefined, borderWidth: 2 * stroke,
     }), tint);
   };
-  // Each font face is opened at most once per pass, including custom families.
-  const faces = new Map<Uint8Array, Font>();
-  const font = (face: Face, family?: FontFamilyId) => {
-    const pack = family ? assets.fontFamilies?.[family] : assets.fonts;
-    if (!pack) throw new Error(`Missing PDF font family: ${family}`);
-    const bytes = pack[face];
-    let fk = faces.get(bytes);
-    if (!fk) { fk = openFont(bytes); faces.set(bytes, fk); }
-    return fk;
-  };
   if (!mask) withoutBleedShift(page, () => rect(0, 0, L.PAGE.w, L.PAGE.h, 1));
   for (const r of items) {
     if (r.kind === "text") {
@@ -683,7 +705,9 @@ function drawWhiteInk(
       paths(ds, 0, L.PAGE.h, maskTint(r.layer));
     } else if (r.kind === "paths") {
       if (r.stroke) paths(r.paths, r.x, y(r.y), maskTint(r.stroke.layer), r.stroke.w);
-      paths(r.paths, r.x, y(r.y), maskTint(r.layer));
+      if (r.fillRule === "evenodd") {
+        for (const d of r.paths) paint(keylineOperators(d, r.x, y(r.y), placeholder), maskTint(r.layer));
+      } else paths(r.paths, r.x, y(r.y), maskTint(r.layer));
     } else if (r.kind === "page") {
       if (!pageDrawsOn(r, "mask") || !mask) continue;
       withoutBleedShift(page, () => placeXObject(page, "WhiteMask", mask, r.x, y(r.y + r.h), r.w, r.h));
@@ -693,12 +717,7 @@ function drawWhiteInk(
       else if (r.asset && embedded.has(r.asset) && !r.printMask?.invert)
         rect(r.x, y(r.y + r.h), r.w, r.h, maskTint(r.printMask?.effect ?? "white"));
     } else {
-      const digits = r.digits.map((d) => outlineText(font("regular"), {
-        kind: "text", id: r.id, text: d.text, face: "regular", size: r.textSize,
-        x: digitStartX(d, r.rotated), y: d.y, rotated: r.rotated,
-        fill: r.fill, layer: r.fillLayer,
-        w: d.w, tracking: 0, stroke: null,
-      }));
+      const digits = r.digits.map((d) => outlineText(font("regular"), barcodeDigit(r, d)));
       if (r.S > 0 && r.stroke !== "none") {
         const tint = maskTint(r.strokeLayer);
         for (const b of r.geo.bars) rect(b.x, y(b.yTop + b.h), b.w, b.h, tint, r.S);
@@ -713,8 +732,20 @@ function drawWhiteInk(
 
 /** One print file: the art followed by an outlined, overprinting White Ink
  *  OCG. An optional output profile does not certify PDF/X conformance. */
-export async function buildPrintPdf(items: readonly PlacedLayer[], assets: Assets): Promise<Uint8Array> {
-  const { doc, page, fonts } = await newDoc(assets, items);
+export function buildPrintPdf(items: readonly PlacedLayer[], assets: Assets): Promise<Uint8Array> {
+  return combinedPdf(items, assets, outlineFonts(assets), true);
+}
+
+/** PDF-compatible Illustrator handoff. Only the input vectors and font
+ *  embedding differ from print; both plates draw the same outlined list. */
+export async function buildAiFile(items: readonly PlacedLayer[], assets: Assets): Promise<Uint8Array> {
+  const font = outlineFonts(assets);
+  const outlined = await outlineItems(items, font, dilate);
+  return combinedPdf(outlined, assets, font, false);
+}
+
+async function combinedPdf(items: readonly PlacedLayer[], assets: Assets, font: FaceFont, embedFonts: boolean): Promise<Uint8Array> {
+  const { doc, page, fonts } = await newDoc(assets, items, embedFonts);
   const transform = printerOutput(doc, assets);
   const embedded = await embedRasters(doc, items, assets, "print", transform);
   atGeometry(assets, () => {
@@ -731,7 +762,7 @@ export async function buildPrintPdf(items: readonly PlacedLayer[], assets: Asset
   }
   const footprints = await alphaFootprints(doc, items, embedded, whiteInkColorSpace(doc), [255], [0]);
   page.pushOperators(...white.begin);
-  atGeometry(assets, () => drawWhiteInk(page, items, assets, embedded, mask, footprints));
+  atGeometry(assets, () => drawWhiteInk(page, items, font, embedded, mask, footprints));
   page.pushOperators(...white.end);
   doc.setTitle(`${assets.title ?? "Label"} label`);
   return doc.save({ objectsPerTick: Infinity });

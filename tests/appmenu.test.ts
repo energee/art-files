@@ -54,13 +54,17 @@ describe("file menu", () => {
     expect(ids).not.toContain("project-new");
   });
 
-  it("names the .label commands Label and gives Save Master its ellipsis (it opens a review)", () => {
+  it("names label and Illustrator commands and gives Save Master its review ellipsis", () => {
     const file = APP_MENUS.find((menu) => menu.id === "file-menu")!;
     const texts = file.items.flatMap((entry) => entry.kind === "action" ? [entry.text] : []);
     expect(texts).toEqual([
       "New Tab", "Open Label…", "Close Tab", "Save Label", "Save Label As…",
       "Open Master…", "Save Master…", "Save Master As…",
     ]);
+    const exports = file.items.find((entry) => entry.kind === "submenu" && entry.id === "export-menu");
+    expect(exports?.kind === "submenu" && exports.items.flatMap((entry) =>
+      entry.kind === "action" && entry.id.startsWith("export-ai") ? [entry.text] : [],
+    )).toEqual(["Export Illustrator (.ai)", "Export Illustrator (.ai) As…"]);
   });
 });
 
