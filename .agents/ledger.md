@@ -2041,6 +2041,14 @@ no status, no attempts, no delta.
 - evidence: fix/qr-destination-editor at 21f99cc9 — 10 QR and semantic colour tests, scoped ESLint, Orca preview and PR checks passed after correcting the slug contrast. release/0.1.128 — 14 release and updater configuration tests passed, plus release checks against origin/main and --release label-lab-v0.1.127.
 - release: 0.1.128 patch release requested; synchronized npm, Cargo and Tauri versions and dated the queued notes.
 
+## 2026-12-20 Headless QR capacity validation (#849)
+- finding: [fail-fast/med] scripts/generate-lib.ts — --check accepted QR payloads that the print encoder rejected during generation.
+- status: fixed on fix/queue-849
+- attempts: 1/3
+- delta: Validate resolved QR payloads with the print encoder and resolved style, rotation and error correction during preflight. Report the layer and encoded byte count without writing output. Cover UTF-8, reference expansion, disabled and empty layers, --set replacement and batch error collection.
+- evidence: fix/queue-849 — npm test -- tests/generate.test.ts tests/generate-cli.test.ts tests/qr-options.test.ts passed 99 tests across three files. Spawned CLI cases using the actual Lolev master and a values job confirmed that 1,300 ASCII bytes fail both --check and generation at H, while both succeed at L; --check and failures create no output directory.
+- release: non-binary CLI validation and tests only; no Unreleased entry or version bump.
+
 ## 2026-12-19 Illustrator export in the editor (#597, #769)
 - status: tasks 10–15 done on feat/ai-export-runtime; draft pending Illustrator acceptance
 - delta: Added Export Illustrator and As in both export modes and all five languages. Kept the selected path private to the label and tab, including late writes. Missing glyphs and invalid codes offer Show layer. No new filesystem grants.

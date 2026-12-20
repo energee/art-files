@@ -12,6 +12,39 @@ const repo = join(__dirname, "..");
 const tsx = join(repo, "node_modules", ".bin", "tsx");
 const script = join(repo, "scripts", "generate.ts");
 
+describe("npm run generate QR capacity (#849)", () => {
+  it.each([
+    { ecLevel: "H", status: 1 },
+    { ecLevel: "L", status: 0 },
+  ])("check and generation agree for a values job at $ecLevel", ({ ecLevel, status }) => {
+    const caller = mkdtempSync(join(tmpdir(), "generate-qr-"));
+    try {
+      writeFileSync(join(caller, "values.json"), JSON.stringify({
+        values: { name: "QR Capacity", qr: "x".repeat(1300) },
+        overrides: { qr: { ecLevel } },
+      }));
+      const args = [script, join(repo, "masters", "lolev.master"), "values.json", "out", "--format", "pdf"];
+      const options = { cwd: repo, env: { ...process.env, INIT_CWD: caller }, encoding: "utf8" as const };
+      const check = spawnSync(tsx, [...args, "--check"], options);
+      expect(check.status, check.stderr).toBe(status);
+      expect(existsSync(join(caller, "out"))).toBe(false);
+      const generate = spawnSync(tsx, args, options);
+      expect(generate.status, generate.stderr).toBe(status);
+      if (status === 1) {
+        expect(check.stderr).toContain("qr: QR value is too long to encode (1300 bytes at error correction H)");
+        expect(generate.stderr).toBe(check.stderr);
+        expect(check.stdout).not.toContain("OK");
+        expect(existsSync(join(caller, "out"))).toBe(false);
+      } else {
+        expect(check.stdout).toContain("check: 1 job OK");
+        expect(existsSync(join(caller, "out", "qr-capacity.pdf"))).toBe(true);
+      }
+    } finally {
+      rmSync(caller, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("npm run generate working directory (#104)", () => {
   it("resolves relative --values and --out against INIT_CWD", () => {
     const caller = mkdtempSync(join(tmpdir(), "generate-cwd-"));
