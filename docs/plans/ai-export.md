@@ -1,8 +1,8 @@
 # Illustrator (.ai) export: outlined vectors, embedded rasters, White Ink
 
-Issue #597. Phase 1 plan plus the format proof (the issue's "First
-implementation gate"). Branch `feat/ai-export-plan`, worktree
-`.agents/worktrees/ai-export/`. No database changes, no schema migration.
+Issue #597. The draft exposes the outlined builder in the editor for testing.
+Illustrator acceptance (Task 1) is still open and blocks release. Opening the
+proof in Preview does not verify Illustrator import or round-tripping.
 
 ## What the print PDF draws today (src/pdf/build.ts, recorded at e45372b1)
 
@@ -34,11 +34,10 @@ attribute.
 
 Options:
 
-- **Chosen: PDF-compatible .ai.** The builder is
-  `buildPrintPdf(outlineItems(plan))`. A display-list pass replaces every text
-  item and every stroke with filled `paths` items. The unchanged print builder
-  then writes them, together with the existing spot, overprint, raster and
-  page-box code. There is no second renderer and no forked White Ink logic.
+- **Chosen: PDF-compatible .ai.** `buildAiFile` replaces every text item
+  and stroke with filled paths, then uses the combined print writer without
+  embedding fonts. Both formats share spot, overprint, raster and page-box
+  handling.
 - **Rejected: native AI private data.** It is undocumented and proprietary,
   and no licensable spec or library exists.
 - **Rejected: legacy PostScript AI (AI3 to AI8).** It is obsolete and has no
@@ -102,16 +101,15 @@ compilation only, not JavaScript eval.
 
 ## The format proof (done on this branch)
 
-- `scripts/ai-format-proof.ts` writes `proof/ai-format-proof.ai`
-  (about 95 KB, committed).
+- `scripts/ai-format-proof.ts` writes the committed `proof/ai-format-proof.ai`.
 - Regenerate it with `npx tsx scripts/ai-format-proof.ts`.
 - It plans real layers with the export measure (`pdfMeasureFace`) through
-  `planLayers`, outlines them, and calls the unchanged `buildPrintPdf`.
+  `planLayers` and calls `buildAiFile`.
 
 Contents:
 
-- Barlow Condensed Bold "office B8 AVATAR" at 44 pt, which exercises the
-  `f_f_i` ligature and the B/8/O/A counters.
+- Barlow Condensed Bold "office B8 AVATAR" at 44 pt with a black keyline
+  on White Ink, exercising the `f_f_i` ligature and the B/8/O/A counters.
 - A rotated Barlow run, "WAVE TOWER office".
 - A White Ink run, "WHITE INK 0O8", overlapping the process run.
 - The curved laurel SVG logo.
@@ -132,15 +130,9 @@ Contents:
 - The art raster embedded at 256x256 with Flate.
 - The uploaded mask embedded as a Separation image with an SMask.
 
-Ghostscript `tiffsep` shows the expected Black, Cyan and White Ink plates.
-
-**Proof limits, by design:**
-
-- Text and logo keylines are off. Glyph and curve dilation is Task 2. The
-  proof's outline pass throws on any live stroke rather than ship one.
-- `newDoc` still embeds the faces it is given as unreferenced subset fonts
-  (12 Font and 6 FontDescriptor objects in the proof). No page references
-  them. Removing them is Task 4.
+`tests/ai-build.test.ts` also checks for unreferenced font objects, the
+White Ink layer and the print page boxes. These checks cannot establish
+how Illustrator imports and saves the file.
 
 ## Open decisions (user)
 
@@ -193,13 +185,15 @@ task's gate is `npx tsc --noEmit` plus `npx vitest run <its test>`.
    - The output has no `Q`.
    Types: none new. Depends on: D1. Parallel with 3.
 
-   As built: all inputs union into one nonzero outline (`[]` or `[d]`), each
-   input string filled on its own as `drawSvgPath` draws it. Deviation: an
+   As built: all inputs union into one even-odd outline (`[]` or `[d]`), each
+   input string filled on its own as `drawSvgPath` draws it. Keeping the
+   PathOps fill rule preserves the o counter in the Lolev wordmark. Interior
+   discs bridge wide strokes that fold through tiny features. Deviation: an
    open centre-line returns its round-capped band, not `[]`, because the
    print PDF's live stroke draws that band; overlaps union into one contour.
    Only w ≤ 0 (or NaN) and no paths return `[]`. Skia's round joins come out
    as conics; each becomes one cubic (under 0.03% of the radius off).
-3. **Outline pass.** Create `src/ai/outline.ts` with
+3. **Done. Outline pass.** `src/ai/outline.ts` exposes
    `outlineItems(items: readonly PlacedLayer[], font: FaceFont, dilate): Promise<PlacedLayer[]>`.
    It promotes the proof's pass. It is an exhaustive switch over
    `PlacedLayer["kind"]` that ends in `never`. It handles:
@@ -208,7 +202,7 @@ task's gate is `npx tsc --noEmit` plus `npx vitest run <its test>`.
    - the barcode halo (bars and digits);
    - rasters and pages, passed through.
 
-   The script then imports it instead of carrying its own copy.
+   The proof uses this pass through `buildAiFile`.
    Test: `tests/ai-outline.test.ts`.
    - Every output item is `paths`, `image` or `page`.
    - Stroke items come before fill items.
@@ -218,7 +212,7 @@ task's gate is `npx tsc --noEmit` plus `npx vitest run <its test>`.
    - Missing glyphs throw.
    Types: `PlacedLayer`, `PlacedPaths`, `FaceFont = (face: Face, family?: FontFamilyId) => Font`.
    Depends on: 2 (an injected `dilate` makes it testable with a stub first).
-4. **AI builder, with no embedded fonts.** In `src/pdf/build.ts`, add
+4. **Done. AI builder, with no embedded fonts.** `src/pdf/build.ts` exports
    `buildAiFile(items, assets): Promise<Uint8Array>`. It calls
    `outlineItems`, then the print path, with `newDoc` told not to embed faces.
    Use one parameter, not a new options type.
@@ -230,26 +224,41 @@ task's gate is `npx tsc --noEmit` plus `npx vitest run <its test>`.
    - `buildPrintPdf` and `buildArtPdf` bytes and the goldens are unchanged
      (`tests/pdf-print-build.test.ts`, `tests/print-geometry-goldens.test.ts`).
    Depends on: 3.
-5. **Rendered parity with the print PDF.** At 600 DPI, render each plate of
+5. **Done for builder output. Rendered parity with the print PDF.** At 600 DPI, render each plate of
    the AI and of the print PDF with pdftoppm and Ghostscript `tiffsep`, the
    same rasterizer for both. Compare the process plates and the White Ink
    plate separately. Any allowance is bounded to contour edges and stated per
    fixture; there is no blanket percentage. Include image-free and
    transparent-image controls.
    Test: `tests/ai-render-parity.test.ts`. Depends on: 4.
-6. **Machine-readable codes.** Decode the AI's 600 DPI render with zxing-wasm
+
+   Poppler renders process RGB with the White Ink layer off; Ghostscript
+   separates the original files. The raster/mask control is pixel-exact.
+   For the vector and Collab fixtures: 1 px on spot contours, 2 px on
+   process contours. Acute tips allow 5 px only with the opposite edge
+   within 1 px. Single-pixel seams require a local RGB transition (up to
+   80 levels) or, for a Black gap, matching clear stock in both RGB renders.
+   These compare the original builder outputs, not an Illustrator resave.
+6. **Implemented. Machine-readable codes.** Decode the AI's 600 DPI render with zxing-wasm
    (as `tests/qr-print-decode.test.ts` does) to the exact payload. Cover
    UPC-A, EAN-13, Code 128 and QR, upright and in all four quarter-turns,
    over light, dark and textured backgrounds.
    Test: `tests/ai-code-decode.test.ts`. Depends on: 4. Parallel with 5.
-7. **Raster inventory and effective PPI.** Add
+
+   The solid-background UPC-A, EAN-13 and Code 128 fixtures and 11 shipped
+   dots QR payloads decode in all 168 combinations. Separately, **16 of 36
+   halo-only checks remain unreadable** in both print and AI: all three
+   linear codes on dark, and UPC-A on texture, at every turn. The test
+   records these as print limitations, not successful decodes. No artwork
+   changes or implied physical scan approval.
+7. **Done. Raster inventory and effective PPI.** `src/ai/rasterInventory.ts` exposes
    `rasterInventory(items, assets): { asset: string; px: [w, h]; placedPt: [w, h]; ppi: [x, y]; embedded: true }[]`.
    PPI comes from the actual cover or contain placement, not metadata.
    Test: `tests/ai-raster-inventory.test.ts`. A 1200 px image over 4 in gives
    300 PPI, over 8 in gives 150 PPI, and a cover crop uses the real scale.
    Lossless: the decoded embed equals the source for the checkerboard and
    alpha-edge fixtures. Depends on: 4. Parallel with 5 and 6.
-8. **Regression matrix fixtures.** Add the issue's matrix rows as synthetic
+8. **Done. Regression matrix fixtures.** Add the issue's matrix rows as synthetic
    fixtures:
    - Poppins and Barlow; AVATAR, WAVE TOWER, office; accents; tracking;
      alignment and justify; mixed weights; White Ink runs; rotated text.
@@ -270,10 +279,11 @@ task's gate is `npx tsc --noEmit` plus `npx vitest run <its test>`.
    build: the wasm compiles and `dilate` returns; without
    `'wasm-unsafe-eval'` it fails with a CSP CompileError. In that build the
    wasm (8.2 MB) and CanvasKit's JS (121 kB) are their own lazy files.
-10. **Export lifecycle.** In `src/useExport.ts`:
+10. **Done. Export lifecycle.** In `src/useExport.ts`:
     - widen `exportSingle`'s format to `"pdf" | "psd" | "ai"`;
     - add `printAi` to the destination memory, independent of PDF and PSD;
-    - add `exportAi(request)` with a lazy `import("@/pdf/build")`.
+    - add `exportAi(request)` through the print PDF's lazy imports and
+      module worker. Only the AI job outlines the artwork.
 
     Test: `tests/use-export-dom.test.tsx`.
     - The suggested name is `<label stem>.ai`, or the export base.
@@ -283,26 +293,26 @@ task's gate is `npx tsc --noEmit` plus `npx vitest run <its test>`.
     - The busy state is released after success, failure and cancel.
     - Repeated clicks start one job.
     Depends on: 4.
-11. **Destination memory across tabs and saves.** Save As, a first save,
+11. **Done. Destination memory across tabs and saves.** Save As, a first save,
     opening another label, or closing a tab must not leave an AI destination
     that overwrites another label's file.
     Test: `tests/save-races-dom.test.tsx`. Cover names with spaces and
     non-ASCII. Depends on: 10.
-12. **Native save filter and fs scope.** Add `.ai` to the export dialog's
-    filters (`src/files.ts`). Add `.ai` to the write scope only if re-saving
-    to a remembered path needs it, and broaden nothing else.
+12. **Done. Native save filter and fs scope.** `useExport` supplies the `.ai`
+    filter and `application/illustrator` to `saveThrough`. Tauri's dialog
+    grants the selected path for the session, so no new global scope is needed.
     Test: `tests/files.test.ts`, `tests/tauri-capabilities.test.ts`.
     Depends on: 10.
-13. **Commands, menu and palette.** Add **Export Illustrator (.ai)** and
+13. **Done. Commands, menu and palette.** Add **Export Illustrator (.ai)** and
     **Export Illustrator (.ai) As…** to the `App.tsx` command list, the
-    `AppMenu.tsx` Export submenu and `CommandMenu.tsx`. Use no shortcut and
+    `AppMenu.tsx` Export submenu and the palette it feeds. Use no shortcut and
     the existing `guardExport` blocked-label gate.
     Test: `tests/appmenu.test.ts`, `tests/app-ux-commands-dom.test.tsx`.
     Depends on: 10.
-14. **Locales.** Add both labels to all five `src/locales/*.ts` files, with no
+14. **Done. Locales.** Add both labels to all five `src/locales/*.ts` files, with no
     em dashes.
     Test: `tests/i18n.test.ts`. Depends on: 13.
-15. **Blocked labels and stale jobs.** Missing glyphs and invalid codes reuse
+15. **Done. Blocked labels and stale jobs.** Missing glyphs and invalid codes reuse
     the blocked-label toast. One coherent snapshot is taken per job, and an
     edit during the build follows the stale-result path.
     Test: `tests/export-blocked-toast-dom.test.tsx`. Depends on: 10.
@@ -356,8 +366,8 @@ and OS for each check.
    Direct Select reaches individual glyph, laurel, QR-module and barcode-bar
    paths. The laurel's curves are smooth curves, not polylines.
 4. **Text objects.** Select → Object → All Text Objects selects nothing.
-5. **Strokes.** No object has a stroke. The QR's black keyline is a filled
-   compound path behind the gold modules.
+5. **Strokes.** No object has a stroke. The black keylines behind the
+   "office B8 AVATAR" glyphs and gold QR modules are filled paths.
 6. **Swatches and separations.**
    - The Swatches panel has exactly one spot swatch named `White Ink`.
    - The White Ink objects use it.

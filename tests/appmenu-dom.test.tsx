@@ -50,6 +50,22 @@ function menuItem(label: string) {
   return item;
 }
 
+it("disables both Illustrator rows while busy without showing shortcuts", async () => {
+  const { container, root } = await renderMenu({}, ["export-ai", "export-ai-as"]);
+  try {
+    await openMenu(container, "File");
+    await press(subTrigger("Export"));
+    for (const label of ["Export Illustrator (.ai)", "Export Illustrator (.ai) As…"]) {
+      const row = menuItem(label);
+      expect(row.hasAttribute("data-disabled")).toBe(true);
+      expect(row.querySelector("[data-slot=menubar-shortcut]")).toBeNull();
+    }
+  } finally {
+    await act(async () => { root.unmount(); });
+    container.remove();
+  }
+});
+
 it("draws no icon on a row: only the text, shortcut and checkmark", async () => {
   const { container, root } = await renderMenu();
   try {

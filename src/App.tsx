@@ -1088,8 +1088,7 @@ export const DocumentEditor = memo(function DocumentEditor({
   // value field; the Layers list marks each with a dot.
   const errorList = Object.entries(errors).map(([id, e]) => `${rowById.get(id)?.layer.name ?? id}: ${e}`);
   const blocked = errorList.length > 0;
-  const selectInvalidLayer = () => {
-    const id = Object.keys(errors)[0];
+  const selectInvalidLayer = (id = Object.keys(errors)[0]) => {
     if (!id) return;
     setSelection({ ids: [id], anchor: id });
     editContent(id);
@@ -1118,6 +1117,15 @@ export const DocumentEditor = memo(function DocumentEditor({
   // replaces it rather than stacking another. The screen-reader status region
   // in the header announces the label becoming blocked.
   const blockedToast = useOwnedToast(active);
+  // A glyph error comes from measuring these rows, not the resolver. Drop
+  // its Show layer action on the next edit, even if a code is now invalid.
+  const glyphBlock = useRef(false);
+  useEffect(() => {
+    if (glyphBlock.current) {
+      glyphBlock.current = false;
+      blockedToast.clear();
+    }
+  }, [rows, blockedToast]);
   useEffect(() => { if (!blocked) blockedToast.clear(); }, [blocked, blockedToast]);
   // The renderers' message and the resolver's warnings (a label overriding a
   // layer the master lacks, an unknown variant, a reference to a missing layer)
@@ -1132,14 +1140,16 @@ export const DocumentEditor = memo(function DocumentEditor({
   useEffect(() => {
     if (warningText) warningToast.set(warningText, "warning"); else warningToast.clear();
   }, [warningText, warningToast]);
-  /** Wraps an export command's `run`: a blocked label shows the toast and
-   *  builds nothing. */
-  const guardExport = (run: () => void) => () => {
-    if (!blocked) return run();
+  function showExportBlock(description: string, layerId?: string) {
+    glyphBlock.current = layerId !== undefined;
     blockedToast.set(t("Can't export yet"), "error", {
-      description: blockedWhy,
-      action: { label: t("Show layer"), onClick: () => { setSidebarOpen(true); selectInvalidRef.current(); } },
+      description,
+      action: { label: t("Show layer"), onClick: () => { setSidebarOpen(true); selectInvalidRef.current(layerId); } },
     });
+  }
+  const guardExport = (run: () => void) => () => {
+    if (blocked) showExportBlock(blockedWhy);
+    else run();
   };
   const invalidLayers = useMemo(() => new Map(Object.entries(errors)), [errors]);
 
@@ -1292,14 +1302,18 @@ export const DocumentEditor = memo(function DocumentEditor({
   // What the tab strip, window title and export names call this document.
   const title = titleOf(drawLayers) || t("Untitled");
   const exportBase = exportBaseOf(drawLayers);
-  // The PDF/PSD exports and the export-in-flight state (useExport.ts). Its
+  // The PDF/PSD/AI exports and the export-in-flight state (useExport.ts). Its
   // exportStale runs from markDirty and edit above, which only fire from
   // handlers, after this render has declared it.
   const {
     exporting, exportStale, forgetExportPaths,
-    buildFull, exportPdfPlate, exportPsd,
+    buildFull, exportPdfPlate, exportPsd, exportAi,
   } = useExport({
     drawLayers, family, liveImages, planAssets: planAssetsOf, pageArt, title, exportBase,
+    onMissingGlyph: (id, characters) => {
+      const reason = t("This font cannot print {{characters}}. Replace them or choose another font.", { characters });
+      showExportBlock(`${rowById.get(id)?.layer.name ?? id}: ${reason}`, id);
+    },
     // A cancelled pair's warning offers Export again. It runs the menu's own
     // Export … As… command, so the label as it is now applies, and so does the
     // gate: no second export while one runs, and a blocked label shows the
@@ -1686,7 +1700,8 @@ export const DocumentEditor = memo(function DocumentEditor({
 
   /** What a completed Save means here: the document reads saved unless it
    *  changed during the write. */
-  const onProjectSaved = () => {
+  const onProjectSaved = (pathChanged: boolean) => {
+    if (pathChanged) forgetExportPaths();
     const current = savedAssetsRef.current;
     const unchanged = docRef.current === doc && current.texture === texture
       && current.mask === mask && current.customImages === customImages;
@@ -2494,6 +2509,10 @@ export const DocumentEditor = memo(function DocumentEditor({
       { id: "export-psd-as", label: t("Export PSD As…"),
         disabled: exportBusy, run: guardExport(() => void exportPsd({ labelPath: filePath, ask: true })) },
     ]),
+    { id: "export-ai", label: t("Export Illustrator (.ai)"),
+      disabled: exportBusy, run: guardExport(() => void exportAi({ labelPath: filePath })) },
+    { id: "export-ai-as", label: t("Export Illustrator (.ai) As…"),
+      disabled: exportBusy, run: guardExport(() => void exportAi({ labelPath: filePath, ask: true })) },
     { id: "pdf-cmyk", label: t("Use CMYK for PDFs"),
       run: () => onRenderChange({ ...render, cmykPdf: !render.cmykPdf }) },
     { id: "undo", label: t("Undo"), shortcut: "⌘Z", disabled: !canUndo, run: mutating(undo) },
@@ -3017,7 +3036,7 @@ export const DocumentEditor = memo(function DocumentEditor({
             <span role="status" data-export-status className="pointer-events-none absolute bottom-2 left-2 flex items-center gap-1.5 text-xs text-muted-foreground">
               {exporting && <>
                 <span className="size-3 animate-spin rounded-full border border-muted-foreground/40 border-t-foreground" />
-                {{ pdf: t("Building PDF…"), pdfs: t("Building PDFs…"), psd: t("Building PSD…"), psds: t("Building PSDs…") }[exporting]}
+                {{ pdf: t("Building PDF…"), pdfs: t("Building PDFs…"), psd: t("Building PSD…"), psds: t("Building PSDs…"), ai: t("Building Illustrator (.ai)…") }[exporting]}
               </>}
             </span>
             {/* Drop a texture or mask anywhere in the window; the overlay
