@@ -55,7 +55,7 @@ const native = vi.hoisted(() => {
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true, invoke: async () => null }));
 vi.mock("@tauri-apps/api/menu", () => native.api);
 import { APP_MENUS, AppMenu, actionsIn } from "@/components/AppMenu";
-import { recentLabels, rememberRecent, setRecentOpener } from "@/recent";
+import { forgetRecent, recentLabels, rememberRecent, setRecentOpener } from "@/recent";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -113,6 +113,49 @@ it("lists recent labels by name, opens one, rebuilds on change, and clears", asy
     expect(recentLabels()).toEqual([]);
     expect(rows()).toEqual(["Clear Menu"]);
     expect(native.items.get("recent-menu")!.children[0].opts.enabled).toBe(false);
+  } finally {
+    unregister();
+    await unmount();
+  }
+});
+
+it.each([
+  {
+    kind: "macOS/Linux",
+    paths: ["/2025/Labels/Été & IPA.label", "/2026/Labels/Été & IPA.label"],
+    titles: ["Été && IPA.label: 2026/Labels", "Été && IPA.label: 2025/Labels"],
+  },
+  {
+    kind: "Windows",
+    paths: ["C:\\2025\\Labels\\Été & IPA.label", "C:\\2026\\Labels\\Été & IPA.label"],
+    titles: ["Été && IPA.label: 2026\\Labels", "Été && IPA.label: 2025\\Labels"],
+  },
+  {
+    kind: "UNC",
+    paths: ["\\\\brewery-a\\share\\Labels\\Été & IPA.label", "\\\\brewery-b\\share\\Labels\\Été & IPA.label"],
+    titles: ["Été && IPA.label: brewery-b\\share\\Labels", "Été && IPA.label: brewery-a\\share\\Labels"],
+  },
+])("disambiguates $kind paths on rebuild and opens the chosen original path", async ({ paths, titles }) => {
+  rememberRecent(paths[0]);
+  const opened: string[] = [];
+  const unregister = setRecentOpener((path) => opened.push(path));
+  const unmount = await mount();
+  try {
+    expect(rows()).toEqual(["Été && IPA.label", "—", "Clear Menu"]);
+
+    await act(async () => { rememberRecent(paths[1]); });
+    await settle();
+    expect(rows()).toEqual([...titles, "—", "Clear Menu"]);
+
+    await act(async () => {
+      native.items.get("recent-menu")!.children[0].opts.action!();
+      native.items.get("recent-menu")!.children[1].opts.action!();
+    });
+    expect(opened).toEqual([paths[1], paths[0]]);
+
+    await act(async () => { forgetRecent(paths[1]); });
+    await settle();
+    expect(rows()).toEqual(["Été && IPA.label", "—", "Clear Menu"]);
   } finally {
     unregister();
     await unmount();

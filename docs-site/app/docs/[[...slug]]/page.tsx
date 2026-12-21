@@ -4,6 +4,9 @@ import { notFound } from 'next/navigation';
 import { getMDXComponents } from '@/components/mdx';
 import type { Metadata } from 'next';
 import { createRelativeLink } from 'fumadocs-ui/mdx';
+import { getSiteUrl } from '@/lib/shared';
+
+export const dynamicParams = false;
 
 function requirePage(slug: string[] | undefined) {
   const page = source.getPage(slug);
@@ -47,7 +50,9 @@ export async function generateMetadata(
   return {
     title: page.data.title,
     description: page.data.description,
+    alternates: { canonical: getSiteUrl(`${page.url}/`) },
     openGraph: {
+      url: getSiteUrl(`${page.url}/`),
       images: getPageImageUrl(page).url,
     },
   };

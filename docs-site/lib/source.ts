@@ -1,6 +1,6 @@
 import { loader } from 'fumadocs-core/source';
 import { lucideIconsPlugin } from 'fumadocs-core/source/lucide-icons';
-import { docsContentRoute, docsImageRoute, docsRoute } from './shared';
+import { docsContentRoute, docsImageRoute, docsRoute, getSiteUrl } from './shared';
 import { defineDocs } from 'fumadocs-mdx/macro';
 import { applyMdxPreset } from 'fumadocs-mdx/config';
 import { metaSchema, pageSchema } from 'fumadocs-core/source/schema';
@@ -43,7 +43,7 @@ function pageAssetUrl(page: DocsPage, route: string, fileName: string) {
 
   return {
     segments,
-    url: `/${parts.join('/')}`,
+    url: getSiteUrl(`/${parts.join('/')}`),
   };
 }
 
@@ -57,8 +57,12 @@ export function getPageMarkdownUrl(page: DocsPage) {
 
 export async function getLLMText(page: DocsPage) {
   const processed = await page.data.getText('processed');
+  const markdown = processed.replaceAll(
+    /\]\((\/(?!\/)[^)]*)\)/g,
+    (_match, path: string) => `](${getSiteUrl(path)})`,
+  );
 
-  return `# ${page.data.title} (${page.url})
+  return `# ${page.data.title} (${getSiteUrl(`${page.url}/`)})
 
-${processed}`;
+${markdown}`;
 }
