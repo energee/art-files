@@ -578,6 +578,60 @@ describe("runGenerate", () => {
     });
   });
 
+  it("QR preflight counts encoded UTF-8 bytes, not characters (#849)", async () => {
+    const io = memIo();
+    io.files.set("/v.json", json({
+      values: { name: "Unicode QR", qr: "🍺".repeat(400) },
+      overrides: { qr: { ecLevel: "H" } },
+    }));
+    const args = ["/v.json", "/out", "--format", "pdf"];
+    expect(await io.runLolev([...args, "--check"])).toBe(1);
+    expect(io.stderr.join("")).toContain("qr: QR value is too long to encode (1600 bytes at error correction H)");
+    io.stderr.length = 0;
+    expect(await io.runLolev(args)).toBe(1);
+    expect(io.stderr.join("")).toContain("qr: QR value is too long to encode (1600 bytes at error correction H)");
+    expect([...io.files.keys()]).toEqual(["/lolev.master", "/v.json"]);
+  });
+
+  it.each([
+    { scenario: "empty", qr: "", enabled: true, set: [] },
+    { scenario: "disabled", qr: "x".repeat(1300), enabled: false, set: [] },
+    { scenario: "replaced by --set", qr: "x".repeat(1300), enabled: true, set: ["--set", "qr=https://lolev.beer/"] },
+  ])("QR preflight matches printing when the value is $scenario (#849)", async ({ qr, enabled, set }) => {
+    const io = memIo();
+    io.files.set("/v.json", json({
+      values: { name: "QR Edge", qr },
+      overrides: { qr: { ecLevel: "H", enabled } },
+    }));
+    const args = ["/v.json", "/out", "--format", "pdf", ...set];
+    expect(await io.runLolev([...args, "--check"])).toBe(0);
+    expect([...io.files.keys()]).toEqual(["/lolev.master", "/v.json"]);
+    expect(await io.runLolev(args)).toBe(0);
+    expect((await PDFDocument.load(io.files.get("/out/qr-edge.pdf")!)).getTitle()).toBe("QR Edge label");
+  });
+
+  it("QR capacity is checked after expanding references (#849)", async () => {
+    const io = memIo();
+    io.files.set("/v.json", json({
+      values: { name: "x".repeat(650), qr: "{name}{name}" },
+      overrides: { qr: { ecLevel: "H" } },
+    }));
+    expect(await io.runLolev(["/v.json", "--check"])).toBe(1);
+    expect(io.stderr.join("")).toContain("qr: QR value is too long to encode (1300 bytes at error correction H)");
+  });
+
+  it("QR preflight collects other jobs' errors before building the batch (#849)", async () => {
+    const io = memIo();
+    io.files.set("/v.json", json([
+      { values: { name: "First", qr: "x".repeat(1300) }, overrides: { qr: { ecLevel: "H" } } },
+      { values: { name: "Second", barcode: "123" } },
+    ]));
+    expect(await io.runLolev(["/v.json", "/out", "--format", "pdf"])).toBe(1);
+    expect(io.stderr.join("")).toContain("qr: QR value is too long to encode");
+    expect(io.stderr.join("")).toMatch(/barcode:/);
+    expect([...io.files.keys()]).toEqual(["/lolev.master", "/v.json"]);
+  });
+
   it("--check reports characters the label font cannot print", async () => {
     const io = memIo();
     io.files.set("/v.json", json({ name: "Ale → 🍺" }));
