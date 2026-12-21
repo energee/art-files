@@ -270,7 +270,7 @@ describe("PSD QR squares", () => {
 });
 
 describe("added layers", () => {
-  // Candidate baseline: PSD raster review remains pending (goldens/README.md).
+  // PhotoCraft comparison for #874: goldens/README.md. Photoshop review remains pending.
   // sha256 of buildPsd's bytes for the shipped Lolev master, art and mask.
   // The shipped label must keep building byte-identical output — this fails
   // the moment the builder emits anything extra or differently. Both
@@ -288,9 +288,18 @@ describe("added layers", () => {
     const art = await buildPsd(items, assets, "art", { layers });
     const mask = await buildPsd(items, assets, "mask", { layers });
     expect({ art: hash(art), artLen: art.length, mask: hash(mask), maskLen: mask.length }).toEqual({
-      art: "4fe3b1b28b2822389ee437c48aaee81fbd73fdd4046220a7fc5925c724f782f4", artLen: 1169316,
-      mask: "bf53414efad788e5f78e25e2e868d89916c0f338a69da4f47c99cc5cf89695a8", maskLen: 1169838,
+      art: "991cfa88a897ffc74866467a2aee658ec0cedfd2cbd7ee664db1350c914b0703", artLen: 1169316,
+      mask: "0b1e24bb5956a44a37608035a4a41945cc76ff6d9e1051164cb55107d1fc1ed0", maskLen: 1169838,
     });
+  });
+
+  it.each(["art", "mask"] as const)("writes finite editable text bounds on the %s plate (#874)", async mode => {
+    const layers = flatLayers((await build({}, mode)).children).filter(layer => layer.text);
+    expect(layers.length).toBeGreaterThan(0);
+    for (const { name, text } of layers) {
+      const { left, top, right, bottom } = text!;
+      expect([left, top, right, bottom].every(Number.isFinite), name).toBe(true);
+    }
   });
 
   const at = { enabled: true, x: 28.68, y: 28.68, anchor: "left" } as const;
