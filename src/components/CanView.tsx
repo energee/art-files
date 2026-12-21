@@ -9,6 +9,7 @@ import { CanScene, type CanSceneMode } from "@/three/canScene";
 import { buildLabelTextures, type LabelTextures } from "@/three/labelTextures";
 import type { CanvasRenderSource } from "@/canvas/draw";
 import type { PaintedFrame } from "@/useOpeningFrame";
+import type { EditSurface } from "@/surface";
 import { refinePreview } from "@/three/previewDetail";
 import { planLayers } from "@/planLayers";
 import type { Layer } from "@/model/layers";
@@ -54,6 +55,9 @@ export const CanView = forwardRef<CanViewHandle, {
   bleedIn: number;
   /** Null while the foreground document is showing Label or Mask. */
   mode: CanSceneMode | null;
+  surface?: EditSurface;
+  /** Direct manipulation must not wait for the inspector's edit debounce. */
+  interactive?: boolean;
   /** Hidden warm-up after sustained intent, never a camera owner. */
   prepare?: CanSceneMode | null;
   /** Current dolly as a multiple of the mode's framing distance (1 = as
@@ -74,7 +78,7 @@ export const CanView = forwardRef<CanViewHandle, {
    *  corner this view's "rendering…" spinner uses, so the spinner stands down. */
   exporting?: boolean;
 }>(function CanView({
-  layers, source, opening, onFirstFrame, bleedIn, mode, prepare = null, cornerRadiusPct,
+  layers, source, opening, onFirstFrame, bleedIn, mode, surface, interactive, prepare = null, cornerRadiusPct,
   edgeSoftnessPct, curvePct, lightDeg, onZoom, initialView, onRenderError, exporting,
 }, ref) {
   const { t } = useTranslation();
@@ -137,6 +141,17 @@ export const CanView = forwardRef<CanViewHandle, {
   }, [running, visible, release]);
   useEffect(() => release, [release]);
 
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!surface || !scene || !visible) return;
+    surface.projection = scene.projection;
+    scene.onProjection = surface.refresh;
+    return () => {
+      scene.onProjection = undefined;
+      surface.projection = null;
+    };
+  }, [surface, visible]);
+
   // Schedule the opening build on the next task, not after an edit debounce.
   // Once a build starts, batch edits to avoid a ~3.4M px pass per key.
   // Inputs the last build already used (a re-entry with no edit since) skip
@@ -174,6 +189,16 @@ export const CanView = forwardRef<CanViewHandle, {
           scene.onDraw = undefined;
           return;
         }
+        // No worker, cache entry or second upload for transient pointers
+        // and keystrokes. Refine only after the draft stops changing.
+        if (interactive) {
+          scene.onDraw = undefined;
+          const timer = window.setTimeout(() => {
+            try { apply(detail.finish()); } catch (err) { failed(err); }
+          }, 150);
+          cancelIdle = () => window.clearTimeout(timer);
+          return;
+        }
         // An explicit zoom should not wait on a cache read or worker startup.
         if (Math.round(zoom * 100) > 100) {
           cancelDetail();
@@ -199,8 +224,8 @@ export const CanView = forwardRef<CanViewHandle, {
       show(lastBuilt.textures);
       return cancelDetail;
     }
-    setLoading(true);
-    const timer = setTimeout(() => {
+    if (!interactive) setLoading(true);
+    const build = () => {
       started.current = true;
       try {
         const frame = visible ? opening?.current : null;
@@ -209,7 +234,9 @@ export const CanView = forwardRef<CanViewHandle, {
           (art, foil) => {
             const width = scene.beginArtwork(art, foil);
             // Hidden preparation has no first frame to race. Paint only once.
-            return visible ? width : 0;
+            // While a gesture is moving, upload a matched art/mask draft;
+            // the idle refinement below promotes the final frame as usual.
+            return interactive ? 1200 : visible ? width : 0;
           }, frame ?? undefined);
         show(textures);
         lastBuilt = { source, layers, bleedIn, textures };
@@ -218,11 +245,16 @@ export const CanView = forwardRef<CanViewHandle, {
       } finally {
         setLoading(false);
       }
-    }, started.current ? 150 : 0);
+    };
+    if (interactive) {
+      const frame = requestAnimationFrame(build);
+      return () => { cancelAnimationFrame(frame); cancelDetail(); };
+    }
+    const timer = setTimeout(build, started.current ? 150 : 0);
     return () => { clearTimeout(timer); cancelDetail(); setLoading(false); };
     // onRenderError is a useState setter in App — identity-stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [running, visible, source, layers, bleedIn, opening, onFirstFrame]);
+  }, [running, visible, source, layers, bleedIn, opening, onFirstFrame, interactive]);
 
   useEffect(() => {
     if (target) sceneRef.current?.setMode(target);

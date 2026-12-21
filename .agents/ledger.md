@@ -2101,3 +2101,15 @@ no status, no attempts, no delta.
 - status: prepared on release/captiva-0.1.130; publication requires separate approval.
 - delta: Patch release for the PhotoCraft PSD text fix (#874) and dependency updates.
 - evidence: 11 release tests, locked Cargo metadata and production build passed on release/captiva-0.1.130.
+## 2026-12-22 In-place editing on rendered labels
+- finding: Rendered, Can and four-pack previews required leaving the view to edit label content and layout.
+- status: implemented on feat/rendered-editing
+- delta: The shared editor uses visible label coordinates for text, selection, gestures, guides and inspector placement. Empty space or Space-drag orbits; right-drag pans.
+- evidence: 623 tests across 47 suites, production build, Knip and ESLint excluding local `.superpowers` mockups passed on feat/rendered-editing. Unfiltered local lint reported only two unrelated `can-mock.js` files. Orca production smoke covered first-character placement, ABV validation, nudges, resize, drag, rich selection and replacement, shared four-pack edits, undo/redo and orbit. Touch covered by automated tests, not hardware.
+- release: binary-impacting; queued under Unreleased → Added, no version bump.
+
+## 2026-12-22 Mask text colors (#888)
+- finding: Opening the native text field replaced plate colors with artwork ink.
+- status: fixed on feat/rendered-editing; Mask and Compare retain the live draft on the plates beneath native selection.
+- evidence: 239 tests in 13 suites, production build and scoped ESLint passed. Orca verified rich selection, ABV and suffix in Mask, selection crossing the 50% divider and restoration of Label colors.
+- release: binary-impacting; Unreleased → Fixed, no version bump.

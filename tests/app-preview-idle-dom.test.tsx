@@ -20,7 +20,9 @@ vi.mock("../src/three/canScene", () => ({
 }));
 vi.mock("../src/three/labelTextures", () => ({ buildLabelTextures: textures }));
 vi.mock("../src/three/previewAssets", () => ({ startPreviewAssets: vi.fn() }));
-vi.mock("../src/components/PreviewCompare", () => ({ SNAP_PT: 6, PreviewCompare: () => null }));
+vi.mock("../src/components/PreviewCompare", () => ({
+  SNAP_PT: 6, PreviewCompare: ({ children }: React.PropsWithChildren) => children,
+}));
 vi.mock("../src/components/Rulers", () => ({ Rulers: () => null }));
 vi.mock("../src/masters", async (importOriginal) => {
   const original = await importOriginal<typeof Masters>();

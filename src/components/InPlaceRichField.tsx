@@ -46,8 +46,8 @@ function paintFor(faces: { base: Face; bold: Face }, st: Style, proof?: CanvasAs
  *  the sidebar field (useTextField), but the contenteditable sits over the
  *  layer's own spot on the sheet at label metrics, so `**bold**` and
  *  `_white ink_` show as bold and white ink rather than as punctuation. The
- *  canvas skips the layer for the session (see PreviewCompare's onEditSession), so this DOM
- *  text IS the layer while you type, and the Header/Bold/White-ink toggles
+ *  flat canvas skips the layer for the session, while SurfaceField keeps this
+ *  input transparent over a live projected scene. Header/Bold/White-ink toggles
  *  float above it as a fixed pill, portaled to <body> so App's CSS zoom
  *  scales the text with the artwork but never the toolbar chrome. */
 export function InPlaceRichField(props: {
@@ -160,6 +160,7 @@ export function InPlaceRichField(props: {
     <>
       <div
         ref={fieldRef}
+        data-surface-session="field"
         className="absolute"
         style={{
           ...place,
@@ -194,6 +195,7 @@ export function InPlaceRichField(props: {
       {createPortal(
         <div
           ref={toolbarRef}
+          data-surface-session="toolbar"
           // Portal events still bubble through the sheet's React handlers.
           onPointerDown={(e) => { rememberSelection(); e.stopPropagation(); }}
           onClick={(e) => e.stopPropagation()}
