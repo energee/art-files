@@ -10,6 +10,7 @@ that section to the new version (see .agents/release-steward.md).
 - Edit text, move and resize layers directly in Rendered and Can views. Drag empty space or hold Space while dragging to orbit. Editing any can in a four-pack updates all four.
 
 ### Fixed
+- Selecting or editing text in Mask keeps the blue and white plate colors, even when the comparison divider crosses the text.
 - Editable text in newly exported PSDs now opens in PhotoCraft with the intended fills instead of heavy black lettering.
 
 ## [0.1.129] - 2026-12-20

@@ -15,6 +15,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_RENDER } from "../src/settings";
 import { PAGE } from "../src/layout";
+import { planLayers } from "../src/planLayers";
 import type { Command } from "../src/components/CommandMenu";
 import type { Layer } from "../src/model/layers";
 import { boxOfLayer } from "./fixtures";
@@ -476,6 +477,32 @@ it("the inspector opens the only rich text field on the label, and Tab moves to 
   act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })); });
   await vi.waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Edit description text"));
   expect(probe.preview!.selected).toEqual(["description"]);
+});
+
+it("keeps the edited draft on the plate in Mask and Compare, without doubling Label text", () => {
+  const divider = sheet.querySelector('[role="separator"]')!;
+  const move = (key: string) => act(() => {
+    divider.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  });
+  move("End");
+  dblclickAt("abv");
+  const input = editorOf("abv") as HTMLInputElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "125");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const plateText = () => {
+    const { m, planAssets, skip } = probe.preview!.canvasRender!;
+    return planLayers(layers(), m, planAssets, { skip })
+      .map(item => item.kind === "text" && item.id === "abv" ? item.text : "").join("");
+  };
+  // The rejected number still needs to be readable while correcting it.
+  expect(plateText()).toContain("125");
+  move("ArrowLeft");
+  expect(plateText()).toContain("125");
+  move("Home");
+  expect(plateText()).toBe("");
+  expect(input.value).toBe("125");
 });
 
 it("filters Style on the label and picks a suggestion without selecting the artwork underneath", () => {

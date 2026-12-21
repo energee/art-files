@@ -1337,11 +1337,12 @@ export const DocumentEditor = memo(function DocumentEditor({
   // The render source for BOTH views, assembled off the asset inputs alone
   // (useRenderSource.ts): what the preview draws with, and the font metrics
   // and plan assets the hit boxes and the die check measure with.
+  // Only Label replaces the edited layer with DOM ink. With the divider
+  // exposed the plates must paint their own fills, strokes and inline runs.
+  const domInk = twoD && split === 0;
   const { canvasAssets, canvasSource: originalSource, previewReady, assetsFailed } = useRenderSource({
     active, keepSource, family, fontOverrides, liveImages, texture, mask,
-    // The sheet replaces the active layer with DOM ink. A curved surface
-    // keeps its actual ink in both textures and projects only the caret.
-    bgOn: pageOn("background"), maskOn: pageOn("mask"), guides, editSession: twoD ? editSession : null,
+    bgOn: pageOn("background"), maskOn: pageOn("mask"), guides, editSession: domInk ? editSession : null,
     pageArt, planAssets: planAssetsOf, assetError,
   });
   const proofProfile = render.cmykPdf ? render.printerProfile : undefined;
@@ -1415,17 +1416,17 @@ export const DocumentEditor = memo(function DocumentEditor({
     shared, patchMany: (entries, held = false) => patchMany(entries, held), rowBoxes, waitForBoxes,
   });
   const { picker } = anchors;
-  // The lit material shows the actual draft, even an incomplete number.
+  // The plates and lit material show the actual draft, even an incomplete number.
   // Never substitute a placeholder under the caret or change export inputs.
   const previewLayers = useMemo(() => {
-    if (twoD || !editSession) return anchors.previewLayers;
+    if (domInk || !editSession) return anchors.previewLayers;
     return anchors.previewLayers.map(layer => {
       if (layer.id !== editSession || layer.kind !== "text") return layer;
       const stored = label.values[editSession];
       const draft = errors[editSession] && stored !== undefined ? withStoredValue(layer, stored) : layer;
       return { ...draft, placeholder: undefined };
     });
-  }, [anchors.previewLayers, editSession, twoD, errors, label.values]);
+  }, [anchors.previewLayers, editSession, domInk, errors, label.values]);
   const surfaceGuides = useMemo(() => {
     if (twoD || !showGuides) return;
     const locked = layoutGuides(marginPt);

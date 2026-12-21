@@ -481,6 +481,7 @@ export const PreviewCompare = forwardRef<
       // The pasteboard around this sheet belongs to the pane, not to us: the
       // pane's own click handler deselects when a click misses this box.
       data-slot="label-sheet"
+      data-plate-ink={!surface && maskShown ? "" : undefined}
       tabIndex={surface ? -1 : undefined}
       className={surface ? "relative size-full overflow-hidden" : "relative m-auto w-full overflow-hidden border border-plate-edge bg-input"}
       style={surface ? undefined : {
