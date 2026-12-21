@@ -10,7 +10,9 @@ import { DEFAULT_RENDER } from "../src/settings";
 
 const probe = vi.hoisted(() => ({ loads: 0 }));
 vi.mock("../src/three/previewAssets", () => ({ startPreviewAssets: vi.fn() }));
-vi.mock("../src/components/PreviewCompare", () => ({ SNAP_PT: 6, PreviewCompare: () => null }));
+vi.mock("../src/components/PreviewCompare", () => ({
+  SNAP_PT: 6, PreviewCompare: ({ children }: React.PropsWithChildren) => children,
+}));
 // The factory runs when the module is first imported, so `loads` counts
 // imports of CanView.
 vi.mock("../src/components/CanView", () => {

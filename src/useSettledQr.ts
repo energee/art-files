@@ -1,9 +1,8 @@
-// useSettledQr.ts — the layers the 2D preview and the die check plan from:
+// useSettledQr.ts — the layers the previews and the die check plan from:
 // the draw layers with each QR held at its last settled value while its
 // payload is changing. Encoding a QR is the costliest part of a plan, so a
 // field that feeds the QR URL would otherwise re-encode it per keystroke
-// (#722). Preview only: the exports and the 3D view (its own debounce) plan
-// from the live layers, so nothing built ever carries a stale code.
+// (#722). Exports always plan from the live layers.
 import { useEffect, useMemo, useState } from "react";
 import type { Layer } from "@/model/layers";
 

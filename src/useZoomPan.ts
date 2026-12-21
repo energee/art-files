@@ -106,6 +106,12 @@ export function useZoomPan(
   // not through a render. The readout leaves a focused field alone: that is
   // the operator's draft, and the settled zoom corrects it on blur.
   useLayoutEffect(() => {
+    // The sheet hosts the 3D viewport too; only its camera zooms there.
+    if (!is2d) {
+      zoomLayer.current?.style.removeProperty("transform");
+      zoomLayer.current?.style.removeProperty("--preview-zoom");
+      return;
+    }
     let paintedZoom: number | undefined;
     const paint = () => {
       const { z, x, y } = liveView.get();
@@ -121,7 +127,7 @@ export function useZoomPan(
     };
     paint();
     return liveView.subscribe(paint);
-  }, [liveView]);
+  }, [is2d, liveView]);
   // The zoom as React sees it: what the raster density and the readout's
   // value read. Trails liveView through a gesture.
   const [zoom, setZoom] = useState(1);

@@ -43,6 +43,10 @@ import { paneBounds, toolbarPosition } from "./inspectorPlacement";
 import { InPlacePlainField } from "./InPlacePlainField";
 import { usesRichText } from "./TextEditor";
 import { useSheetPress } from "./useSheetPress";
+import type { EditSurface } from "@/surface";
+import type { Box } from "@/model/place";
+import { SurfaceField } from "./SurfaceField";
+import { SurfaceOverlay } from "./SurfaceOverlay";
 import { useHoveredLayer, type LayerHover } from "./layerHover";
 import type { LiveView } from "@/useZoomPan";
 import type { Patch } from "./LayerInspectorControls";
@@ -84,10 +88,14 @@ export interface PreviewCompareHandle {
 export const PreviewCompare = forwardRef<
   PreviewCompareHandle,
   {
-    /** The render source: fonts + decoded bitmaps for drawPlate. Null means
-     *  "not ready yet / a 3D view is up / a hidden tab" — nothing shows, so
-     *  the canvases empty, and hit-testing is skipped rather than guessed. */
+    /** Only the front tab has a render source. */
     canvasRender: CanvasRenderSource | null;
+    /** The lazy scene stays inside the sheet so canvas presses go through
+     * the same editor even while its geometry and camera change. */
+    children?: React.ReactNode;
+    surface?: EditSurface;
+    surfaceBoxes?: ReadonlyMap<string, Box>;
+    surfaceGuides?: React.ComponentProps<typeof SurfaceOverlay>["guides"];
     painted?: React.RefObject<PaintedFrame | null>;
     /** The resolved layers that draw (enabled, values applied), in draw
      *  order — what the display list, the hit boxes and the drag targets are
@@ -165,6 +173,7 @@ export const PreviewCompare = forwardRef<
   }
 >(function PreviewCompare(
   {
+    children, surface, surfaceBoxes, surfaceGuides,
     canvasRender, painted, layers, editLayerOf, selected, hover, onPick, onEditText, onEditCommit, onEditUppercase, onEditType, fontFamily, onDrag,
     onDragCancel, onResize, onEditSession, onTransforming, liveView, onOpenProperties, onTabOut, onSplit, bleed, cornerRadiusPct, zoom, bleedIn, onRenderError, unit,
   },
@@ -199,7 +208,7 @@ export const PreviewCompare = forwardRef<
   // (a bad binding, an unparsable payload) is caught by the paint effect
   // below, so the last frame stays up.
   const plan = useMemo<ReturnType<typeof planLayerScene> | Error | null>(() => {
-    if (!canvasRender) return null;
+    if (!canvasRender || surface) return null;
     try {
       return planLayerScene(layers, canvasRender.m, canvasRender.planAssets, { skip: canvasRender.skip });
     } catch (err) {
@@ -207,10 +216,10 @@ export const PreviewCompare = forwardRef<
     }
     // bleedIn is unused in here, but the plan reads the page size it sets (#789).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layers, canvasRender, bleedIn]);
+  }, [layers, canvasRender, bleedIn, surface]);
 
-  const hitBoxes = useMemo(() => plan && !(plan instanceof Error)
-    ? hitBoxesFromLayout(layers, plan.boxes) : [], [layers, plan]);
+  const layout = surface ? surfaceBoxes : plan && !(plan instanceof Error) ? plan.boxes : undefined;
+  const hitBoxes = useMemo(() => layout ? hitBoxesFromLayout(layers, layout) : [], [layers, layout]);
   const boxesById = useMemo(() => new Map(hitBoxes.map((b) => [b.id, b])), [hitBoxes]);
   // An invisible mask should never intercept a click on the artwork.
   const artHits = useMemo(() => {
@@ -271,6 +280,13 @@ export const PreviewCompare = forwardRef<
     // synthesized click still lands over it; ignore anything whose target
     // is the handle so finishing a drag can't change the selection.
     if (e.target instanceof Element && e.target.closest('[data-slot="resizable-handle"]')) return undefined;
+    if (surface) {
+      const hit = surface.projection?.pick(e.clientX, e.clientY);
+      if (!hit) return null;
+      // A hover over a second can must not re-anchor an active edit.
+      if (e.type !== "pointermove") surface.copy = hit.copy;
+      return hitTestBoxes(hit.x, hit.y, hitBoxes);
+    }
     const p = pagePointOf(pageElement.current!, e.clientX, e.clientY);
     if (!p) return undefined;
     return hitTestBoxes(p.xPt, p.yPt, p.xPt < PAGE.w * split / 100 ? hitBoxes : artHits);
@@ -297,7 +313,9 @@ export const PreviewCompare = forwardRef<
     if (layer?.kind !== "text" || !canvasRender || !b || !pageElement.current) return false;
     const sheet = pageElement.current;
     // Never hand keyboard focus to an editor clipped by the sheet or pane.
-    if (!("clientX" in from)) {
+    if (surface) {
+      if (!("clientX" in from) && !surface.focus(b, from)) return false;
+    } else if (!("clientX" in from)) {
       const r = sheet.getBoundingClientRect();
       const sx = r.width / PAGE.w, sy = r.height / PAGE.h;
       if (!sx || !sy || r.left + b.x * sx < Math.max(from.left, r.left)
@@ -313,11 +331,17 @@ export const PreviewCompare = forwardRef<
 
   // Presses on the sheet and its ticks: move, resize, tap, double-tap.
   const press = useSheetPress({
-    pageElement, boxesById, editing, sessionRef, toolbarRef, endEditing: () => setEditing(null),
+    pageElement, surface, boxesById, editing, sessionRef, toolbarRef, endEditing: () => setEditing(null),
     hitOf, startEditing: (e, id) => startEditing(id, e),
     selected, onPick, onDrag, onResize, onDragCancel,
   });
   const { snap, readout, cancelLayerGesture } = press;
+  // A camera/mode switch invalidates a drag's coordinate system and any
+  // editor tied to a particular copy of the label.
+  useLayoutEffect(() => {
+    setEditing(null);
+    if (press.gesture.layerGestureArmed()) cancelLayerGesture();
+  }, [surface, cancelLayerGesture, press.gesture]);
   // The readout's lifetime covers a real drag/resize, not a click or tap.
   const transforming = !!readout;
   useLayoutEffect(() => { onTransforming?.(transforming); }, [onTransforming, transforming]);
@@ -367,7 +391,7 @@ export const PreviewCompare = forwardRef<
         e.target instanceof Node
         && !sessionRef.current?.contains(e.target)
         && !toolbarRef.current?.contains(e.target)
-        && !(e.target instanceof Element && e.target.closest('[data-slot="inline-font-list"]'))
+        && !(e.target instanceof Element && e.target.closest('[data-slot="inline-font-list"], [data-surface-session]'))
         // Sheet presses close in useSheetPress, which remembers that a
         // deliberate click should continue editing the next text layer.
         && !pageElement.current?.contains(e.target)
@@ -399,7 +423,7 @@ export const PreviewCompare = forwardRef<
 
   // A change of input type can replace the portal mid-session.
   const toolbarKind = editLayer?.kind !== "text" || !editBox ? null
-    : usesRichText(editLayer) ? "rich" : !editLayer.input && editLayer.choices?.length ? "choices" : null;
+    : usesRichText(editLayer) ? "rich" : surface || editLayer.choices?.length ? "plain" : null;
   const position = useStableCallback(() => {
     const tools = toolbarRef.current;
     const sheet = pageElement.current;
@@ -407,7 +431,7 @@ export const PreviewCompare = forwardRef<
     const bounds = paneBounds(sheet.closest<HTMLElement>('[data-slot="preview-pane"]'));
     tools.style.maxWidth = `${bounds.right - bounds.left}px`;
     const { width, height } = tools.getBoundingClientRect();
-    const { left, top } = toolbarPosition(sheet.getBoundingClientRect(), editBox, bounds, width, height);
+    const { left, top } = toolbarPosition(sheet.getBoundingClientRect(), editBox, bounds, width, height, surface);
     tools.style.left = `${left}px`;
     tools.style.top = `${top}px`;
   });
@@ -421,7 +445,7 @@ export const PreviewCompare = forwardRef<
     observer.observe(pane ?? sheet.parentElement!);
     observer.observe(sheet);
     observer.observe(tools);
-    const unsubscribe = liveView?.subscribe(position);
+    const unsubscribe = (surface ?? liveView)?.subscribe(position);
     window.visualViewport?.addEventListener("resize", position);
     window.visualViewport?.addEventListener("scroll", position);
     return () => {
@@ -430,12 +454,13 @@ export const PreviewCompare = forwardRef<
       window.visualViewport?.removeEventListener("resize", position);
       window.visualViewport?.removeEventListener("scroll", position);
     };
-  }, [editing, toolbarKind, liveView, position]);
+  }, [editing, toolbarKind, liveView, position, surface]);
 
   // Hold still while typing unless the text grows under the toolbar.
   useLayoutEffect(() => {
     const tools = toolbarRef.current;
     if (!tools || !editBox || tools.contains(document.activeElement)) return;
+    if (surface) { position(); return; }
     const sheet = pageElement.current!.getBoundingClientRect();
     const scale = sheet.width / PAGE.w;
     const x = sheet.left + editBox.x * scale;
@@ -443,7 +468,7 @@ export const PreviewCompare = forwardRef<
     const p = tools.getBoundingClientRect();
     if (p.left < x + editBox.w * scale && p.right > x
       && p.top < y + editBox.h * scale && p.bottom > y) position();
-  }, [editBox, position]);
+  }, [editBox, position, surface]);
   const hovered = useHoveredLayer(hover);
   const hoverBox = hovered && !transforming && !selected.includes(hovered) && hovered !== editing
     ? boxesById.get(hovered) : undefined;
@@ -456,8 +481,9 @@ export const PreviewCompare = forwardRef<
       // The pasteboard around this sheet belongs to the pane, not to us: the
       // pane's own click handler deselects when a click misses this box.
       data-slot="label-sheet"
-      className="relative m-auto w-full overflow-hidden border border-plate-edge bg-input"
-      style={{
+      tabIndex={surface ? -1 : undefined}
+      className={surface ? "relative size-full overflow-hidden" : "relative m-auto w-full overflow-hidden border border-plate-edge bg-input"}
+      style={surface ? undefined : {
         // Width cap in the style object, not the class list, so the 3D scene
         // can import the same rule (fitSheetWidth) and frame its label to
         // this sheet: at most PREVIEW_MAX_W, and no wider than the zoom
@@ -472,12 +498,18 @@ export const PreviewCompare = forwardRef<
       }}
       {...press.sheet}
       onPointerMoveCapture={(e) => {
+        press.sheet.onPointerMoveCapture(e);
         if (!hover || e.buttons || e.pointerType === "touch") return;
         // Portaled tools, the comparison divider and handles aren't artwork.
         hover.set(e.target instanceof HTMLCanvasElement || e.target === e.currentTarget ? hitOf(e) ?? null : null);
       }}
       onPointerLeave={() => hover?.set(null)}
     >
+      {children}
+      {surface ? (
+        <SurfaceOverlay surface={surface} frames={frames} hoverBox={hoverBox} groupBox={groupBox}
+          editing={editing} press={press} boxesById={boxesById} unit={unit} guides={surfaceGuides} />
+      ) : <>
       {(canvasRender || !painted) && <>
         <canvas ref={artCanvas} className="absolute inset-0 h-full w-full" />
         <canvas
@@ -612,12 +644,8 @@ export const PreviewCompare = forwardRef<
           </div>
         </div>
       ))}
-      {/* IN-PLACE editor — the one editor every text layer gets. The render
-          source skips the layer for the session (see onEditSession), so the
-          editor's styled text IS the layer while you type. Rich layers get
-          the lines field with its pill toolbar; a number/code layer, or one
-          with choices, the plain box (InPlacePlainField), turned with the
-          text for a rotated layer. */}
+      </>}
+      {/* The same native field owns typing and history in every mode. */}
       {editing && editLayer?.kind === "text" && editBox && canvasRender && (() => {
         const layer = editLayer;
         const b = editBox;
@@ -632,8 +660,7 @@ export const PreviewCompare = forwardRef<
           close();
           return true;
         };
-        if (usesRichText(layer)) {
-          return (
+        const field = usesRichText(layer) ? (
             <InPlaceRichField
               key={editing}
               layer={layer}
@@ -644,7 +671,7 @@ export const PreviewCompare = forwardRef<
                 if (onEditType(editing, patch, !edited.current)) edited.current = true;
               })}
               box={b}
-              point={startPoint}
+              point={surface ? undefined : startPoint}
               onTabOut={tabOut}
               onApply={apply}
               onUppercase={(uppercase) => {
@@ -656,9 +683,7 @@ export const PreviewCompare = forwardRef<
               toolbarRef={toolbarRef}
               onOpenProperties={onOpenProperties}
             />
-          );
-        }
-        return (
+        ) : (
           <InPlacePlainField
             key={editing}
             layer={layer}
@@ -673,6 +698,12 @@ export const PreviewCompare = forwardRef<
             fieldRef={sessionRef}
           />
         );
+        return surface ? (
+          <SurfaceField key={editing} surface={surface} box={b} fieldRef={sessionRef}
+            point={layer.input === "number" ? undefined : startPoint} rotated={layer.rotation === 90}>
+            {field}
+          </SurfaceField>
+        ) : field;
       })()}
     </div>
   );

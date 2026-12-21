@@ -6,6 +6,9 @@ that section to the new version (see .agents/release-steward.md).
 
 ## [Unreleased]
 
+### Added
+- Edit text, move and resize layers directly in Rendered and Can views. Drag empty space or hold Space while dragging to orbit. Editing any can in a four-pack updates all four.
+
 ### Fixed
 - Editable text in newly exported PSDs now opens in PhotoCraft with the intended fills instead of heavy black lettering.
 

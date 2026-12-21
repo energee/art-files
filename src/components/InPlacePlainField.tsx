@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { cqh, inkOf, pageBox, SEL_PAD, textStroke } from "./previewOverlay";
 import { tabOutKey } from "./TextEditor";
 import type { CanvasAssets } from "@/canvas/draw";
+import { useSurfaceEditing } from "./SurfaceField";
 
 /** Keep the value as typed and flag it when the sidebar's check rejects it. */
 export function InPlacePlainField(props: {
@@ -38,6 +39,7 @@ export function InPlacePlainField(props: {
   toolbarRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const { t } = useTranslation();
+  const projected = useSurfaceEditing();
   const { layer, fontCss, box: b, measure, onApply, onClose, fieldRef } = props;
   const st = layer.style;
   const rotated = layer.rotation === 90;
@@ -74,6 +76,7 @@ export function InPlacePlainField(props: {
   return (
     <div
       ref={fieldRef}
+      data-surface-session="field"
       className="absolute"
       style={{
         ...pageBox(b.x, b.y, b.w, b.h, SEL_PAD),
@@ -171,14 +174,18 @@ export function InPlacePlainField(props: {
           <span className="whitespace-nowrap">{layer.suffix}</span>
         )}
       </div>
-      {picker.list && createPortal(
-        <div ref={props.toolbarRef} className="fixed z-50 w-60"
-          onPointerDown={(e) => e.stopPropagation()}>
+      {(picker.list || projected) && createPortal(
+        <div ref={props.toolbarRef} data-surface-session="toolbar" className="fixed z-50 w-60"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}>
           {picker.list}
+          {projected && !check.ok && (
+            <p id={errorId} role="alert" className="rounded-sm bg-popover px-1 font-sans text-xs text-destructive-text shadow-sm">{check.error}</p>
+          )}
         </div>,
         document.body,
       )}
-      {!check.ok && (
+      {!projected && !check.ok && (
         // Outside the rotated row so it reads level; UI face, clear of the ticks.
         <p id={errorId} className={cn("absolute whitespace-nowrap rounded-sm bg-popover px-1 font-sans text-xs font-normal leading-4 tracking-normal normal-case text-destructive-text shadow-sm", chipAt)}>{check.error}</p>
       )}

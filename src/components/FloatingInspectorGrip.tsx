@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n";
 import { constrain, paneBounds, toolbarPosition, type Position } from "./inspectorPlacement";
 import type { LiveView } from "@/useZoomPan";
+import type { EditSurface } from "@/surface";
 
 export type InspectorAnchor = {
   pane: RefObject<HTMLDivElement | null>;
@@ -15,6 +16,7 @@ export type InspectorAnchor = {
   /** PAGE points, including bleed, just like the selection outline. */
   box?: { x: number; y: number; w: number; h: number };
   liveView: LiveView;
+  surface?: EditSurface;
   layerId: string;
 };
 
@@ -79,7 +81,7 @@ export function FloatingInspectorGrip({ anchor }: { anchor: InspectorAnchor }) {
       const interacting = hovering || sheet.contains(document.activeElement);
       const next = manual === undefined && (pinned || (!resized && interacting)) ? previous : manual;
       const position = next ? constrain(next, bounds, width, height)
-        : toolbarPosition(page?.getBoundingClientRect(), latest.current.box, bounds, width, height);
+        : toolbarPosition(page?.getBoundingClientRect(), latest.current.box, bounds, width, height, latest.current.surface);
       previousHeight = height;
       previousWidth = width;
       controller.current = { update, position };
@@ -94,7 +96,7 @@ export function FloatingInspectorGrip({ anchor }: { anchor: InspectorAnchor }) {
     observer.observe(sheet);
     // A camera change invalidates a stationary inspector's relationship to the
     // selection, even if a button still has focus from the last click.
-    const unsubscribe = anchor.liveView.subscribe(() => update(pinned ? undefined : null));
+    const unsubscribe = (anchor.surface ?? anchor.liveView).subscribe(() => update(pinned ? undefined : null));
     update();
     sheet.addEventListener("pointerenter", enter);
     sheet.addEventListener("pointerleave", leave);
@@ -119,7 +121,7 @@ export function FloatingInspectorGrip({ anchor }: { anchor: InspectorAnchor }) {
       }
       delete sheet.dataset.placement;
     };
-  }, [anchor.pane, anchor.layerId, anchor.liveView]);
+  }, [anchor.pane, anchor.layerId, anchor.liveView, anchor.surface]);
 
   const hint = t("Drag to move. Use arrow keys to move, or press Enter to reset.");
   return <>

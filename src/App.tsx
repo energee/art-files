@@ -80,6 +80,7 @@ import { useExport } from "@/useExport";
 import { useViewPrefs } from "@/useViewPrefs";
 import { useGuideAnchors } from "@/useGuideAnchors";
 import { useZoomPan, ZOOM_FACTOR } from "@/useZoomPan";
+import { EditSurface } from "@/surface";
 import { useRenderSource } from "@/useRenderSource";
 import { useSoftProof } from "@/useSoftProof";
 import { useSettledQr } from "@/useSettledQr";
@@ -116,7 +117,7 @@ import type { SnapLines, SnapMark } from "@/components/previewOverlay";
 import { Rulers } from "@/components/Rulers";
 import type { CanViewHandle } from "@/components/CanView";
 import {
-  DEFAULT_MARGIN_PT, RULER_SIZE,
+  DEFAULT_MARGIN_PT, layoutGuides, RULER_SIZE,
   type GuideAxis,
 } from "@/rulers";
 import {
@@ -672,6 +673,9 @@ export const DocumentEditor = memo(function DocumentEditor({
   // The 3D scene's mode: Rendered shows the flat label, Can its count.
   let canSceneMode: CanViewProps["mode"] = cans === 4 ? "pack" : "can";
   if (viewMode === "rendered") canSceneMode = "flat";
+  const twoD = viewMode === "2d";
+  const surfaceMode = twoD ? null : canSceneMode;
+  const surface = useMemo(() => surfaceMode ? new EditSurface() : undefined, [surfaceMode]);
   const shownZoomPct = viewMode === "2d" ? Math.round(zoom * 100) : camZoomPct;
   const view = viewState(viewMode, split);
   // The status bar's "Compare" note, which the view group points at so a
@@ -1019,7 +1023,8 @@ export const DocumentEditor = memo(function DocumentEditor({
   const editSelected = useStableCallback((e: KeyboardEvent) => {
     if (!activeRef.current || e.key !== "Enter" || e.repeat || e.defaultPrevented
       || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.isComposing
-      || e.target !== document.body || dialogOpen() || selected.length !== 1
+      || (e.target !== document.body && e.target !== previewRef.current?.getPageElement())
+      || dialogOpen() || selected.length !== 1
       || !inspected || inspected.layer.kind === "image" || editSession) return;
     e.preventDefault();
     editContent(inspected.layer.id);
@@ -1334,7 +1339,9 @@ export const DocumentEditor = memo(function DocumentEditor({
   // and plan assets the hit boxes and the die check measure with.
   const { canvasAssets, canvasSource: originalSource, previewReady, assetsFailed } = useRenderSource({
     active, keepSource, family, fontOverrides, liveImages, texture, mask,
-    bgOn: pageOn("background"), maskOn: pageOn("mask"), guides, editSession,
+    // The sheet replaces the active layer with DOM ink. A curved surface
+    // keeps its actual ink in both textures and projects only the caret.
+    bgOn: pageOn("background"), maskOn: pageOn("mask"), guides, editSession: twoD ? editSession : null,
     pageArt, planAssets: planAssetsOf, assetError,
   });
   const proofProfile = render.cmykPdf ? render.printerProfile : undefined;
@@ -1393,9 +1400,7 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  `gestureBase`). Horizontal snapping to the master's guides is moveBy's.
    *  When the grabbed layer is selected, every selected unlocked layer moves
    *  with it. */
-  /** The draw layers with each QR held at its last settled value, so typing
-   *  into a QR-fed field doesn't re-encode the QR per keystroke (#722). The
-   *  2D preview, the boxes below and the die check plan from these. */
+  /** Hold each QR at its last settled value while typing into a linked field. */
   const settledLayers = useSettledQr(drawLayers);
   // Include disabled layers when measuring a binding or releasing an anchor.
   const rowBoxes = () => canvasAssets
@@ -1409,7 +1414,29 @@ export const DocumentEditor = memo(function DocumentEditor({
     // repeats fold into the step its first press opened.
     shared, patchMany: (entries, held = false) => patchMany(entries, held), rowBoxes, waitForBoxes,
   });
-  const { previewLayers, picker } = anchors;
+  const { picker } = anchors;
+  // The lit material shows the actual draft, even an incomplete number.
+  // Never substitute a placeholder under the caret or change export inputs.
+  const previewLayers = useMemo(() => {
+    if (twoD || !editSession) return anchors.previewLayers;
+    return anchors.previewLayers.map(layer => {
+      if (layer.id !== editSession || layer.kind !== "text") return layer;
+      const stored = label.values[editSession];
+      const draft = errors[editSession] && stored !== undefined ? withStoredValue(layer, stored) : layer;
+      return { ...draft, placeholder: undefined };
+    });
+  }, [anchors.previewLayers, editSession, twoD, errors, label.values]);
+  const surfaceGuides = useMemo(() => {
+    if (twoD || !showGuides) return;
+    const locked = layoutGuides(marginPt);
+    return [
+      ...[...locked.verticalMargins, locked.center].map(point => ({ axis: "x" as const, point })),
+      ...[...locked.horizontalMargins, locked.middle].map(point => ({ axis: "y" as const, point })),
+      ...anchors.manual.map(({ axis, point }) => ({ axis, point, manual: true })),
+    ];
+    // Layout reads the live trim origin, which moves with bleed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anchors.manual, twoD, marginPt, showGuides, render.bleedIn]);
   /** Every layer's resolved box for the current draw list — one full place
    *  pass per draw-list change, shared so a gesture's moves pay for none.
    *  Positions are live; only a QR's payload lags (useSettledQr). */
@@ -2451,18 +2478,17 @@ export const DocumentEditor = memo(function DocumentEditor({
   /** Every command the app exposes, once. The palette and AppMenu read this
    *  list, while the key listener dispatches off `key`. A ⌘ key here fires
    *  even inside a text field, so never bind one a field needs (A/C/V/X/Z). */
-  const twoD = viewMode === "2d";
   // The on-label toolbar or suggestions take the floating inspector's place.
   const editingLayer = editSession ? rowById.get(editSession)?.layer : undefined;
-  const inlineTools = editingLayer?.kind === "text" && !editingLayer.input;
+  const inlineTools = editingLayer?.kind === "text" && (!editingLayer.input || !!surface);
   const inspectorHidden = !!picker || (!phone && (transforming || panning || inlineTools));
   const inspectorBox = useMemo(() => {
-    if (phone || !twoD || !drawBoxes || !selected.length || inspectorHidden) return;
+    if (phone || !drawBoxes || !selected.length || inspectorHidden) return;
     const layers = previewLayers.filter((l) => selected.includes(l.id));
     return selectionBounds(hitBoxesFromLayout(layers, drawBoxes));
     // hitBoxesFromLayout reads the bleed shift set by setLayoutBleed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phone, twoD, drawBoxes, selected, inspectorHidden, previewLayers, render.bleedIn]);
+  }, [phone, drawBoxes, selected, inspectorHidden, previewLayers, render.bleedIn]);
   const inspectorPage = useStableCallback(() => previewRef.current?.getPageElement() ?? null);
   /** File → Save Master… and the picker's button: the review writes into the
    *  version the picker names, and both say which. */
@@ -2556,7 +2582,7 @@ export const DocumentEditor = memo(function DocumentEditor({
     { id: "rulers", label: t("Rulers"), key: "r",
       disabled: !twoD, run: () => setShowRulers((shown) => !shown) },
     { id: "guides", label: t("Guides"), key: "g",
-      disabled: !twoD, run: () => setShowGuides((shown) => !shown) },
+      run: () => setShowGuides((shown) => !shown) },
     // Zoom about the pane centre (the 3D views dolly their camera).
     { id: "zoom-in", label: t("Zoom In"), key: "=", mods: "⌘", run: () => zoomTo((z) => z * ZOOM_FACTOR) },
     { id: "zoom-out", label: t("Zoom Out"), key: "-", mods: "⌘", run: () => zoomTo((z) => z / ZOOM_FACTOR) },
@@ -2818,7 +2844,7 @@ export const DocumentEditor = memo(function DocumentEditor({
               onSaveMaster={() => requestMasterSave(false)} saveLabel={saveLabel} templateMoved={templateMoved}
               onForget={forgetLibraryMaster}
               version={version} onVersion={switchVersion} />
-            <LayerList rows={rows} selected={selected} hover={active && twoD ? layerHover : undefined}
+            <LayerList rows={rows} selected={selected} hover={active ? layerHover : undefined}
               onSelect={listSelect}
               onEditContent={listEditContent}
               onToggle={listToggle}
@@ -2962,24 +2988,20 @@ export const DocumentEditor = memo(function DocumentEditor({
             <div
               className={cn("flex min-h-0 min-w-0 flex-1 transition-[filter,opacity] duration-200",
                 exporting && "blur-sm opacity-70")}>
-            {/* PreviewCompare stays mounted but hidden in 3D modes. The
-                pinch-zoom transform belongs to THIS div: the 3D views zoom
-                their own camera. Padded, not offset, by the rulers so Fit
-                keeps the label clear of them while the transform's origin
-                stays the pane's top-left. useZoomPan writes the transform.
-                It is the sheet's size container, so Fit shows the whole
-                label: the sheet caps its width by this div's height (cqh). */}
+            {/* One editor across all modes. Only the 2D page needs a CSS
+                zoom transform and ruler insets; the scene owns its camera. */}
             <div
               ref={zoomLayer}
-              className={viewMode === "2d" ? "flex min-h-0 min-w-0 flex-1" : "hidden"}
+              className="flex min-h-0 min-w-0 flex-1"
               style={{
                 transformOrigin: "0 0",
                 containerType: "size",
-                ...(showRulers && { paddingTop: RULER_SIZE, paddingLeft: RULER_SIZE }),
+                ...(twoD && showRulers && { paddingTop: RULER_SIZE, paddingLeft: RULER_SIZE }),
               }}>
             <PreviewCompare ref={previewRef} unit={unit} hover={layerHover}
               painted={opening.frame}
-              canvasRender={active && viewMode === "2d" ? proof.canvasSource : null}
+              canvasRender={active ? proof.canvasSource : null}
+              surface={surface} surfaceBoxes={surface ? drawBoxes : undefined} surfaceGuides={surfaceGuides}
               bleedIn={render.bleedIn}
               layers={previewLayers}
               editLayerOf={shownLayer}
@@ -3008,20 +3030,21 @@ export const DocumentEditor = memo(function DocumentEditor({
               bleed={showGuides}
               cornerRadiusPct={render.cornerRadius}
               zoom={zoom}
-              onRenderError={setRenderError} />
+              onRenderError={setRenderError}>
+              {active && CanView && (
+                <CanView ref={canView} opening={opening.frame} onFirstFrame={opening.dismiss}
+                  initialView={carried.current} onZoom={onCameraChange}
+                  surface={surface} interactive={!twoD && (!!editSession || transforming)}
+                  layers={previewLayers} source={proof.canvasSource} bleedIn={render.bleedIn}
+                  mode={surfaceMode} prepare={twoD ? intent : null}
+                  cornerRadiusPct={render.cornerRadius}
+                  edgeSoftnessPct={render.edgeSoftness} curvePct={curvePct} lightDeg={lightDeg} exporting={!!exporting}
+                  onRenderError={setRenderError} />
+              )}
+            </PreviewCompare>
             </div>
             {active && !twoD && !renderError && <div ref={opening.cover} aria-hidden="true"
               className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center empty:hidden" />}
-            {active && CanView && (
-              <CanView ref={canView} opening={opening.frame} onFirstFrame={opening.dismiss}
-                initialView={carried.current}
-                onZoom={onCameraChange}
-                layers={drawLayers} source={proof.canvasSource} bleedIn={render.bleedIn}
-                mode={twoD ? null : canSceneMode} prepare={twoD ? intent : null}
-                cornerRadiusPct={render.cornerRadius}
-                edgeSoftnessPct={render.edgeSoftness} curvePct={curvePct} lightDeg={lightDeg} exporting={!!exporting}
-                onRenderError={setRenderError} />
-            )}
             </div>
             {viewMode === "2d" && (
               <Rulers paneRef={previewPane} previewRef={previewRef} view={liveView}
@@ -3195,7 +3218,7 @@ export const DocumentEditor = memo(function DocumentEditor({
             {inspected && (
               <LayerInspector key={inspected.layer.id} layer={inspected.layer} error={errors[inspected.layer.id]}
                 anchor={phone ? undefined : {
-                  pane: previewPane, page: inspectorPage, liveView, box: inspectorBox, layerId: inspected.layer.id,
+                  pane: previewPane, page: inspectorPage, liveView, surface, box: inspectorBox, layerId: inspected.layer.id,
                 }}
                 section={inspectorSection} onSection={setInspectorSection}
                 unit={unit}
@@ -3218,7 +3241,7 @@ export const DocumentEditor = memo(function DocumentEditor({
                   const box = rowBoxes()?.get(inspected.layer.id);
                   if (box) patch(inspected.layer.id, bindingPatch(inspected.layer, to, side, box));
                 }}
-                onEditText={twoD && rowDraws(inspected) && inspected.layer.kind === "text"
+                onEditText={rowDraws(inspected) && inspected.layer.kind === "text"
                   && (!inspected.layer.input || (inspected.layer.input === "number" && !inspected.layer.choices?.length))
                   ? () => !!previewPane.current && !!previewRef.current?.editText(
                     inspected.layer.id, previewPane.current.getBoundingClientRect())

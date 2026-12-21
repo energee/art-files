@@ -1,6 +1,7 @@
 // Shared screen-space geometry for the selection bar and in-place text tools.
 import { PAGE } from "@/layout";
 import type { Box } from "@/model/place";
+import type { EditSurface } from "@/surface";
 import { RULER_SIZE } from "@/rulers";
 
 type Bounds = { left: number; top: number; right: number; bottom: number };
@@ -40,13 +41,18 @@ export function constrain(position: Position, bounds: Bounds, width: number, hei
 
 export function toolbarPosition(
   page: DOMRect | undefined, box: Box | undefined, bounds: Bounds, width: number, height: number,
+  surface?: EditSurface,
 ): Position {
   const fallback: Position = { left: bounds.right - width, top: bounds.top, placement: "free" };
   if (!box || !page?.width || !page.height) return fallback;
+  const projected = surface?.bounds(box);
+  if (surface && !projected) return fallback;
   const sx = page.width / PAGE.w;
   const sy = page.height / PAGE.h;
-  const left = page.left + box.x * sx, right = left + box.w * sx;
-  const top = page.top + box.y * sy, bottom = top + box.h * sy;
+  const left = projected?.x ?? page.left + box.x * sx;
+  const right = left + (projected?.w ?? box.w * sx);
+  const top = projected?.y ?? page.top + box.y * sy;
+  const bottom = top + (projected?.h ?? box.h * sy);
   if (right <= bounds.left || left >= bounds.right || bottom <= bounds.top || top >= bounds.bottom) return fallback;
 
   // Prefer above, then below. When no side fits, cover as little of the selection as possible.

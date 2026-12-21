@@ -13,6 +13,7 @@ import { loadCanGeometry } from "./canModel";
 import { loadStudioEnvironment } from "./studioEnvironment";
 import type { LabelTextures } from "./labelTextures";
 import { FoilMask } from "./foilMask";
+import { SceneProjection, type ProjectionFace } from "./projection";
 import { DEFAULT_RENDER } from "@/settings";
 import {
   ART, fitSheetWidth, LABEL_HEIGHT_RATIO, LABEL_WRAP_RATIO, PAGE, PREVIEW_OVERSAMPLE, TRIM_UV,
@@ -256,6 +257,10 @@ export class CanScene {
   private disposed = false;
   private paused = false;
 
+  /** Updated from drawn world matrices, independently of artwork callbacks. */
+  readonly projection: SceneProjection;
+  onProjection?: () => void;
+
   /** The view can defer high-resolution artwork until a textured frame exists. */
   onDraw?: (zoom: number) => void;
   private programs: "cold" | "compiling" | "ready" = "cold";
@@ -273,6 +278,7 @@ export class CanScene {
     const w = container.clientWidth || 1;
     const h = container.clientHeight || 1;
     this.camera = new THREE.PerspectiveCamera(35, w / h, 0.001, 100);
+    this.projection = new SceneProjection(this.camera);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     // Ratio before size: setPixelRatio re-applies the last setSize, so the
@@ -575,7 +581,12 @@ export class CanScene {
       this.controls.enabled = true;
       this.requestRender();
     }
-    if (this.textures === tex) return;
+    if (this.textures === tex) {
+      // Leaving an interactive edit cancels its draft timer; the new onDraw
+      // must get a frame to schedule refinement even if the pixels match.
+      if (tex.detail) this.requestRender();
+      return;
+    }
     if (!this.labelMaterial) this.beginArtwork(tex.art, !!tex.mask);
     const material = this.labelMaterial!;
     const map = material.map!;
@@ -1072,8 +1083,33 @@ export class CanScene {
       if (this.mode === "flat" && this.flat) this.flat.back.visible = this.canSeeStock();
       this.renderer.render(this.scene, this.camera);
       if (this.renderer.domElement.hidden) this.renderer.domElement.hidden = false;
+      if (this.onProjection) {
+        this.updateProjection();
+        this.onProjection();
+      }
       this.onDraw?.(this.zoom);
     });
+  }
+
+  private updateProjection() {
+    const faces: ProjectionFace[] = [];
+    const bodies: THREE.Mesh[] = [];
+    if (this.mode === "flat" && this.flat) {
+      faces.push({ mesh: this.flat.front, copy: 0, sheet: true });
+    } else if (this.mode === "can" && this.labelMesh) {
+      faces.push({ mesh: this.labelMesh, copy: 0, sheet: false });
+      if (this.canModel) bodies.push(this.canModel);
+    } else if (this.mode === "pack" && this.packGroup) {
+      for (let copy = 0; copy < this.packGroup.children.length; copy++) {
+        const unit = this.packGroup.children[copy];
+        // Clones preserve child order, and share the source geometries.
+        const label = unit.children[this.single.children.indexOf(this.labelMesh!)] as THREE.Mesh;
+        const body = unit.children[this.single.children.indexOf(this.canModel!)] as THREE.Mesh;
+        faces.push({ mesh: label, copy, sheet: false });
+        bodies.push(body);
+      }
+    }
+    this.projection.update(faces, bodies, this.renderer.domElement.getBoundingClientRect(), this.trim.value.z);
   }
 
   dispose() {
