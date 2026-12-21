@@ -4,7 +4,7 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
-## [Unreleased]
+## [0.1.130] - 2026-12-21
 
 ### Added
 - Edit text, move and resize layers directly in Rendered and Can views. Drag empty space or hold Space while dragging to orbit. Editing any can in a four-pack updates all four.
