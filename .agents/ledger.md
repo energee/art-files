@@ -2096,3 +2096,8 @@ no status, no attempts, no delta.
 - delta: Approved PhotoCraft-only comparison for this update. All changed bytes accounted for by finite text bounds and QR component indices. Restoring only the old type records gave zero changed pixels on all three fixtures. Photoshop remains unverified.
 - evidence: 200 tests across 10 suites, scoped ESLint and production build passed on the PR branch. Reviewed 600 DPI comparisons in tests/goldens/README.md.
 - release: binary-impacting; PhotoCraft text correction under Unreleased → Fixed, no version bump.
+
+## 2026-12-21 release-0.1.130
+- status: prepared on release/captiva-0.1.130; publication requires separate approval.
+- delta: Patch release for the PhotoCraft PSD text fix (#874) and dependency updates.
+- evidence: 11 release tests, locked Cargo metadata and production build passed on release/captiva-0.1.130.
