@@ -2097,10 +2097,6 @@ no status, no attempts, no delta.
 - evidence: 200 tests across 10 suites, scoped ESLint and production build passed on the PR branch. Reviewed 600 DPI comparisons in tests/goldens/README.md.
 - release: binary-impacting; PhotoCraft text correction under Unreleased → Fixed, no version bump.
 
-## 2026-12-21 release-0.1.130
-- status: prepared on release/captiva-0.1.130; publication requires separate approval.
-- delta: Patch release for the PhotoCraft PSD text fix (#874) and dependency updates.
-- evidence: 11 release tests, locked Cargo metadata and production build passed on release/captiva-0.1.130.
 ## 2026-12-22 In-place editing on rendered labels
 - finding: Rendered, Can and four-pack previews required leaving the view to edit label content and layout.
 - status: implemented on feat/rendered-editing
@@ -2113,3 +2109,8 @@ no status, no attempts, no delta.
 - status: fixed on feat/rendered-editing; Mask and Compare retain the live draft on the plates beneath native selection.
 - evidence: 239 tests in 13 suites, production build and scoped ESLint passed. Orca verified rich selection, ABV and suffix in Mask, selection crossing the 50% divider and restoration of Label colors.
 - release: binary-impacting; Unreleased → Fixed, no version bump.
+
+## 2026-12-21 release-0.1.130
+- status: prepared on release/captiva-0.1.130; publication requires separate approval.
+- delta: Patch release for direct editing in Rendered and Can views and Mask text colors (#888), the PhotoCraft PSD text fix (#874) and dependency updates.
+- evidence: 11 release tests, locked Cargo metadata and production build passed on release/captiva-0.1.130.
