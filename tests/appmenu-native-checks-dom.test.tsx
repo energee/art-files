@@ -13,9 +13,10 @@ import { setTimeout as tick } from "node:timers/promises";
 
 const native = vi.hoisted(() => {
   class Resource {
-    id: string; checked: boolean; action?: () => void; text?: string; closed = false;
-    constructor(opts: { id?: string; checked?: boolean; action?: () => void; text?: string }) {
+    id: string; checked: boolean; action?: () => void; text?: string; items?: Resource[]; closed = false;
+    constructor(opts: { id?: string; checked?: boolean; action?: () => void; text?: string; items?: Resource[] }) {
       this.id = opts.id ?? "predefined"; this.checked = !!opts.checked; this.action = opts.action; this.text = opts.text;
+      this.items = opts.items;
     }
     /** The row's id without its build tag (`#<build>`), as tests look it up. */
     get key() { return this.id.replace(/#\d+$/, ""); }
@@ -61,11 +62,16 @@ const native = vi.hoisted(() => {
 // The macOS-only paths: the application menu's About icon and the
 // window Quit closes.
 const win = vi.hoisted(() => ({ close: vi.fn(async () => undefined) }));
+const opener = vi.hoisted(() => ({ openUrl: vi.fn(async (_url: string) => undefined) }));
+vi.mock("@tauri-apps/plugin-opener", () => opener);
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true, invoke: async () => undefined }));
 vi.mock("@tauri-apps/api/app", () => ({ defaultWindowIcon: async () => ({ rid: 1, close: async () => undefined }) }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ close: win.close }) }));
 vi.mock("@tauri-apps/api/menu", () => native.api);
 import { APP_MENUS, AppMenu, actionsIn } from "@/components/AppMenu";
+import { openGuide } from "@/guide";
+import { setLanguage } from "@/i18n";
+import { notify } from "@/notify";
 
 /** The export rows App.tsx offers with Settings → Export as (Art + mask) on; with it
  *  off it offers the other optional exports (one file each) instead. */
@@ -73,7 +79,12 @@ const PAIRED = new Set(["export-both", "export-both-as", "export-art", "export-m
 const offered = (pairs: boolean) => (entry: { id: string; optional?: true }) =>
   !entry.optional || PAIRED.has(entry.id) === pairs;
 
-afterEach(() => { document.body.replaceChildren(); });
+afterEach(async () => {
+  document.body.replaceChildren();
+  vi.restoreAllMocks();
+  opener.openUrl.mockReset();
+  await setLanguage("en");
+});
 
 /** Mount AppMenu with every menu command calling `run(id)`; `render` repeats
  *  the mount (as an App re-render would) and lets the native sync settle. */
@@ -172,10 +183,11 @@ it("native menu commands leave the tab behind an open dialog alone (#244)", asyn
 
 // isMacOS() reads navigator.userAgent, so that is what each case pins.
 for (const [platform, userAgent] of [
+  ["macOS", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"],
   ["Windows", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)"],
   ["Linux", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)"],
 ]) {
-  it(`provides Help → Check for Updates on ${platform}`, async () => {
+  it(`opens Help → Captiva Guide and retains the updater on ${platform}`, async () => {
     const platformSpy = vi.spyOn(navigator, "userAgent", "get").mockReturnValue(userAgent);
     native.items.clear();
     const container = document.createElement("div");
@@ -184,11 +196,19 @@ for (const [platform, userAgent] of [
     const check = vi.fn();
     try {
       await act(async () => { root.render(createElement(AppMenu, {
-        actions: actionsIn(APP_MENUS).map((entry) => ({ id: entry.id, label: entry.text, run: () => {} })),
+        actions: actionsIn(APP_MENUS).map((entry) => ({
+          id: entry.id, label: entry.text,
+          run: entry.id === "help-guide" ? () => void openGuide() : () => {},
+        })),
         checked: {}, onNativeError: (error) => { throw new Error(error); }, onCheckForUpdates: check,
       })); });
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-      expect(native.items.has("help-menu")).toBe(true);
+      expect(native.items.get("help-menu")!.items!.map((item) => item.key)).toEqual(
+        platform === "macOS" ? ["help-guide"] : ["help-guide", "predefined", "check-for-updates"],
+      );
+      await act(async () => { native.items.get("help-guide")!.action!(); });
+      expect(opener.openUrl).toHaveBeenCalledExactlyOnceWith("https://energ.ee/art-files/guide/docs/");
+      expect(check).not.toHaveBeenCalled();
       native.items.get("check-for-updates")!.action!();
       expect(check).toHaveBeenCalledOnce();
     } finally {
@@ -197,6 +217,21 @@ for (const [platform, userAgent] of [
     }
   });
 }
+
+it("localizes native Help and the guide action and reports opener failures", async () => {
+  await setLanguage("fr");
+  const error = vi.spyOn(notify, "error").mockReturnValue("guide-error");
+  opener.openUrl.mockRejectedValueOnce(new Error("browser unavailable"));
+  const menu = await mount((id) => { if (id === "help-guide") void openGuide(); });
+  try {
+    expect(native.items.get("help-menu")!.text).toBe("Aide");
+    expect(native.items.get("help-guide")!.text).toBe("Guide Captiva");
+    await act(async () => { native.items.get("help-guide")!.action!(); });
+    expect(error).toHaveBeenCalledExactlyOnceWith("Impossible d’ouvrir Guide Captiva : browser unavailable");
+  } finally {
+    await menu.unmount();
+  }
+});
 
 // Quit is not the menu's own work, so its failure is reported with its source:
 // App shows it as a toast apart from an install or update error.

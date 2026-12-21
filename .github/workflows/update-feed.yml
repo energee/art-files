@@ -10,7 +10,8 @@
 # If the web build fails (for example for a tag older than label-lab-v0.1.106,
 # which has no .nvmrc), the feed still publishes but the live web app goes
 # offline until the next successful publish: each deploy replaces the whole site.
-# Keep the steps (including the "Add the web app" step) in lockstep with
+# The guide comes from the dispatched ref so older tags can still host it.
+# Keep both the web app and guide steps in lockstep with
 # release.yml's publish-update-feed job.
 name: Republish update feed
 
@@ -23,6 +24,9 @@ on:
         default: ''
 
 jobs:
+  guide:
+    uses: ./.github/workflows/docs.yml
+
   web-app:
     uses: ./.github/workflows/web-app.yml
     with:
@@ -30,7 +34,7 @@ jobs:
 
   publish-update-feed:
     name: Publish update feed to Pages
-    needs: [web-app]
+    needs: [web-app, guide]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
@@ -86,6 +90,19 @@ jobs:
       - name: Drop a partial web app
         if: steps.web_app.outcome == 'failure'
         run: rm -rf site/app
+
+      # As with the web app, never block updates or publish a partial guide.
+      - name: Add the operator guide
+        id: guide
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: operator-guide
+          path: site/guide
+
+      - name: Drop a partial guide
+        if: steps.guide.outcome == 'failure'
+        run: rm -rf site/guide
 
       # Named per attempt: a re-run still sees the earlier attempt's
       # artifact, and deploy-pages refuses two with the same name.

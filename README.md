@@ -10,8 +10,10 @@ Installers for macOS, Windows and Linux are on
 Captiva also runs in a browser at <https://energ.ee/art-files/app/>, updated
 with each release.
 
-**How to use the whole app:** [`docs-site/content/docs`](docs-site/content/docs),
-or run the Fumadocs site:
+Open **Help → Captiva Guide** in the app or read the
+[operator guide](https://energ.ee/art-files/guide/docs/) online.
+The guide ships alongside the web app and update feed on GitHub Pages.
+To read the [source](docs-site/content/docs) locally with Fumadocs:
 
 ```bash
 npm ci --prefix docs-site        # always ci: a drifted install can fail the build

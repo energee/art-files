@@ -1,13 +1,15 @@
-# docs.yml — type-check and build the Fumadocs operator guide when it changes.
+# Check guide changes on PRs. Both Pages publishers also build the guide from
+# the calling ref, even when republishing a feed for an older desktop tag.
 name: Docs
 
 on:
+  workflow_call:
   pull_request:
     # Also this file and the Node pin, so a change to either is exercised here.
     paths: ['docs-site/**', '.github/workflows/docs.yml', '.nvmrc']
 
 concurrency:
-  group: docs-${{ github.event.pull_request.number }}
+  group: docs-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -30,3 +32,11 @@ jobs:
       - run: npm ci
       - run: npm run types:check
       - run: npm run build
+      - run: test -s out/docs/index.html
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: operator-guide
+          path: docs-site/out
+          if-no-files-found: error
+          overwrite: true
