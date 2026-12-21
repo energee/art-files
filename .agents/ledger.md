@@ -2089,3 +2089,10 @@ no status, no attempts, no delta.
 - status: draft on release/captiva-0.1.129; publication blocked by #769 Illustrator acceptance
 - delta: Synchronized the patch version and collected the Illustrator, guide, Open Recent, empty Layers and QR preflight changes.
 - evidence: release/captiva-0.1.129 — 11 release tests, production build, release notes extraction and Cargo metadata passed. No Illustrator round-trip certification or publication.
+
+## 2026-12-21 PSD writer upgrade (#874)
+- finding: [correctness/high] ag-psd 31.0.3 wrote nonfinite type bounds; PhotoCraft rendered black lettering and misplaced text.
+- status: done on dependabot/npm_and_yarn/ag-psd-34.2.6 (34.2.8)
+- delta: Approved PhotoCraft-only comparison for this update. All changed bytes accounted for by finite text bounds and QR component indices. Restoring only the old type records gave zero changed pixels on all three fixtures. Photoshop remains unverified.
+- evidence: 200 tests across 10 suites, scoped ESLint and production build passed on the PR branch. Reviewed 600 DPI comparisons in tests/goldens/README.md.
+- release: binary-impacting; PhotoCraft text correction under Unreleased → Fixed, no version bump.

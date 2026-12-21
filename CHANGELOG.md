@@ -4,6 +4,11 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Fixed
+- Editable text in newly exported PSDs now opens in PhotoCraft with the intended fills instead of heavy black lettering.
+
 ## [0.1.129] - 2026-12-20
 
 ### Added

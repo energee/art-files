@@ -30,6 +30,26 @@ same planned cover-fit rectangle as PDF/canvas. Before certifying the spec's
 PSD visual gate, render the old and new PSDs in Photoshop at 600 DPI and commit
 the reviewed diff PNGs alongside these candidates.
 
+## 2026-12-21 PSD editable text bounds (#874)
+
+PhotoCraft 0.24.6 (`photocraft-cli convert --no-gpu`) rendered the shipped
+fixtures at 4876 × 3076, 600 DPI. This review was approved for the ag-psd
+31.0.3 → 34.2.8 update only. It does not certify Photoshop rendering.
+
+| Fixture | Changed pixels | Bounding box (x,y,w,h) |
+| --- | ---: | --- |
+| [Art, Collab off](psd-874-art.diff.png) | 938,561 | 225,0,4413,2852 |
+| [Mask, Collab off](psd-874-mask.diff.png) | 698,548 | 240,0,4398,2837 |
+| [Art, Collab on](psd-874-collab.diff.png) | 985,715 | 225,0,4413,2852 |
+
+The old files wrote NaN for all four omitted `TySh` bounds on each of 40
+type layers (41 with Collab). Zero bounds restore the text fills and sizing
+in PhotoCraft, including the rotated warning and Collab lead-in. The only
+other binary changes were nine QR `vmsk` component indices (0 → 1 through 9).
+Restoring only the old `TySh` blocks in each new file produced zero changed
+pixels against the old render in all three cases. The logo, barcode and QR
+are unchanged. PDF digests and all file lengths stayed locked.
+
 ## 2026-11-02 laurel as an SVG image asset (Starter master)
 
 `collab-{off,on}-{art,mask}-laurel-asset.diff.png` compare the four PDF

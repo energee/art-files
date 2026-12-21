@@ -52,7 +52,7 @@
     "@tauri-apps/plugin-fs": "^2.8.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
     "@tauri-apps/plugin-updater": "^2.14.1",
-    "ag-psd": "^31.0.3",
+    "ag-psd": "^34.2.8",
     "canvaskit-wasm": "^0.42.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

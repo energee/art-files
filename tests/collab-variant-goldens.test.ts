@@ -5,6 +5,9 @@
 // identical input builds byte-identical output and a sha256 IS byte
 // identity.
 //
+// PSD hashes re-baselined 2026-12-21 (#874): finite type bounds and QR
+// component indices. PhotoCraft diffs and scope in goldens/README.md.
+//
 // PDF hashes re-baselined 2026-12-11 (Captiva rename): the Producer reads
 // "Captiva <version>" instead of "Label Lab <version>"; nothing else moved
 // (the old digests still match with the old Producer). PSD hashes unchanged.
@@ -95,7 +98,8 @@
 //
 // Only HALF this guard is load-bearing for collab: the four PDF digests
 // really do differ between the two states. The PSD digests pin the PSD
-// against unrelated drift (PSD raster review remains pending; see goldens/README.md) and prove the empty-slot rule (the PSD build here
+// against unrelated drift (Photoshop review remains pending; see goldens/README.md)
+// and prove the empty-slot rule (the PSD build here
 // gets no pixels for the slots, so ON adds only the lead-in group); the
 // real collab-art PSD guard is tests/psd-collab.test.ts.
 //
@@ -144,7 +148,7 @@ describe("collab byte-identity goldens — Collab variant OFF, both slots loaded
     expect(digests(await shipped([]))).toEqual({
       art: "c83c6b9a232aa4e78da4e998103b56e321ff70106f7cf54e63595bc40d5664cf", artLen: 74998,
       mask: "eb70a4792c0640d87bda15584d0c4474a473febbd8b84c8971171cc44487756c", maskLen: 75117,
-      psd: "4fe3b1b28b2822389ee437c48aaee81fbd73fdd4046220a7fc5925c724f782f4", psdLen: 1169316,
+      psd: "991cfa88a897ffc74866467a2aee658ec0cedfd2cbd7ee664db1350c914b0703", psdLen: 1169316,
     });
   });
 });
@@ -154,7 +158,7 @@ describe("collab byte-identity goldens — Collab variant ON, both slots loaded"
     expect(digests(await shipped(["collab"]))).toEqual({
       art: "0ebb66d399f0d518f9a6bfffaa685f305570004f8dacedbf48ae7502e64ce25f", artLen: 76969,
       mask: "164db1af82080ca0cb69f4526db5c710f5ecef2a045e2630112221020622350a", maskLen: 77066,
-      psd: "8fa9894c061bd463496d54edbfb8b936e65b3071bf5827afdb7c3aba60821aaa", psdLen: 1179336,
+      psd: "d417469626e0c4c326e19aa1d2b7c17309d2ed42522083b52831e16ca29f651a", psdLen: 1179336,
     });
   });
 });
