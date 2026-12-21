@@ -15,6 +15,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_RENDER } from "../src/settings";
 import { PAGE } from "../src/layout";
+import { planLayers } from "../src/planLayers";
 import type { Command } from "../src/components/CommandMenu";
 import type { Layer } from "../src/model/layers";
 import { boxOfLayer } from "./fixtures";
@@ -476,6 +477,32 @@ it("the inspector opens the only rich text field on the label, and Tab moves to 
   act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })); });
   await vi.waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Edit description text"));
   expect(probe.preview!.selected).toEqual(["description"]);
+});
+
+it("keeps the edited draft on the plate in Mask and Compare, without doubling Label text", () => {
+  const divider = sheet.querySelector('[role="separator"]')!;
+  const move = (key: string) => act(() => {
+    divider.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  });
+  move("End");
+  dblclickAt("abv");
+  const input = editorOf("abv") as HTMLInputElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "125");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const plateText = () => {
+    const { m, planAssets, skip } = probe.preview!.canvasRender!;
+    return planLayers(layers(), m, planAssets, { skip })
+      .map(item => item.kind === "text" && item.id === "abv" ? item.text : "").join("");
+  };
+  // The rejected number still needs to be readable while correcting it.
+  expect(plateText()).toContain("125");
+  move("ArrowLeft");
+  expect(plateText()).toContain("125");
+  move("Home");
+  expect(plateText()).toBe("");
+  expect(input.value).toBe("125");
 });
 
 it("filters Style on the label and picks a suggestion without selecting the artwork underneath", () => {
@@ -1103,13 +1130,45 @@ it("a finger on a ruler while a tick press is inside the slop leaves the resize 
   expect(canUndo()).toBe(true);
 }, 60_000);
 
+it.each(["view-rendered", "view-can"])("%s edits the projected field and undoes the whole typing session", (view) => {
+  const before = structuredClone(layer("styleLine"));
+  run(view);
+  // Model a visible copy at sheet scale; the geometry tests exercise the
+  // real camera. Drive the same App, editor, selection and undo as 2D.
+  const surface = probe.preview!.surface!;
+  surface.projection = {
+    copies: 1,
+    pick: (x, y) => ({ x: x * PAGE.w / W, y: y * PAGE.h / H, copy: 0 }),
+    project: (x, y) => ({ x: x * W / PAGE.w, y: y * H / PAGE.h }),
+    drag: (x, y) => (nx, ny) => ({ x: (nx - x) * PAGE.w / W, y: (ny - y) * PAGE.h / H }),
+  };
+  const canvas = document.createElement("canvas");
+  sheet.append(canvas);
+  tapAt("styleLine", 1000, canvas);
+  tapAt("styleLine", 1200, canvas);
+  const input = editorOf("style") as HTMLInputElement;
+  expect(document.activeElement).toBe(input);
+  for (const value of ["Pale", "Pale Ale"]) {
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(layer("styleLine")).toMatchObject({ lines: [{ text: value }] });
+  }
+  act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(anyEditor()).toBeNull();
+  run("undo");
+  expect(layer("styleLine")).toEqual(before);
+  expect(canUndo()).toBe(false);
+});
+
 it("switching to the Can view mid-drag puts the layer back and leaves Undo empty", async () => {
   const before = structuredClone(layers()), { x, y } = centre("name");
   finger(sheet, "pointerdown", 1, x, y);
   finger(sheet, "pointermove", 1, x + 30, y);
   expect(canUndo()).toBe(true);
   run("view-can");
-  expect(probe.preview!.canvasRender).toBeNull();
+  expect(probe.preview!.surface).toBeDefined();
   expect(layers()).toEqual(before);
   expect(canUndo()).toBe(false);
 }, 60_000);

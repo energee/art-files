@@ -226,6 +226,18 @@
   }
 }
 
+/* Mask and Compare: keep native selection and caret over the actual plate.
+   Suppress only glyph paint, including the input suffix and rich runs. */
+[data-plate-ink] [data-surface-session="field"] :is([contenteditable], input, span) {
+  -webkit-text-fill-color: transparent;
+  -webkit-text-stroke-color: transparent;
+}
+
+[data-plate-ink] [data-surface-session="field"] ::selection {
+  background: rgb(15 23 42 / 28%);
+  color: transparent;
+}
+
 /* Match the transformed artwork's bounds, but draw the hairline and grips
    in screen pixels. The SVG stroke and handle centers share the same edge. */
 [data-layer-frame] {

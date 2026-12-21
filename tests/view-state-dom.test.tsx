@@ -18,7 +18,7 @@ const probe = vi.hoisted(() => ({
   lightDeg: null as number | null,
 }));
 vi.mock("../src/components/PreviewCompare", () => ({
-  SNAP_PT: 6, PreviewCompare: (props: PreviewProps) => { probe.preview = props; return null; },
+  SNAP_PT: 6, PreviewCompare: (props: PreviewProps) => { probe.preview = props; return props.children; },
 }));
 vi.mock("../src/components/CanView", () => ({
   CanView: (props: { mode: string; curvePct: number; lightDeg: number }) => {

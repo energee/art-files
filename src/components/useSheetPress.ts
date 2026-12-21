@@ -7,17 +7,19 @@
 // cancelled touch, a starting pinch (useZoomPan) and a hidden preview do.
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { LayerBox } from "@/hittestLayers";
-import { PAGE } from "@/layout";
+import type { EditSurface } from "@/surface";
+import { pageDrag, surfaceControl } from "./surfacePress";
 import type { ResizeHandle } from "@/model/edit";
 import { modsOf, type SelectMods } from "@/selection";
 import type { SnapLines } from "./previewOverlay";
 import { extraFinger, foldTap, isTap, stillPress, type Point, type Tap } from "./touchPress";
 
 export function useSheetPress({
-  pageElement, boxesById, editing, sessionRef, toolbarRef, endEditing, hitOf, startEditing, selected, onPick, onDrag, onResize, onDragCancel,
+  pageElement, boxesById, editing, sessionRef, toolbarRef, endEditing, hitOf, startEditing, selected, onPick, onDrag, onResize, onDragCancel, surface,
 }: {
   /** The sheet: its box turns client pixels into label points. */
   pageElement: RefObject<HTMLDivElement | null>;
+  surface?: EditSurface;
   boxesById: Map<string, LayerBox>;
   /** The layer open in place, if any. Presses inside it keep native editing. */
   editing: string | null;
@@ -49,7 +51,7 @@ export function useSheetPress({
   // (first=true); App folds every move into ONE undo step.
   const drag = useRef<{
     id: string; startClientX: number; startClientY: number;
-    pxPerPtX: number; pxPerPtY: number; started: boolean;
+    delta: (x: number, y: number) => Point; pointerId: number; started: boolean;
   } | null>(null);
 
   // Drag-to-resize from any selection tick. Its own pointer session
@@ -61,7 +63,7 @@ export function useSheetPress({
   // that a second finger may pinch (resizeFinger). `last` is its latest point.
   const resize = useRef<{
     id: string; handle: ResizeHandle; pointerId: number; startClientX: number; startClientY: number;
-    pxPerPtX: number; pxPerPtY: number; started: boolean; last: Point;
+    delta: (x: number, y: number) => Point; started: boolean; last: Point;
   } | null>(null);
 
   // A finished drag still fires a click; swallow it so moving a
@@ -84,38 +86,45 @@ export function useSheetPress({
   const editPress = useRef<Point | null>(null);
   const editBlocked = useRef(false);
 
-  /** Label points per CSS pixel for the page element, captured once per
-   *  gesture (the wrapper's aspect ratio is locked to the page). */
-  const pageScale = () => {
-    const r = pageElement.current!.getBoundingClientRect();
-    return { pxPerPtX: r.width / PAGE.w, pxPerPtY: r.height / PAGE.h };
-  };
+  const space = useRef(false);
+  const touches = useRef(new Map<number, { pointerId: number; pointerType: string; clientX: number; clientY: number }>());
+  const cameraPress = useRef<{ x: number; y: number } | null>(null);
+  const cameraGesture = useRef(false);
+  const relayedDown = useRef<Event | null>(null);
+  const forwardingOrbit = useRef(false);
+  const withheldTouches = useRef(new Set<number>());
+  const pinchFrom = useRef(new Map<number, { x: number; y: number }>());
+  const ignored = (target: EventTarget | null) =>
+    surfaceControl(target, pageElement.current, sessionRef.current, toolbarRef.current);
 
   function onHandleDown(e: React.PointerEvent<HTMLSpanElement>, id: string, handle: ResizeHandle) {
-    if (extraFinger(e) || e.button !== 0) return;
+    if (extraFinger(e) || e.button !== 0 || surface && (space.current || cameraGesture.current) || ignored(e.target)) return;
     // Chrome aims a finger NEAR a tick at the tick, but the event keeps the
     // finger's own position: on any layer it goes on to the sheet, which
     // moves and picks that layer; only on bare stock does it resize.
     if (e.pointerType === "touch" && hitOf(e)) return;
+    const delta = pageDrag(surface, pageElement.current!, e.clientX, e.clientY);
+    if (!delta) return;
     e.stopPropagation();
     // A resize is no tap, and breaks a pending double-tap.
     tapFrom.current = null;
     lastTap.current = null;
     resize.current = {
-      id, handle, pointerId: e.pointerId, startClientX: e.clientX, startClientY: e.clientY, ...pageScale(), started: false,
+      id, handle, pointerId: e.pointerId, startClientX: e.clientX, startClientY: e.clientY, delta, started: false,
       last: { x: e.clientX, y: e.clientY },
     };
+    if (surface && e.pointerType === "touch") withheldTouches.current.add(e.pointerId);
     e.currentTarget.setPointerCapture(e.pointerId);
   }
   function onHandleMove(e: React.PointerEvent<HTMLSpanElement>) {
     const d = resize.current;
     if (d?.pointerId !== e.pointerId) return;
-    const dxPx = e.clientX - d.startClientX, dyPx = e.clientY - d.startClientY;
     d.last = { x: e.clientX, y: e.clientY };
     if (!d.started && stillPress(e.pointerType, { x: d.startClientX, y: d.startClientY }, d.last)) return;
     const first = !d.started;
     d.started = true;
-    setSnap(onResize(d.id, d.handle, dxPx / d.pxPerPtX, dyPx / d.pxPerPtY, e.shiftKey, first));
+    const delta = d.delta(e.clientX, e.clientY);
+    setSnap(onResize(d.id, d.handle, delta.x, delta.y, e.shiftKey, first));
     setReadout({ id: d.id, moved: null }); // a resize reads its own W x H
   }
   /** The resize's own pointer lifting ends it; its cancel reverts it like
@@ -136,11 +145,58 @@ export function useSheetPress({
    *  first finger starts a tap unless a session is open (an extra one ends
    *  it: endTap). */
   function onPointerDownCapture(e: React.PointerEvent<HTMLDivElement>) {
-    // React portal events still traverse the sheet's capture handlers.
-    if (e.target instanceof Node && toolbarRef.current?.contains(e.target)
-      || e.target instanceof Element && e.target.closest('[data-slot="inline-font-list"]')) return;
-    swallowClick.current = false;
+    if (forwardingOrbit.current) return;
+    // A new deliberate press, including one inside the field, ends suppression
+    // of the opening tap's compatibility mouse events.
     tapOpened.current = false;
+    // Portals retain React ancestry but are not part of the camera or sheet.
+    if (ignored(e.target)) return;
+    if (surface) {
+      if (e.pointerType === "touch") {
+        if (touches.current.size >= 2 || resize.current?.started) {
+          e.stopPropagation();
+          return;
+        }
+        touches.current.set(e.pointerId, { pointerId: e.pointerId, pointerType: e.pointerType, clientX: e.clientX, clientY: e.clientY });
+        if (touches.current.size > 1) {
+          tapFrom.current = null;
+          lastTap.current = null;
+          editBlocked.current = true;
+          swallowClick.current = true;
+          if (withheldTouches.current.size) {
+            // Match the flat sheet: a second fingertip brushing the screen
+            // is not a pinch. Keep the first gesture until either moves.
+            for (const p of touches.current.values()) pinchFrom.current.set(p.pointerId, { x: p.clientX, y: p.clientY });
+            e.currentTarget.setPointerCapture(e.pointerId);
+            e.stopPropagation();
+            return;
+          }
+        }
+      }
+      cameraGesture.current = space.current || e.button !== 0 || touches.current.size > 1;
+      cameraPress.current = { x: e.clientX, y: e.clientY };
+      if (cameraGesture.current) {
+        swallowClick.current = true;
+        tapFrom.current = null;
+        continueEditing.current = false;
+        editBlocked.current = true;
+        // Overlay ticks are outside the canvas, but space and right-drag still
+        // belong to the camera. Native pointer capture carries later events.
+        const canvas = pageElement.current?.querySelector("canvas");
+        if (canvas && e.target !== canvas) {
+          forwardingOrbit.current = true;
+          try {
+            canvas.dispatchEvent(new PointerEvent("pointerdown", {
+              pointerId: e.pointerId, pointerType: e.pointerType, clientX: e.clientX, clientY: e.clientY,
+              button: e.button, buttons: e.buttons, isPrimary: e.isPrimary, bubbles: false,
+              shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey,
+            }));
+          } finally { forwardingOrbit.current = false; }
+        }
+        return;
+      }
+    }
+    swallowClick.current = false;
     pressType.current = e.pointerType;
     if (!extraFinger(e)) {
       const native = e.target instanceof Node && !!sessionRef.current?.contains(e.target);
@@ -150,18 +206,33 @@ export function useSheetPress({
       if (continueEditing.current) endEditing();
       tapFrom.current = e.pointerType === "touch" && !native ? { x: e.clientX, y: e.clientY } : null;
     }
+    if (surface && e.target instanceof HTMLCanvasElement && hitOf(e)) {
+      // Focus the sheet for arrow nudges, not OrbitControls' keyboard region.
+      e.preventDefault();
+      e.currentTarget.focus({ preventScroll: true });
+      // React capture runs before the canvas's native OrbitControls listener.
+      // Relay our bubble work before stopping native traversal to the canvas.
+      onPointerDown(e);
+      relayedDown.current = e.nativeEvent;
+      if (e.pointerType === "touch") withheldTouches.current.add(e.pointerId);
+      e.nativeEvent.stopPropagation();
+    }
   }
   function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    if (extraFinger(e) || e.button !== 0
-      || e.target instanceof Node && sessionRef.current?.contains(e.target)) return;
+    if (relayedDown.current === e.nativeEvent) return;
+    if (extraFinger(e) || e.button !== 0 || ignored(e.target)
+      || surface && (space.current || cameraGesture.current)) return;
     const id = hitOf(e);
     if (!id) return; // bare sheet, or no source to hit-test
     const target = boxesById.get(id);
     if (!target || target.locked) return; // locked, or draws nothing
+    const delta = pageDrag(surface, pageElement.current!, e.clientX, e.clientY);
+    if (!delta) return;
     drag.current = {
       id, startClientX: e.clientX, startClientY: e.clientY,
-      ...pageScale(), started: false,
+      delta, pointerId: e.pointerId, started: false,
     };
+    if (surface && e.pointerType === "touch") withheldTouches.current.add(e.pointerId);
     e.currentTarget.setPointerCapture(e.pointerId);
   }
   function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
@@ -169,13 +240,11 @@ export function useSheetPress({
     if (editPress.current && !stillPress(e.pointerType, editPress.current, at)) editBlocked.current = true;
     if (tapFrom.current && !isTap(tapFrom.current, at)) tapFrom.current = null; // past the slop once is no tap
     const d = drag.current;
-    if (!d) return;
-    const dxPx = e.clientX - d.startClientX, dyPx = e.clientY - d.startClientY;
+    if (!d || d.pointerId !== e.pointerId) return;
     if (!d.started && stillPress(e.pointerType, { x: d.startClientX, y: d.startClientY }, at)) return; // no undo step
     const first = !d.started;
     d.started = true;
-    const dx = dxPx / d.pxPerPtX;
-    const dy = dyPx / d.pxPerPtY;
+    const { x: dx, y: dy } = d.delta(e.clientX, e.clientY);
     // The drag swallows its click. Select on movement, keeping a grabbed group intact.
     if (first && !selected.includes(d.id)) onPick(d.id, {});
     const snapped = onDrag(d.id, dx, dy, first);
@@ -183,6 +252,7 @@ export function useSheetPress({
     setReadout({ id: d.id, moved: { dx: snapped.dx, dy: snapped.dy } });
   }
   function onPointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    if (ignored(e.target) || surface && cameraGesture.current) return;
     if (extraFinger(e)) return; // an ignored finger's lift ends nothing
     if (e.pointerType === "touch") {
       const from = tapFrom.current;
@@ -203,7 +273,8 @@ export function useSheetPress({
     setReadout(null);
   }
   function onClick(e: React.MouseEvent<HTMLDivElement>) {
-    if (swallowClick.current || pressType.current === "touch") {
+    if (ignored(e.target)) return;
+    if (swallowClick.current || pressType.current === "touch" || surface && (space.current || cameraGesture.current)) {
       swallowClick.current = false;
       return;
     }
@@ -225,7 +296,8 @@ export function useSheetPress({
   // Chrome's own dblclick, sent past our slop and window, is ignored. An open
   // session ignores it too: on a desktop the click-away has closed it by then.
   function onDoubleClick(e: React.MouseEvent<HTMLDivElement>) {
-    const id = editing || pressType.current === "touch" || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey
+    const id = ignored(e.target) || swallowClick.current || surface && (space.current || cameraGesture.current)
+      || editing || pressType.current === "touch" || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey
       ? undefined : hitOf(e);
     if (id) startEditing(e, id);
   }
@@ -242,6 +314,49 @@ export function useSheetPress({
       editBlocked.current = true;
       cancelLayerGesture();
     }
+  }
+
+  function onPointerMoveCapture(e: React.PointerEvent<HTMLDivElement>) {
+    if (!surface || ignored(e.target)) return;
+    if (touches.current.has(e.pointerId)) touches.current.set(e.pointerId, {
+      pointerId: e.pointerId, pointerType: e.pointerType, clientX: e.clientX, clientY: e.clientY,
+    });
+    const from = pinchFrom.current.get(e.pointerId);
+    if (from && !isTap(from, { x: e.clientX, y: e.clientY })) {
+      // OrbitControls didn't receive either down. Seed it at the current
+      // midpoint (no jump); transfer both captures, including a tick's.
+      const canvas = pageElement.current?.querySelector("canvas");
+      if (!canvas) return;
+      cancelLayerGesture();
+      cameraGesture.current = true;
+      pinchFrom.current.clear();
+      withheldTouches.current.clear();
+      forwardingOrbit.current = true;
+      try {
+        for (const p of touches.current.values()) {
+          canvas.setPointerCapture(p.pointerId);
+          canvas.dispatchEvent(new PointerEvent("pointerdown", {
+            ...p, buttons: 1, button: 0, isPrimary: p.pointerId === touches.current.keys().next().value,
+          }));
+        }
+      } finally { forwardingOrbit.current = false; }
+      return;
+    }
+    if (cameraPress.current && !drag.current && !resize.current
+      && !stillPress(e.pointerType, cameraPress.current, { x: e.clientX, y: e.clientY })) {
+      cameraGesture.current = true;
+      swallowClick.current = true;
+      tapFrom.current = null;
+      editBlocked.current = true;
+    }
+  }
+  function onPointerUpCapture(e: React.PointerEvent<HTMLDivElement>) {
+    if (!surface) return;
+    if (e.pointerType === "touch" && !touches.current.delete(e.pointerId)) return;
+    pinchFrom.current.clear();
+    withheldTouches.current.delete(e.pointerId);
+    cameraPress.current = null;
+    // Keep cameraGesture through the trailing click; the next down resets it.
   }
 
   // Held in a ref so cancelLayerGesture keeps one identity: App passes a new
@@ -271,12 +386,29 @@ export function useSheetPress({
   // Sheet onOpenChange, #117).
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      if (e.code === "Space" && !(e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]"))) {
+        space.current = true;
+      }
       if (e.key !== "Escape" || !cancelLayerGesture()) return;
       e.preventDefault();
       swallowClick.current = true;
     }
+    function onKeyUp(e: KeyboardEvent) { if (e.code === "Space") space.current = false; }
+    function onBlur() {
+      space.current = false;
+      touches.current.clear();
+      withheldTouches.current.clear();
+      pinchFrom.current.clear();
+      cancelLayerGesture();
+    }
     document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
+    document.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", onBlur);
+    };
   }, [cancelLayerGesture]);
 
   /** PreviewCompareHandle's press members (see their docs there), one
@@ -296,6 +428,7 @@ export function useSheetPress({
     /** The sheet's pointer and click handlers. */
     sheet: {
       onClick, onDoubleClick, onPointerDownCapture, onPointerDown, onPointerMove, onPointerUp, onMouseDown, onPointerCancel,
+      onPointerMoveCapture, onPointerUpCapture, onPointerCancelCapture: onPointerUpCapture,
     },
     /** A selection tick's resize handlers. */
     tick: (id: string, handle: ResizeHandle) => ({
