@@ -110,6 +110,7 @@ import {
 } from "@/selection";
 import { CommandMenu, type Command } from "@/components/CommandMenu";
 import { AppMenu } from "@/components/AppMenu";
+import { openGuide } from "@/guide";
 import { PreviewCompare, SNAP_PT, type PreviewCompareHandle } from "@/components/PreviewCompare";
 import type { SnapLines, SnapMark } from "@/components/previewOverlay";
 import { Rulers } from "@/components/Rulers";
@@ -2567,6 +2568,7 @@ export const DocumentEditor = memo(function DocumentEditor({
     { id: "theme-system", label: t("System"), run: () => setTheme("system") },
     { id: "theme-light", label: t("Light"), run: () => setTheme("light") },
     { id: "theme-dark", label: t("Dark"), run: () => setTheme("dark") },
+    { id: "help-guide", label: t("Captiva Guide"), run: () => void openGuide() },
   ];
   /** The check rows' state, for the menus and the palette alike. */
   const checked = {

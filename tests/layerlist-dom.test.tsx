@@ -11,6 +11,7 @@ import { act, createElement, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLayerHover } from "../src/components/layerHover";
+import { getLanguage, setLanguage } from "../src/i18n";
 import { LayerList, type LayerListProps } from "../src/components/LayerList";
 import type { LayerRow, VariantChip } from "../src/model/rows";
 import { SidebarProvider } from "../src/components/ui/sidebar";
@@ -100,6 +101,25 @@ const menuItem = (text: string) =>
     .find((el) => el.textContent?.trim().split(/⌘|⇧|Ctrl\+/)[0] === text) as HTMLElement;
 
 describe("LayerList", () => {
+  it("updates the empty list when the language changes without reopening the document", async () => {
+    const original = getLanguage();
+    render(baseProps({ rows: [] }));
+    try {
+      for (const [language, message] of [
+        ["fr", "Aucun calque."],
+        ["es", "No hay capas."],
+        ["de", "Keine Ebenen."],
+        ["pt", "Nenhuma camada."],
+        ["en", "No layers."],
+      ] as const) {
+        await act(() => setLanguage(language));
+        expect(container.textContent).toContain(message);
+      }
+    } finally {
+      await act(() => setLanguage(original));
+    }
+  });
+
   it("renders every row front to back in one flat list, background and mask last, no Document group", () => {
     const props = render(baseProps());
     expect(rowIds()).toEqual(props.rows.map((r) => r.layer.id).reverse());
