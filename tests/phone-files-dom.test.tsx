@@ -211,7 +211,7 @@ it("Open Label closed with no file changes nothing, and the next Open still open
   expect(toastTitles()).toEqual([]);
   expect(tabNames()).toEqual(before);
   await chooseLabel(peregrine());
-  await vi.waitFor(() => expect(tabNames().some((name) => name?.includes("Peregrine"))).toBe(true), { timeout: 5000 });
+  await vi.waitFor(() => expect(tabNames()).toContain("peregrine"), { timeout: 5000 });
 }, 15_000);
 
 it("an oversized file picked for Open Label is refused unread, naming it, and the tabs stay", async () => {

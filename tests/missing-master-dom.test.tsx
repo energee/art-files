@@ -79,7 +79,7 @@ async function openOrphan(pick: string) {
 
 it("Use current opens the label on this tab's master", async () => {
   const r = await openOrphan("Use “");
-  expect(r.title).toBe("Orphan");
+  expect(r.title).toBe("o");
   expect(r.reasked).toBe(false);
   expect(r.cancelled).toBe(false);
   expect(r.toasts).toEqual([]);
@@ -87,7 +87,7 @@ it("Use current opens the label on this tab's master", async () => {
 
 it("Cancel leaves the tab alone and does not ask again", async () => {
   const r = await openOrphan("Cancel");
-  expect(r.title).not.toBe("Orphan");
+  expect(r.title).toBe("Untitled");
   expect(r.reasked).toBe(false);
   expect(r.cancelled).toBe(true);
   expect(r.toasts).toEqual([]);
@@ -98,7 +98,7 @@ it("Locate shows why it failed instead of quietly asking again", async () => {
   (window as unknown as { showOpenFilePicker: () => Promise<unknown[]> }).showOpenFilePicker = async () => [broken];
   try {
     const r = await openOrphan("Locate");
-    expect(r.title).not.toBe("Orphan");
+    expect(r.title).toBe("Untitled");
     expect(r.reasked).toBe(false);
     expect(r.toasts).toEqual(["Could not open master: disk went away"]);
     expect(r.cancelled).toBe(false);
@@ -116,7 +116,7 @@ it("Locate refuses an oversized file unread, naming it", async () => {
   vi.stubGlobal("showOpenFilePicker", async () => [{ name: "movie.mov", getFile: async () => file }]);
   try {
     const r = await openOrphan("Locate");
-    expect(r.title).not.toBe("Orphan");
+    expect(r.title).toBe("Untitled");
     expect(r.toasts).toEqual(['Could not open master: Archive is too large: "movie.mov" exceeds the 128 MiB file or 256 MiB total limit.']);
     expect(read).not.toHaveBeenCalled();
   } finally {
@@ -128,7 +128,7 @@ it("Locate refuses an oversized file unread, naming it", async () => {
 // says so (the File menu's Open Master still has its file input).
 it("Locate without a file picker says so instead of quietly asking again", async () => {
   const r = await openOrphan("Locate");
-  expect(r.title).not.toBe("Orphan");
+  expect(r.title).toBe("Untitled");
   expect(r.reasked).toBe(false);
   expect(r.toasts).toEqual(["Could not open master: this browser has no file picker. Use File → Open Master… first."]);
   expect(r.cancelled).toBe(false);
@@ -142,7 +142,7 @@ it("a located v1 master is refused with the release that updates it", async () =
   (window as unknown as { showOpenFilePicker: () => Promise<unknown[]> }).showOpenFilePicker = async () => [located];
   try {
     const r = await openOrphan("Locate");
-    expect(r.title).not.toBe("Orphan");
+    expect(r.title).toBe("Untitled");
     expect(r.toasts).toEqual(["Could not open master: This master is from Label Lab 0.1.36 or earlier. Open it in Label Lab 0.1.116 and save it to update it."]);
     expect(r.cancelled).toBe(false);
   } finally {

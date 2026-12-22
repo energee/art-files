@@ -2114,3 +2114,10 @@ no status, no attempts, no delta.
 - status: prepared on release/captiva-0.1.130; publication requires separate approval.
 - delta: Patch release for direct editing in Rendered and Can views and Mask text colors (#888), the PhotoCraft PSD text fix (#874) and dependency updates.
 - evidence: 11 release tests, locked Cargo metadata and production build passed on release/captiva-0.1.130.
+
+## 2026-12-21 Save As tab title
+- finding: [correctness/med] src/App.tsx:1309 — Captiva 0.1.130 showed Untitled for a saved label with no Name value, despite the tab tooltip carrying its file path.
+- status: fixed on energee/save-as-untitled-tab
+- delta: Tab and window titles use the filename without `.label` after Open or Save, including Save As. Only a tab without a filename uses the Name layer or localized Untitled. Starter already has Name; custom masters and export metadata are unchanged.
+- evidence: On energee/save-as-untitled-tab, 272 tests in 15 suites, scoped ESLint, production build and release check against origin/main passed. Orca showed Batch 2026.v2 above Mountain Ale artwork and Summer Draft from Name in a new unsaved tab.
+- release: binary-impacting; queued under Unreleased → Fixed, no version bump.

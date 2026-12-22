@@ -8,11 +8,13 @@
 // a master switch, and the error paths of opening and saving (a promotion and a
 // boot restore that fail are simulated by mocks: no user action reaches them).
 // @vitest-environment happy-dom
+import * as nativePath from "@tauri-apps/api/path";
 import { strToU8, zipSync } from "fflate";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { defaultConfig } from "../src/defaults";
+import * as files from "../src/files";
 import { DEFAULT_RENDER } from "../src/settings";
 import { fileDrag } from "./dom-drag";
 import { headerMessages, mountToaster, removedFlags, settle, shown, toastTitles, unmountToaster } from "./real-timer-toaster";
@@ -119,6 +121,7 @@ const desktopSave = vi.hoisted(() => ({
   mtime: 1,
   answer: "Cancel",
 }));
+vi.mock("@tauri-apps/api/path", { spy: true });
 vi.mock("@tauri-apps/plugin-fs", async (importOriginal) => ({
   ...await importOriginal<typeof import("@tauri-apps/plugin-fs")>(),
   exists: async () => true,
@@ -258,14 +261,40 @@ it("a successful save leaves an open failure's toast up", async () => {
 }, 30_000);
 it("a cancelled Save As preserves the original target (#265)", async () => {
   const { handle, pick } = picker();
-  const { saveSlot } = await mount();
+  const { saveSlot, onMeta } = await mount();
   await act(async () => { expect(await saveSlot.current!()).toBe(true); });
   pick.mockRejectedValueOnce(new DOMException("Cancelled", "AbortError"));
   await act(async () => menu.actions.find((c) => c.id === "project-save-as")!.run());
+  expect(onMeta.mock.lastCall?.[0].title).toBe("Beer");
   await toggle("warning");
   await act(async () => { expect(await saveSlot.current!()).toBe(true); });
   expect(pick).toHaveBeenCalledTimes(2);
   expect(handle.createWritable).toHaveBeenCalledTimes(2);
+});
+
+it("an unnamed label follows its desktop filename through Open and Save As", async () => {
+  const label = packLabel({ formatVersion: 3, masterId: "lolev", enabledVariants: [], values: {} }, {});
+  vi.mocked(nativePath.basename).mockResolvedValueOnce("Original.label");
+  vi.spyOn(files, "readNativeFile").mockResolvedValue(label);
+  const { onMeta, props } = await mount({ seq: 1, path: "/labels/Original.label" });
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1, false));
+  expect(onMeta.mock.lastCall?.[0]).toMatchObject({ title: "Original", dirty: false });
+
+  desktopSave.path = "/labels/Second batch.v2.LABEL";
+  await run("project-save-as");
+  expect(onMeta.mock.lastCall?.[0]).toMatchObject({
+    title: "Second batch.v2", filePath: desktopSave.path, dirty: false,
+  });
+});
+
+it("uses the filename over a filled Name layer on Open and Save As", async () => {
+  const label = packLabel({ formatVersion: 3, masterId: "lolev", enabledVariants: [], values: { name: "Hazy IPA" } }, {});
+  const { onMeta, props } = await mount({ seq: 1, file: new File([label as unknown as BlobPart], "draft.label") });
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1, false));
+  expect(onMeta.mock.lastCall?.[0].title).toBe("draft");
+  desktopSave.path = "/labels/final.label";
+  await run("project-save-as");
+  expect(onMeta.mock.lastCall?.[0]).toMatchObject({ title: "final", filePath: desktopSave.path });
 });
 
 // #694: the shell's queued open guards the tab until tab meta says it holds a
@@ -276,6 +305,7 @@ it("an open reports the tab's new meta before it settles", async () => {
   await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1, false), { timeout: 5000 });
   const opened = onMeta.mock.calls.findIndex(([meta]) => !meta.dirty);
   expect(opened).toBeGreaterThanOrEqual(0);
+  expect(onMeta.mock.calls[opened][0]).toMatchObject({ title: "beer", filePath: null });
   expect(onMeta.mock.invocationCallOrder[opened]).toBeLessThan(props.onOpenSettled.mock.invocationCallOrder[0]);
 }, 30_000);
 

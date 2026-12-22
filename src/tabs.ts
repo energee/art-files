@@ -5,7 +5,7 @@
 // and applies the transitions on user events. Editors report TabMeta
 // upward through onMeta; the shell never reaches into editor internals.
 export type TabMeta = {
-  title: string;            // the beer name as typed; "Untitled" while blank
+  title: string;            // file stem, then the beer name, then localized "Untitled"
   dirty: boolean;           // the editor's dirty flag (Save enabled); false = matches an opened/saved file
   edited: boolean;          // any user mutation since mount/open — gates close prompts
   masterUnsaved: boolean;   // the master differs from its last open/save — ⌘S doesn't write it

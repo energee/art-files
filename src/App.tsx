@@ -1305,8 +1305,8 @@ export const DocumentEditor = memo(function DocumentEditor({
     maskPng: !mask || !pageOn("mask") ? undefined : preview ? mask.previewBytes : mask.bytes,
   });
 
-  // What the tab strip, window title and export names call this document.
-  const title = titleOf(drawLayers) || t("Untitled");
+  // Export metadata comes from the artwork, not the local filename.
+  const contentTitle = titleOf(drawLayers) || t("Untitled");
   const exportBase = exportBaseOf(drawLayers);
   // The PDF/PSD/AI exports and the export-in-flight state (useExport.ts). Its
   // exportStale runs from markDirty and edit above, which only fire from
@@ -1315,7 +1315,7 @@ export const DocumentEditor = memo(function DocumentEditor({
     exporting, exportStale, forgetExportPaths,
     buildFull, exportPdfPlate, exportPsd, exportAi,
   } = useExport({
-    drawLayers, family, liveImages, planAssets: planAssetsOf, pageArt, title, exportBase,
+    drawLayers, family, liveImages, planAssets: planAssetsOf, pageArt, title: contentTitle, exportBase,
     onMissingGlyph: (id, characters) => {
       const reason = t("This font cannot print {{characters}}. Replace them or choose another font.", { characters });
       showExportBlock(`${rowById.get(id)?.layer.name ?? id}: ${reason}`, id);
@@ -1741,9 +1741,10 @@ export const DocumentEditor = memo(function DocumentEditor({
     // The close-tab caller must not close over edits made during this write.
     return unchanged;
   };
-  const { filePath, bindPath, bindHandle, forgetProjectFile, saveProject, boundModifiedAt, boundHandle } = useProjectSave({
+  const { filePath, fileStem, bindPath, bindHandle, forgetProjectFile, saveProject, boundModifiedAt, boundHandle } = useProjectSave({
     pack: packProject, exportBase, onSaved: onProjectSaved, onError: reportSaveError,
   });
+  const title = fileStem || contentTitle;
   // masterUnsaved is templateMoved, NOT the Save Master `masterDirty` above:
   // label overrides ride in the .label, so ⌘S already saves them.
   useEffect(() => {
@@ -2433,7 +2434,7 @@ export const DocumentEditor = memo(function DocumentEditor({
             bindHandle(handle);
         } else if (file) {
           if (await openWithRetry(async () => ({ ...await fileSource(file), master: recoveredMaster }))) {
-            forgetProjectFile();
+            forgetProjectFile(recovered ? undefined : file.name);
             if (recovered) {
               // Still unsaved work: Save stays live, a close prompts, and the
               // snapshot moves to this tab's key before the old one goes —

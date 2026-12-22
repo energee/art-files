@@ -109,7 +109,7 @@ async function failedOpen(bad: object, check?: (text: string) => void) {
   try {
     await act(async () => { root.render(createElement(DocumentEditor, props)); });
     await settle(1);
-    expect(lastTitle()).toBe("Alpha");
+    expect(lastTitle()).toBe("a");
 
     // b.label's open fails (all retries) on its texture decode.
     await act(async () => {
@@ -125,7 +125,7 @@ async function failedOpen(bad: object, check?: (text: string) => void) {
     else expect(toastTitles()[0]).toContain("Could not open b.label");
 
     // The tab still shows a.label, and ⌘S writes a.label's own content back.
-    expect(lastTitle()).toBe("Alpha");
+    expect(lastTitle()).toBe("a");
     const picked = fakeHandle("picked.label", new Uint8Array());
     vi.stubGlobal("showSaveFilePicker", async () => picked.handle);
     await act(async () => { await saveSlot.current!(); });
