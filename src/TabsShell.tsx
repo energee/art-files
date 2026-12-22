@@ -603,7 +603,7 @@ export default function TabsShell() {
   // tabStripHost in App.tsx): the fixed-position sidebar would overlap a
   // strip above the whole shell, and under the menubar is where tabs read
   // as document chrome. A portal, not a prop: the strip re-renders on every
-  // tab retitle (each beer-name keystroke), and passing its element down
+  // tab retitle (each Name edit before saving), and passing its element down
   // would defeat the active editor's memo on exactly that hot path.
   // Current VS Code tab language: each tab is a rounded chip floating in
   // the strip with a gap from its neighbors — contrast comes from fill, not

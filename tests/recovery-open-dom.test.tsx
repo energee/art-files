@@ -219,7 +219,7 @@ it("a restore the shell cleared to rebind saves back to the original file", asyn
     seq: 1, file: snapshotFile(), recovered: "old:1", recoveredPath: { path: "/w/alpha.label", rebind: true },
   });
   try {
-    expect(meta().filePath).toBe("/w/alpha.label");
+    expect(meta()).toMatchObject({ filePath: "/w/alpha.label", title: "alpha" });
     expect(unsaved(meta())).toBe(true);
   } finally {
     await unmount();

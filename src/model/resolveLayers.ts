@@ -81,8 +81,7 @@ function applyValue(l: Layer, v: LayerValue): Result {
 const plainText = (lines: TextLine[]): string =>
   lines.map((l) => parseRuns(l).map((r) => r.text).join("")).join(" ");
 
-/** What the tab strip and export names call the document: the `name` text
- *  layer's filled text, if the master has one. */
+/** The `name` layer's filled text, if present, for exports and tabs without a file. */
 export function titleOf(layers: Layer[]): string {
   const name = layers.find((l) => l.id === "name");
   return name?.kind === "text" ? plainText(name.lines).trim() : "";

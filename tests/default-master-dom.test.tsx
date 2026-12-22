@@ -145,7 +145,8 @@ it("does not replace a .label that is already queued to open", async () => {
     fileToOpen: { seq: 1, file: new File([bytes as unknown as BlobPart], "beer.label") },
   });
   try {
-    await waitFor(() => onMeta.mock.calls.some((c) => c[0]?.title === "Peregrine"));
+    await waitFor(() => onMeta.mock.lastCall?.[0].title === "beer");
+    expect(onMeta.mock.lastCall?.[0]).toMatchObject({ title: "beer", dirty: false });
     expect(pickerText(container)).toContain("Starter");
     expect(pickerText(container)).not.toContain("Mine");
   } finally {
@@ -165,8 +166,8 @@ it("opens an old v1 config.json label onto the tab's master, not Lolev", async (
     const bytes = zipSync({ "config.json": strToU8(JSON.stringify(cfg)) });
     const onMeta = vi.fn();
     await rerender({ ...editorProps, onMeta, fileToOpen: { seq: 1, file: new File([bytes as unknown as BlobPart], "old.label") } });
-    await waitFor(() => onMeta.mock.calls.some((c) => c[0]?.title === "Peregrine"));
-    expect(onMeta.mock.calls.some((c) => c[0]?.title === "Peregrine")).toBe(true);
+    await waitFor(() => onMeta.mock.lastCall?.[0].title === "old");
+    expect(onMeta.mock.lastCall?.[0].title).toBe("old");
     expect(pickerText(container)).toContain("Mine");
     expect(pickerText(container)).not.toContain("Lolev");
   } finally {

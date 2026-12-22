@@ -8,8 +8,8 @@ import { useRef, useState } from "react";
 import { saveBytes } from "@/assets/io";
 import { confirmOverwrite, nativeModifiedAt, saveThrough } from "@/files";
 import { labelFilter, labelTypes } from "@/filePickers";
-import { LABEL_EXT } from "@/labelfile";
-import { errMsg } from "@/lib/utils";
+import { isLabelName, LABEL_EXT } from "@/labelfile";
+import { baseName, errMsg } from "@/lib/utils";
 import { t } from "@/i18n";
 
 type ProjectSaveInputs = {
@@ -59,6 +59,10 @@ export function useSaveTurns<A extends unknown[]>(save: (...args: A) => Promise<
   };
 }
 
+function fileTitle(name: string): string {
+  return isLabelName(name) && name.length > LABEL_EXT.length ? name.slice(0, -LABEL_EXT.length) : name;
+}
+
 export function useProjectSave({
   pack, exportBase, onSaved, onError,
 }: ProjectSaveInputs) {
@@ -69,6 +73,8 @@ export function useProjectSave({
   const projectPath = useRef<string | null>(null);
   /** State mirror of projectPath (a ref, which can't drive onMeta). */
   const [filePath, setFilePath] = useState<string | null>(null);
+  // A dropped file or browser handle also has a name, but no desktop path.
+  const [fileStem, setFileStem] = useState("");
   /** projectPath's baseline. Save checks it before rewriting the file (#682),
    *  and a restore rebinds only a file nothing else has written since
    *  (recovery.ts canRebind); a snapshot without it never rebinds. */
@@ -83,19 +89,22 @@ export function useProjectSave({
     binds.current++;
     projectPath.current = path;
     setFilePath(path);
+    setFileStem(fileTitle(baseName(path)));
     baseline.record(path, known);
   }
-  /** Bind Save to a file an Open picked through File System Access. */
+  /** Bind Save to a file picked through File System Access. */
   function bindHandle(handle: FileSystemFileHandle) {
     binds.current++;
     projectHandle.current = handle;
+    setFileStem(fileTitle(handle.name));
   }
-  /** Drop the binding: the next Save asks where, like Save As. */
-  function forgetProjectFile() {
+  /** A plain File can name the tab, but the next Save still asks where. */
+  function forgetProjectFile(name = "") {
     binds.current++;
     projectHandle.current = null;
     projectPath.current = null;
     setFilePath(null);
+    setFileStem(fileTitle(name));
     baseline.record(null);
   }
 
@@ -139,7 +148,7 @@ export function useProjectSave({
   });
 
   return {
-    filePath, bindPath, bindHandle, forgetProjectFile, saveProject,
+    filePath, fileStem, bindPath, bindHandle, forgetProjectFile, saveProject,
     boundModifiedAt: baseline.at, boundHandle: () => projectHandle.current,
   };
 }

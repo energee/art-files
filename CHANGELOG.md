@@ -4,6 +4,11 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Fixed
+- Tabs and window titles now show the filename after opening or saving a label, including **Save Label As…**. Before the first save, they use the Name layer if filled in.
+
 ## [0.1.130] - 2026-12-21
 
 ### Added
