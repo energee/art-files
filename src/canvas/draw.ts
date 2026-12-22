@@ -47,6 +47,8 @@ export interface CanvasAssets {
    *  identity (pageLayer, #412): pass a new object for new pixels, never a
    *  canvas repainted in place. */
   images?: Record<string, CanvasImageSource | null | undefined>;
+  /** Detached page canvases cannot bubble context events to the preview. */
+  onPageLost?: () => void;
   /** Display-only, alpha-preserving transforms of the original bitmaps. */
   proofImages?: CanvasAssets["images"];
   /** Display-only art paint conversion; never used by the mask plate. */
@@ -92,7 +94,18 @@ const path2ds = (paths: readonly string[]): Path2D[] => {
  *  CanvasAssets). WeakMap so a replaced upload's layer goes with it. */
 interface PageLayer { key: string; canvas: HTMLCanvasElement }
 const pageLayerCache = new WeakMap<object, PageLayer>();
-function pageLayer(bmp: CanvasImageSource, r: PlacedPage, w: number, h: number): HTMLCanvasElement {
+/** Release plate-sized backing stores without blanking the displayed frame. */
+export function releasePageLayers(assets: CanvasAssets) {
+  for (const image of Object.values(assets.images ?? {})) {
+    if (!image) continue;
+    const layer = pageLayerCache.get(image);
+    if (!layer) continue;
+    pageLayerCache.delete(image);
+    layer.canvas.width = 0;
+  }
+}
+
+function pageLayer(bmp: CanvasImageSource, r: PlacedPage, w: number, h: number, onLost?: () => void): HTMLCanvasElement {
   const key = `${r.x},${r.y},${r.w},${r.h},${w},${h}`;
   let hit = pageLayerCache.get(bmp);
   if (!hit || hit.key !== key) {
@@ -100,6 +113,13 @@ function pageLayer(bmp: CanvasImageSource, r: PlacedPage, w: number, h: number):
     // and swaps its backing store now, where a fresh canvas per zoom settle
     // would leave the old plate-sized one waiting on GC.
     const canvas = hit?.canvas ?? document.createElement("canvas");
+    if (!hit && onLost) {
+      canvas.addEventListener("contextlost", () => {
+        if (pageLayerCache.get(bmp)?.canvas !== canvas) return;
+        pageLayerCache.delete(bmp);
+        onLost();
+      }, { once: true });
+    }
     canvas.width = w;
     canvas.height = h;
     const lc = canvas.getContext("2d")!;
@@ -268,7 +288,7 @@ export function drawPlate(
       } else {
         // The layer is already at plate resolution in PAGE space: blit 1:1.
         c.setTransform(1, 0, 0, 1, 0, 0);
-        c.drawImage(pageLayer(bmp, r, c.canvas.width, c.canvas.height), 0, 0);
+        c.drawImage(pageLayer(bmp, r, c.canvas.width, c.canvas.height, assets.onPageLost), 0, 0);
       }
       c.restore();
     } else if (r.kind === "image") {

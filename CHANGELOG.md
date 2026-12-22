@@ -4,6 +4,11 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Fixed
+- Captiva releases large cached preview layers while in the background and redraws artwork after a long absence or graphics reset, so textures don’t stay blank.
+
 ## [0.1.131] - 2026-12-22
 
 ### Fixed
