@@ -2129,6 +2129,7 @@ no status, no attempts, no delta.
 - evidence: On energee/save-as-untitled-tab, 240 tests in 11 suites, scoped ESLint, production build and release check against origin/main passed. Orca showed rounded text while typing, selecting and deselecting. Three text regions outside the selection highlight and spellcheck underline had zero changed pixels between selected and deselected screenshots.
 - release: binary-impacting; queued under Unreleased → Fixed, no version bump.
 
+
 ## 2026-12-22 Preview recovery after GPU restart
 - finding: [correctness/high] src/canvas/draw.ts:94 — Captiva 0.1.130 displayed an empty background after WebKit terminated its unresponsive GPU process overnight. The exact cause of the hang is unknown.
 - status: fixed on fix/recover-preview

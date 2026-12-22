@@ -4,12 +4,16 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Fixed
+- Captiva releases large cached preview layers while in the background and redraws artwork after a long absence or graphics reset, so textures don’t stay blank.
+
 ## [0.1.131] - 2026-12-22
 
 ### Fixed
 - Tabs and window titles now show the filename after opening or saving a label, including **Save Label As…**. Before the first save, they use the Name layer if filled in.
 - Text outlines stay rounded when you select or edit text on the label.
-- Captiva releases large cached preview layers while in the background and redraws artwork after a long absence or graphics reset, so textures don’t stay blank.
 
 ## [0.1.130] - 2026-12-21
 
