@@ -2128,3 +2128,8 @@ no status, no attempts, no delta.
 - delta: The canvas keeps painting outlined drafts under native selection and caret, including plain inputs and rich text.
 - evidence: On energee/save-as-untitled-tab, 240 tests in 11 suites, scoped ESLint, production build and release check against origin/main passed. Orca showed rounded text while typing, selecting and deselecting. Three text regions outside the selection highlight and spellcheck underline had zero changed pixels between selected and deselected screenshots.
 - release: binary-impacting; queued under Unreleased → Fixed, no version bump.
+
+## 2026-12-22 release-0.1.131
+- status: prepared on release/captiva-0.1.131
+- delta: Patch release for label filenames in tabs and window titles (#889) and rounded text outlines during editing (#890).
+- evidence: On release/captiva-0.1.131, 11 release tests, locked Cargo metadata, production build, release notes and metadata checks against origin/main and label-lab-v0.1.130 passed.
