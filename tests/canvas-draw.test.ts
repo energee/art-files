@@ -4,7 +4,7 @@
 // covered by the print-geometry goldens. Plans come from planLayers over the Lolev
 // master with deterministic fake metrics.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { drawPlate } from "../src/canvas/draw";
+import { drawPlate, releasePageLayers } from "../src/canvas/draw";
 import type { SoftProof } from "../src/softProof";
 import { planLayers, type PlacedLayer, type PlacedPage } from "../src/planLayers";
 import type { MeasureFace, PlacedBarcode } from "./legacy/planShared";
@@ -542,7 +542,7 @@ describe("cached page-art layer (#412)", () => {
       createElement: () => {
         const layer = fakeCtx();
         layers.push(layer);
-        return { width: 0, height: 0, getContext: () => layer.ctx };
+        return Object.assign(new EventTarget(), { width: 0, height: 0, getContext: () => layer.ctx });
       },
     });
     return layers;
@@ -600,6 +600,28 @@ describe("cached page-art layer (#412)", () => {
     drawPlate(resized.ctx, plan(withPages), { images: { msk: b } }, "mask", FONT);
     // b's resize repaints into b's own canvas (no third canvas left for GC).
     expect(layers.map((l) => drawn(l.log))).toEqual([[a], [b, b]]);
+  });
+
+  it("discards lost page pixels and frees idle backing stores without touching the displayed plate", () => {
+    const layers = stubDocument();
+    const tex = freshBitmap();
+    const assets = { images: { tex }, onPageLost: vi.fn() };
+    const paint = () => {
+      const plate = fakeCtx();
+      drawPlate(plate.ctx, plan(withPages), assets, "art", FONT);
+      return drawn(plate.log)[0] as HTMLCanvasElement;
+    };
+    const lost = paint();
+    lost.dispatchEvent(new Event("contextlost"));
+    expect(assets.onPageLost).toHaveBeenCalledOnce();
+    const restored = paint();
+    expect(restored).not.toBe(lost);
+    releasePageLayers(assets);
+    expect(restored.width).toBe(0);
+    restored.dispatchEvent(new Event("contextlost"));
+    expect(assets.onPageLost).toHaveBeenCalledOnce();
+    expect(paint()).not.toBe(restored);
+    expect(layers.map((l) => drawn(l.log))).toEqual([[tex], [tex], [tex]]);
   });
 
   it("does not cache a plate with no page bitmap to draw", () => {

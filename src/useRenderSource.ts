@@ -12,13 +12,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CustomFile, LoadedRaster } from "@/assets/io";
 import { createBitmapCache } from "@/canvas/bitmapCache";
-import type { CanvasAssets, CanvasRenderSource } from "@/canvas/draw";
+import { releasePageLayers, type CanvasAssets, type CanvasRenderSource } from "@/canvas/draw";
 import { previewIdentities } from "@/canvas/previewIdentity";
 import type { FontFamilyId } from "@/fontCatalog";
 import { loadLabelFaces, labelFontCss } from "@/fonts";
 import { errMsg } from "@/lib/utils";
 import { PAGE_ART_ID } from "@/model/layers";
 import type { MeasureFace, PlanAssets } from "@/plan";
+import { useStableCallback } from "@/useStableCallback";
+
+const BACKGROUND_GRACE_MS = 30_000;
 
 export function useRenderSource(p: {
   /** Only the front tab assembles; a background tab drops its decoded
@@ -63,7 +66,56 @@ export function useRenderSource(p: {
   // The asset inputs the held generation was assembled from; null while
   // none is held. A tab coming back with the same ones has nothing to redo.
   const assembledFrom = useRef<unknown[] | null>(null);
-  const inputs = [p.texture, p.mask, p.liveImages, p.family, p.fontOverrides, p.bgOn, p.maskOn];
+  const [generation, setGeneration] = useState(0);
+  const lostWhileHidden = useRef(false);
+  const recover = useStableCallback(() => {
+    if (document.hidden) {
+      lostWhileHidden.current = true;
+      return;
+    }
+    lostWhileHidden.current = false;
+    bitmaps.invalidate();
+    assembledFrom.current = null;
+    setGeneration((n) => n + 1);
+  });
+  const release = useStableCallback(() => {
+    if (decodedAssets) releasePageLayers(decodedAssets.drawAssets);
+  });
+
+  // WebKit can restart its GPU process without notifying every canvas.
+  // Keep brief app switches cheap, but rebuild from bytes after a long
+  // absence even when the OS suspended timers along with the web view.
+  useEffect(() => {
+    if (!active && !keepSource) return;
+    let awaySince: number | undefined;
+    let timer: number | undefined;
+    const away = () => {
+      if (awaySince !== undefined) return;
+      awaySince = Date.now();
+      timer = window.setTimeout(release, BACKGROUND_GRACE_MS);
+    };
+    const resume = () => {
+      if (document.hidden) return;
+      window.clearTimeout(timer);
+      if (lostWhileHidden.current || (awaySince !== undefined && Date.now() - awaySince >= BACKGROUND_GRACE_MS)) recover();
+      awaySince = undefined;
+    };
+    const visibility = () => document.hidden ? away() : resume();
+    visibility();
+    window.addEventListener("blur", away);
+    window.addEventListener("focus", resume);
+    document.addEventListener("visibilitychange", visibility);
+    document.addEventListener("contextrestored", recover, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("blur", away);
+      window.removeEventListener("focus", resume);
+      document.removeEventListener("visibilitychange", visibility);
+      document.removeEventListener("contextrestored", recover, true);
+    };
+  }, [active, keepSource, recover, release]);
+
+  const inputs = [p.texture, p.mask, p.liveImages, p.family, p.fontOverrides, p.bgOn, p.maskOn, generation];
   useEffect(() => {
     const cameForward = active && !wasActive.current;
     wasActive.current = active;
@@ -104,7 +156,7 @@ export function useRenderSource(p: {
         if (maskBmp) customBitmaps[PAGE_ART_ID.mask] = maskBmp;
         // Superseded: a newer run, a background tab or unmount settles the cache.
         if (cancelled) return;
-        const drawAssets: CanvasAssets = { images: customBitmaps };
+        const drawAssets: CanvasAssets = { images: customBitmaps, onPageLost: recover };
         previewIdentities.set(drawAssets, { family: p.family, images: imageBytes });
         setDecodedAssets({
           m, planAssets: p.planAssets(), drawAssets, fontCss: labelFontCss(p.family), sources,

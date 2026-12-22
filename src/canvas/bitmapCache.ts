@@ -8,6 +8,9 @@ export interface BitmapCache {
   /** The bitmap for these exact bytes (by identity), decoding on first ask.
    *  A failed decode isn't remembered, so the next ask retries. */
   get(bytes: Uint8Array): Promise<ImageBitmap>;
+  /** Force fresh decodes, keeping the displayed generation alive until
+   *  retain runs after the replacement commits. */
+  invalidate(): void;
   /** Close and forget every bitmap whose bytes aren't in `keep` — one still
    *  decoding is closed when it lands. `retain([])` empties the cache. */
   retain(keep: Iterable<Uint8Array>): void;
@@ -15,6 +18,7 @@ export interface BitmapCache {
 
 export function createBitmapCache(): BitmapCache {
   const byBytes = new Map<Uint8Array, Promise<ImageBitmap>>();
+  const retired = new Set<Promise<ImageBitmap>>();
   return {
     get(bytes) {
       let p = byBytes.get(bytes);
@@ -25,13 +29,19 @@ export function createBitmapCache(): BitmapCache {
       }
       return p;
     },
+    invalidate() {
+      for (const p of byBytes.values()) retired.add(p);
+      byBytes.clear();
+    },
     retain(keep) {
       const kept = new Set(keep);
       for (const [bytes, p] of byBytes) {
         if (kept.has(bytes)) continue;
         byBytes.delete(bytes);
-        p.then((b) => b.close(), () => {});
+        retired.add(p);
       }
+      for (const p of retired) p.then((b) => b.close(), () => {});
+      retired.clear();
     },
   };
 }

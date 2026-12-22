@@ -123,6 +123,48 @@ it("a kept tab whose inputs changed while hidden assembles at once on return", a
   act(() => h.root.unmount());
 });
 
+it("re-decodes after an overnight suspension even if background timers never ran", async () => {
+  loadLabelFaces.mockResolvedValue({});
+  const decode = vi.fn(async () => ({ close: vi.fn() }));
+  vi.stubGlobal("createImageBitmap", decode);
+  const h = mount(true, raster);
+  await act(() => vi.advanceTimersByTimeAsync(150));
+  const first = await decode.mock.results[0].value;
+  window.dispatchEvent(new Event("blur"));
+  window.dispatchEvent(new Event("focus"));
+  await act(() => vi.advanceTimersByTimeAsync(150));
+  expect(decode).toHaveBeenCalledOnce();
+  window.dispatchEvent(new Event("blur"));
+  vi.setSystemTime(Date.now() + 8 * 3600_000);
+  act(() => { window.dispatchEvent(new Event("focus")); });
+  expect(first.close).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(150));
+  expect(first.close).toHaveBeenCalledOnce();
+  expect(h.get().canvasSource?.drawAssets.images?.a).toBe(await decode.mock.results[1].value);
+  act(() => h.root.unmount());
+});
+
+it("defers a hidden graphics reset until visible and refreshes kept tabs only on activation", async () => {
+  loadLabelFaces.mockResolvedValue({});
+  const decode = vi.fn(async () => ({ close: vi.fn() }));
+  vi.stubGlobal("createImageBitmap", decode);
+  const h = mount(true, raster);
+  await act(() => vi.advanceTimersByTimeAsync(150));
+  h.rerender(false, true);
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  document.dispatchEvent(new Event("visibilitychange"));
+  document.body.dispatchEvent(new Event("contextrestored"));
+  await act(() => vi.advanceTimersByTimeAsync(31_000));
+  hidden.mockRestore();
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  await act(() => vi.advanceTimersByTimeAsync(150));
+  expect(decode).toHaveBeenCalledOnce();
+  h.rerender(true);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(decode).toHaveBeenCalledTimes(2);
+  act(() => h.root.unmount());
+});
+
 it("drops the kept source once another tab takes its place", async () => {
   loadLabelFaces.mockResolvedValue({});
   const close = vi.fn();
