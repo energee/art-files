@@ -11,14 +11,14 @@ import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n";
 import { facesOf } from "@/planLayers";
 import type { LayerBox } from "@/hittestLayers";
-import { strokeSpec, type Face } from "@/plan";
+import type { Face } from "@/plan";
 import type { TextLayer, TextLine } from "@/model/layers";
 import { uppercaseOf } from "@/model/layers";
 import { FONT_ASC, FONT_DESC, PAGE } from "@/layout";
 import type { Style } from "@/types";
 import { FACE_WEIGHT } from "@/fonts";
 import { tabOutKey, TextToolbarButtons, useTextField, type LinePaint } from "./TextEditor";
-import { corner, cqh, inkOf, textStroke } from "./previewOverlay";
+import { corner, cqh, inkOf } from "./previewOverlay";
 import { QuickTypeFields } from "./InspectorQuickTools";
 import type { Patch } from "./LayerInspectorControls";
 import type { CanvasAssets } from "@/canvas/draw";
@@ -46,8 +46,8 @@ function paintFor(faces: { base: Face; bold: Face }, st: Style, proof?: CanvasAs
  *  the sidebar field (useTextField), but the contenteditable sits over the
  *  layer's own spot on the sheet at label metrics, so `**bold**` and
  *  `_white ink_` show as bold and white ink rather than as punctuation. The
- *  flat canvas skips the layer for the session, while SurfaceField keeps this
- *  input transparent over a live projected scene. Header/Bold/White-ink toggles
+ *  field retains native selection even when the preview paints the glyphs
+ *  underneath it. Header/Bold/White-ink toggles
  *  float above it as a fixed pill, portaled to <body> so App's CSS zoom
  *  scales the text with the artwork but never the toolbar chrome. */
 export function InPlaceRichField(props: {
@@ -170,7 +170,6 @@ export function InPlaceRichField(props: {
           // Unkerned, like the canvas under it and the PDF (#86, #144).
           fontKerning: "none",
           letterSpacing: cqh(tracking),
-          ...textStroke(strokeSpec(layer.style), props.proof),
           textAlign: align,
           // Soft wraps never split a stored paragraph into new TextLines.
           whiteSpace: wrapWidth ? "pre-wrap" : "pre",

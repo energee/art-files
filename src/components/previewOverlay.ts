@@ -7,7 +7,6 @@
 // Values, style objects and layout reads (the sheet's rect); no React state. Split out of PreviewCompare.tsx (#433).
 import type { ResizeHandle } from "@/model/edit";
 import { ART, cssFill, PAGE } from "@/layout";
-import type { StrokeSpec } from "@/plan";
 import type { Style } from "@/types";
 import type { CanvasAssets } from "@/canvas/draw";
 
@@ -144,12 +143,3 @@ export const corner = (x: number, y: number): React.CSSProperties => ({
  *  underlay. Without proof, retain the editor's legacy white-plate display. */
 export const inkOf = (st: Style, proof?: CanvasAssets["proof"]) =>
   proof?.color(st.fill) ?? (st.layer === "white" ? "#FFFFFF" : cssFill(st.fill));
-
-/** Match the canvas's outer stroke: the fill covers the inner half. */
-export function textStroke(stroke: StrokeSpec | null, proof?: CanvasAssets["proof"]): React.CSSProperties | undefined {
-  if (!stroke) return;
-  return {
-    WebkitTextStroke: `${cqh(2 * stroke.w)} ${proof?.color(stroke.fill) ?? cssFill(stroke.fill)}`,
-    paintOrder: "stroke fill",
-  };
-}

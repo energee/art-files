@@ -226,11 +226,10 @@
   }
 }
 
-/* Mask and Compare: keep native selection and caret over the actual plate.
-   Suppress only glyph paint, including the input suffix and rich runs. */
+/* Keep native selection and caret over canvas-painted text, including
+   outlined artwork, input suffixes and rich runs. */
 [data-plate-ink] [data-surface-session="field"] :is([contenteditable], input, span) {
   -webkit-text-fill-color: transparent;
-  -webkit-text-stroke-color: transparent;
 }
 
 [data-plate-ink] [data-surface-session="field"] ::selection {

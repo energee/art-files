@@ -133,7 +133,7 @@ import { notify } from "@/notify";
 import { COARSE, useMedia, usePhoneLayout } from "@/usePhoneLayout";
 import { importedFamilies, importedFontBundle, loadLabelFaces, registerImportedFonts } from "@/fonts";
 import { fontFamilyOf, usedFontFamilies, type FontFamilyId } from "@/fontCatalog";
-import type { PlanAssets } from "@/plan";
+import { strokeSpec, type PlanAssets } from "@/plan";
 
 // Resolve the chunk directly: a Suspense retry can leave the pane empty
 // for several frames after the module has arrived.
@@ -591,10 +591,9 @@ export const DocumentEditor = memo(function DocumentEditor({
   // Keep the current task open when switching layers. Deselect to start fresh.
   const [inspectorSection, setInspectorSection] = useState<InspectorSection | null>(null);
   if (!inspected && inspectorSection) setInspectorSection(null);
-  // The layer being edited in place on the preview, if any (reported by
-  // PreviewCompare). While set, planLayers skips it via the render source's
-  // skip set so the editor's live DOM text IS the layer — no doubled glyphs.
+  // The layer being edited in place on the preview, if any.
   const [editSession, setEditSession] = useState<string | null>(null);
+  const editingLayer = editSession ? rowById.get(editSession)?.layer : undefined;
   // For the once-registered Delete and nudge listeners: the session owns
   // those keys even when a press beside its box left focus on <body>.
   const editSessionRef = useRef(editSession);
@@ -1337,9 +1336,9 @@ export const DocumentEditor = memo(function DocumentEditor({
   // The render source for BOTH views, assembled off the asset inputs alone
   // (useRenderSource.ts): what the preview draws with, and the font metrics
   // and plan assets the hit boxes and the die check measure with.
-  // Only Label replaces the edited layer with DOM ink. With the divider
-  // exposed the plates must paint their own fills, strokes and inline runs.
-  const domInk = twoD && split === 0;
+  // Native text strokes use miter joins. Keep outlined text on the round-join
+  // canvas, just as Mask and Compare keep their own plate colors while editing.
+  const domInk = twoD && split === 0 && editingLayer?.kind === "text" && !strokeSpec(editingLayer.style);
   const { canvasAssets, canvasSource: originalSource, previewReady, assetsFailed } = useRenderSource({
     active, keepSource, family, fontOverrides, liveImages, texture, mask,
     bgOn: pageOn("background"), maskOn: pageOn("mask"), guides, editSession: domInk ? editSession : null,
@@ -2481,7 +2480,6 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  list, while the key listener dispatches off `key`. A ⌘ key here fires
    *  even inside a text field, so never bind one a field needs (A/C/V/X/Z). */
   // The on-label toolbar or suggestions take the floating inspector's place.
-  const editingLayer = editSession ? rowById.get(editSession)?.layer : undefined;
   const inlineTools = editingLayer?.kind === "text" && (!editingLayer.input || !!surface);
   const inspectorHidden = !!picker || (!phone && (transforming || panning || inlineTools));
   const inspectorBox = useMemo(() => {

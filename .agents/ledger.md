@@ -2121,3 +2121,10 @@ no status, no attempts, no delta.
 - delta: Tab and window titles use the filename without `.label` after Open or Save, including Save As. Only a tab without a filename uses the Name layer or localized Untitled. Starter already has Name; custom masters and export metadata are unchanged.
 - evidence: On energee/save-as-untitled-tab, 272 tests in 15 suites, scoped ESLint, production build and release check against origin/main passed. Orca showed Batch 2026.v2 above Mountain Ale artwork and Summer Draft from Name in a new unsaved tab.
 - release: binary-impacting; queued under Unreleased → Fixed, no version bump.
+
+## 2026-12-21 Rounded text outlines during editing
+- finding: [correctness/med] src/components/previewOverlay.ts:149 — native text strokes introduced sharp corners when editing outlined text in Label.
+- status: fixed on energee/save-as-untitled-tab
+- delta: The canvas keeps painting outlined drafts under native selection and caret, including plain inputs and rich text.
+- evidence: On energee/save-as-untitled-tab, 240 tests in 11 suites, scoped ESLint, production build and release check against origin/main passed. Orca showed rounded text while typing, selecting and deselecting. Three text regions outside the selection highlight and spellcheck underline had zero changed pixels between selected and deselected screenshots.
+- release: binary-impacting; queued under Unreleased → Fixed, no version bump.

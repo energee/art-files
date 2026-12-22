@@ -8,6 +8,7 @@ that section to the new version (see .agents/release-steward.md).
 
 ### Fixed
 - Tabs and window titles now show the filename after opening or saving a label, including **Save Label As…**. Before the first save, they use the Name layer if filled in.
+- Text outlines stay rounded when you select or edit text on the label.
 
 ## [0.1.130] - 2026-12-21
 

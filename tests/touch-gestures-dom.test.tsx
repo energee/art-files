@@ -479,7 +479,26 @@ it("the inspector opens the only rich text field on the label, and Tab moves to 
   expect(probe.preview!.selected).toEqual(["description"]);
 });
 
-it("keeps the edited draft on the plate in Mask and Compare, without doubling Label text", () => {
+function plateText(id: string) {
+  const { m, planAssets, skip } = probe.preview!.canvasRender!;
+  return planLayers(layers(), m, planAssets, { skip }).flatMap(item =>
+    item.kind === "text" && item.id === id ? [item] : []);
+}
+
+it("keeps the same outlined description on the canvas through selection, editing and deselection", () => {
+  const before = plateText("description");
+  expect(before).toContainEqual(expect.objectContaining({ text: "HOPS", stroke: expect.any(Object) }));
+  select("description");
+  expect(plateText("description")).toEqual(before);
+  dblclickAt("description");
+  expect(editorOf("description")).toBe(document.activeElement);
+  expect(plateText("description")).toEqual(before);
+  act(() => { document.querySelector<HTMLButtonElement>('[aria-label="Finish editing"]')!.click(); });
+  act(() => { probe.preview!.onPick(null, {}); });
+  expect(plateText("description")).toEqual(before);
+});
+
+it("keeps the outlined draft on the plate in Mask, Compare and Label", () => {
   const divider = sheet.querySelector('[role="separator"]')!;
   const move = (key: string) => act(() => {
     divider.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
@@ -491,17 +510,13 @@ it("keeps the edited draft on the plate in Mask and Compare, without doubling La
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "125");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  const plateText = () => {
-    const { m, planAssets, skip } = probe.preview!.canvasRender!;
-    return planLayers(layers(), m, planAssets, { skip })
-      .map(item => item.kind === "text" && item.id === "abv" ? item.text : "").join("");
-  };
   // The rejected number still needs to be readable while correcting it.
-  expect(plateText()).toContain("125");
+  const abv = () => plateText("abv").map(item => item.text).join("");
+  expect(abv()).toContain("125");
   move("ArrowLeft");
-  expect(plateText()).toContain("125");
+  expect(abv()).toContain("125");
   move("Home");
-  expect(plateText()).toBe("");
+  expect(abv()).toContain("125");
   expect(input.value).toBe("125");
 });
 
