@@ -16,7 +16,7 @@ import { parseNumberInput, validateLayerInput } from "@/model/fields";
 import { PAGE, trackedWidth } from "@/layout";
 import { FACE_WEIGHT } from "@/fonts";
 import { cn } from "@/lib/utils";
-import { cqh, inkOf, pageBox, SEL_PAD, textStroke } from "./previewOverlay";
+import { cqh, inkOf, pageBox, SEL_PAD } from "./previewOverlay";
 import { tabOutKey } from "./TextEditor";
 import type { CanvasAssets } from "@/canvas/draw";
 import { useSurfaceEditing } from "./SurfaceField";
@@ -54,11 +54,9 @@ export function InPlacePlainField(props: {
     onClose();
   }, label);
   const ls = st.letterSpacing ?? 0;
-  const stroke = strokeSpec(st);
-  const edge = stroke?.w ?? 0;
+  const edge = strokeSpec(st)?.w ?? 0;
   const uppercase = uppercaseOf(layer);
-  // A native input clips ink at its content edges. Centre the value in
-  // its own advance plus room for the stroke and caret on both sides.
+  // Extend the input over the outline, with room for the caret on both sides.
   // Only remeasure when the box includes a suffix or has a fixed width.
   let advance = rotated ? b.h : b.w;
   if (layer.suffix || layer.width !== undefined) {
@@ -109,7 +107,6 @@ export function InPlacePlainField(props: {
       <div
         className="absolute flex items-center"
         style={{
-          ...textStroke(stroke, props.proof),
           justifyContent: layer.align === "justify" ? "left" : layer.align,
           ...(rotated ? {
             left: "50%",
@@ -169,8 +166,7 @@ export function InPlacePlainField(props: {
           }}
         />
         {layer.suffix && (
-          // The drawn tail is hidden with its layer for the session, so
-          // the editor redraws it, uneditable, right after the value.
+          // Keep the uneditable suffix in the row for alignment.
           <span className="whitespace-nowrap">{layer.suffix}</span>
         )}
       </div>

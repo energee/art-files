@@ -145,9 +145,7 @@ export const PreviewCompare = forwardRef<
      *  movement that opens the undo step. App applies resizeBy, and reports
      *  back what the grabbed edge snapped to (same contract as onDrag). */
     onResize: (id: string, handle: ResizeHandle, dx: number, dy: number, uniform: boolean, first: boolean) => SnapLines;
-    /** The layer currently being edited on the preview, null when idle.
-     *  planLayers skips it (the render source's skip set) so the editor's
-     *  live DOM text is the layer. */
+    /** The layer currently being edited on the preview, null when idle. */
     onEditSession: (id: string | null) => void;
     onTransforming?: (active: boolean) => void;
     liveView?: LiveView;
@@ -366,8 +364,8 @@ export const PreviewCompare = forwardRef<
     for (const c of [artCanvas.current, maskCanvas.current]) if (c) c.width = c.height = 0;
   }, [canvasRender, cancelLayerGesture, hover]);
 
-  // Report the open session so App can skip the layer from the render for
-  // its duration, and COMMIT the one that just ended if it changed anything.
+  // Report the open session so App can render its draft, and COMMIT the
+  // one that just ended if it changed anything.
   // One effect covers every open/close path.
   const openSession = useRef<string | null>(null);
   useEffect(() => {
@@ -481,7 +479,8 @@ export const PreviewCompare = forwardRef<
       // The pasteboard around this sheet belongs to the pane, not to us: the
       // pane's own click handler deselects when a click misses this box.
       data-slot="label-sheet"
-      data-plate-ink={!surface && maskShown ? "" : undefined}
+      // Only paint native glyphs when the canvas omitted this layer.
+      data-plate-ink={!surface && editing && !canvasRender?.skip.has(editing) ? "" : undefined}
       tabIndex={surface ? -1 : undefined}
       className={surface ? "relative size-full overflow-hidden" : "relative m-auto w-full overflow-hidden border border-plate-edge bg-input"}
       style={surface ? undefined : {

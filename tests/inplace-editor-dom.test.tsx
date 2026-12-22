@@ -8,8 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PreviewCompare } from "../src/components/PreviewCompare";
 import { paneBounds, toolbarPosition } from "../src/components/inspectorPlacement";
-import { inkOf, textStroke } from "../src/components/previewOverlay";
-import { strokeSpec } from "../src/plan";
+import { inkOf } from "../src/components/previewOverlay";
 import type { CanvasRenderSource } from "../src/canvas/draw";
 import { PAGE } from "../src/layout";
 import type { Layer, TextLine } from "../src/model/layers";
@@ -78,13 +77,10 @@ function openEditor(id: string, opts: {
 }
 
 describe("in-place soft proof", () => {
-  it("proofs editing fills and outer strokes independently of their white-ink assignments", () => {
-    const style = { fill: "#F3CD80", layer: "white", stroke: "#112233", strokeLayer: "white" } as const;
-    const proof = { color: vi.fn((fill: unknown) => fill === style.fill ? "#123456" : "#654321") };
-    expect(inkOf(style, proof)).toBe("#123456");
-    expect(textStroke(strokeSpec(style), proof)?.WebkitTextStroke).toContain("#654321");
+  it("proofs native text independently of its white-ink assignment", () => {
+    const style = { fill: "#F3CD80", layer: "white" } as const;
+    expect(inkOf(style, { color: () => "#123456" })).toBe("#123456");
     expect(inkOf(style)).toBe("#FFFFFF");
-    expect(textStroke(strokeSpec(style))?.WebkitTextStroke).toContain("#112233");
   });
 
   it("repaints rich runs when the active proof changes, including white-underlay runs", () => {
@@ -627,18 +623,6 @@ describe("in-place session on a choice field (Style)", () => {
     expect(down(input.parentElement!)).toBe(true);
     // A press on the value itself still places the caret.
     expect(down(input)).toBe(false);
-  });
-
-  it.each(["#123456", "none"] as const)("preserves the outer stroke setting (%s) while editing", (stroke) => {
-    openEditor("styleLine", {
-      editLayerOf: (layer) => layer.kind === "text" ? {
-        ...layer, style: { ...layer.style, stroke },
-        lines: [{ ...layer.lines[0], text: "Lager" }],
-      } : layer,
-    });
-    const input = container.querySelector<HTMLInputElement>('[aria-label="Edit style text"]')!;
-    // happy-dom drops -webkit-text-stroke but exposes the stroke-before-fill order.
-    expect(input.parentElement!.style.paintOrder).toBe(stroke === "none" ? "" : "stroke fill");
   });
 
   it("commits once when the session ends, however many keystrokes it took", () => {
