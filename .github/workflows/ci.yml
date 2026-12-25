@@ -137,7 +137,7 @@ jobs:
           cache: npm
       - run: npm audit --omit=dev --audit-level=high
       # Prebuilt, version-pinned cargo-audit (compiling it costs ~5 minutes a run).
-      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-audit@0.22.2
       - run: cargo audit
