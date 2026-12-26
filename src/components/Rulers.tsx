@@ -162,9 +162,9 @@ export const Rulers = memo(function Rulers(props: {
    *  passes none and snaps to whole output pixels. */
   onMoveManual: (id: number, point: number, held?: boolean) => void;
   onRemoveManual: (id: number) => void;
-  /** Where a dragged guide should actually land: App snaps it to the layers,
-   *  the master's guides and the other manual guides. Identity when nothing
-   *  is in range. */
+  /** Where a dragged guide should actually land: useLayerGestures snaps it to
+   *  the layers, the master's guides and the other manual guides. Identity when
+   *  nothing is in range. */
   onSnapGuide?: (axis: GuideAxis, point: number, id?: number) => number;
   picker?: GuidePickerState;
   /** Not read here: the ticks read PAGE, ART and OUTPUT_DPI, module state App
