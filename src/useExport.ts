@@ -40,7 +40,7 @@ const runToastId = (base: string, run: number) => `${base}:${run}`;
 /** The desktop path a save wrote to; browser saves have a handle or none. */
 const pathOf = (target: FileTarget | undefined) => target && "path" in target ? target.path : undefined;
 
-/** The texture/mask bytes for a build (App.tsx pageArt): absent when the
+/** The texture/mask bytes for a build (useLabelArt.ts pageArt): absent when the
  *  slot is empty or its page-art layer is switched off. */
 type PageArt = {
   texture?: { bytes: Uint8Array; kind: "png" | "jpg" };
@@ -91,9 +91,9 @@ type ExportInputs = {
   drawLayers: Layer[];
   /** The master's font family (fontCatalog fontFamilyOf). */
   family: FontFamilyId;
-  /** The image assets the document still names (App.tsx liveImages). */
+  /** The image assets the document still names (useLabelArt.ts liveImages). */
   liveImages: Record<string, CustomFile>;
-  /** The planner's asset descriptors (App.tsx planAssetsOf). */
+  /** The planner's asset descriptors (useLabelArt.ts planAssetsOf). */
   planAssets: () => PlanAssets;
   pageArt: (preview: boolean) => PageArt;
   /** The document title the PDFs carry, and the base of every file name. */

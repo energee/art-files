@@ -510,10 +510,10 @@ export function masterAssetIds(master: Master): Set<string> {
 }
 
 /** Every image asset id still reachable from the document: the master's
- *  (masterAssetIds), the label's overrides, and its values. App's liveImages
- *  filter: the in-memory store also keeps replaced/cleared art for undo, so
- *  not every stored id is referenced. One set per call, so filtering N stored
- *  ids walks the document once, not N times. */
+ *  (masterAssetIds), the label's overrides, and its values. useLabelArt.ts's
+ *  liveImages filter: the in-memory store also keeps replaced/cleared art for
+ *  undo, so not every stored id is referenced. One set per call, so filtering
+ *  N stored ids walks the document once, not N times. */
 export function referencedAssetIds(master: Master, label: LabelFile): Set<string> {
   const ids = masterAssetIds(master);
   for (const e of Object.values(label.overrides ?? {})) {
