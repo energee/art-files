@@ -42,7 +42,7 @@ export function bindingPatch(layer: Layer, to: string, side: BindingSide, box: B
 /** One line a gesture can snap to: where it sits on the snapping axis, and
  *  how far the thing that offered it runs along the OTHER axis — a layer's
  *  own span, a guide's the whole page. The extent is what the on-screen
- *  indicator segment is measured from (App's snapMark). `guide` marks the
+ *  indicator segment is measured from (useLayerGestures' snapMark). `guide` marks the
  *  page's own lines (master margins/centre and manual guides) apart from a
  *  layer's edges, which is what the indicator colours itself by. */
 export interface SnapTarget { at: number; min: number; max: number; guide?: boolean }
@@ -69,8 +69,8 @@ export function nearestLine(
  *  the Photoshop/Sketch behaviour: things line up with each other, not only
  *  with the page.
  *
- *  App computes this ONCE per axis, from the bounds of the whole selection,
- *  and drags every selected layer by it. Two rules in one:
+ *  useLayerGestures computes this ONCE per axis, from the bounds of the whole
+ *  selection, and drags every selected layer by it. Two rules in one:
  *    * a group snaps together or not at all. Snapping only the grabbed layer
  *      re-spaced the selection by up to `snap` every time it crossed a guide.
  *    * what snaps is the SELECTION's bounds, not whichever layer the pointer

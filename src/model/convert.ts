@@ -205,7 +205,8 @@ function overrideFrom(base: Layer, p: ElementPatch, hasValue = false): DeepParti
 
 /** The guide lines a master's anchored positions resolve against, from its
  *  own physical size and guides (page-absolute points, bleed included). Used
- *  by the converters here and by App's drag snapping (moveBy). */
+ *  by the converters here, by the headless render and by App.tsx, whose guides
+ *  a drag on the label snaps to. */
 export function guideLines(m: { physical: Master["physical"]; guides: Guides }): GuideLines {
   const bleed = m.physical.bleedIn * 72;
   const w = m.physical.labelWidthIn * 72;
