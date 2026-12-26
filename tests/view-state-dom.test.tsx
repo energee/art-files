@@ -36,7 +36,8 @@ vi.mock("../src/fonts", () => ({
   loadLabelFaces: async () => (text: string, size: number) => text.length * size * 0.55,
   labelFontCss: () => "sans-serif",
 }));
-import { DocumentEditor, viewState } from "../src/App";
+import { DocumentEditor } from "../src/App";
+import { viewState } from "../src/components/StatusBar";
 
 async function mountEditor() {
   const container = document.createElement("div");

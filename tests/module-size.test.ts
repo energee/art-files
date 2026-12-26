@@ -2,11 +2,16 @@
 // stay under the 750-line budget the production-readiness audit set, so a
 // split cannot quietly grow back into one file. Each split module is listed
 // with the siblings that now hold its code; add a module and its parts here
-// when its own split lands.
+// when its own split lands. App.tsx is still being split, so it has a budget
+// of its own.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const MAX_LINES = 750;
+/** App.tsx's line count, rounded up to the next 50. Each part that moves out
+ *  lowers it; nothing raises it. Two earlier splits left App.tsx at 2,366 and
+ *  2,606 lines, and with no limit here it grew back to 3,268. */
+const APP_MAX_LINES = 3150;
 const SPLIT = [
   "src/model/edit.ts",
   "src/model/editRecords.ts",
@@ -23,13 +28,19 @@ const SPLIT = [
   "src/components/previewOverlay.ts",
   "src/components/InPlaceRichField.tsx",
   "src/components/InPlacePlainField.tsx",
+  "src/components/StatusBar.tsx",
 ];
+
+const lineCount = (file: string) =>
+  readFileSync(new URL(`../${file}`, import.meta.url), "utf8").trimEnd().split("\n").length;
 
 describe("split modules stay under the line budget (#433)", () => {
   for (const file of SPLIT) {
     it(`${file} is at most ${MAX_LINES} lines`, () => {
-      const lines = readFileSync(new URL(`../${file}`, import.meta.url), "utf8").trimEnd().split("\n").length;
-      expect(lines).toBeLessThanOrEqual(MAX_LINES);
+      expect(lineCount(file)).toBeLessThanOrEqual(MAX_LINES);
     });
   }
+  it(`src/App.tsx is at most ${APP_MAX_LINES} lines`, () => {
+    expect(lineCount("src/App.tsx")).toBeLessThanOrEqual(APP_MAX_LINES);
+  });
 });
