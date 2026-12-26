@@ -1,12 +1,13 @@
 // App.tsx — one document's editor: the v3 document `{ master, label }`
 // (model/layers.ts — a Master is its layers in draw order plus variants, a
 // LabelFile the master reference, enabled variants and filled values) in an
-// undo history, the texture/mask assets (full-res + preview-res pairs), the
-// per-id image store, validation, and on-demand full-resolution exports,
-// plus whole-project save/open (.label / .master — see model/files.ts).
+// undo history, validation, and on-demand full-resolution exports, plus
+// whole-project save/open (.label / .master — see model/files.ts). The
+// texture/mask assets (full-res + preview-res pairs) and the per-id image
+// store are useLabelArt.ts.
 //
 // Rendering is one pipeline for every surface: resolveLayers → the drawing
-// layers (page art bound to the loaded texture/mask slots, see withPageArt)
+// layers (page art bound to the loaded texture/mask slots, see useLabelArt.ts)
 // → planLayers' display list → drawPlate on the 2D preview and the 3D can,
 // buildArtPdf / buildMaskPdf / buildPsd on export (useExport.ts). The asset
 // file I/O (decoding drops and packed assets, the bytes a Save packs) is
@@ -46,14 +47,14 @@ import { masterFilter, masterTypes, isAbort } from "@/filePickers";
 import { confirmOverwrite, openThrough, readNativeFile, saveThrough } from "@/files";
 import { useHistory, type Coalesce } from "@/history";
 import type {
-  AddLayerKind, ImageLayer, LabelFile, Layer, LayerValue, Master,
+  AddLayerKind, LabelFile, Layer, LayerValue, Master,
 } from "@/model/layers";
-import { bindingOf, PAGE_ART_ID, uppercaseOf, validateLayer } from "@/model/layers";
+import { bindingOf, uppercaseOf, validateLayer } from "@/model/layers";
 import { applyDiff, exportBase as exportBaseOf, foldLabelScale, titleOf, withStoredValue } from "@/model/resolveLayers";
 import { getPath, type DeepPartial } from "@/model/merge";
 import { formatPatch, isPage, sharedPatch, sharesPath, type Peer } from "@/model/multiEdit";
 import {
-  addLabelLayer, addLayer, addVariant, adoptMaster, heldAssetIds, referencedAssetIds, masterAssetIds, masterFontIds, referencedFontIds, bindingPatch, unbindPatch, clearLabelOverride, clearOverride, isLabelOnly,
+  addLabelLayer, addLayer, addVariant, adoptMaster, masterAssetIds, masterFontIds, referencedFontIds, bindingPatch, unbindPatch, clearLabelOverride, clearOverride, isLabelOnly,
   applyPromotions, pinPromoted, checkLabelBindings, masterChanges, masterDiff, type MasterChange, moveBy, removeVariantIn, renameVariant, showVersion, nearestLine, snapDelta, type SnapTarget, moveLayersIn, duplicateLayerIn, resizeBy, type ResizeHandle, overrideBadges, overriddenPaths, patchLayers, removeLayerIn, setContentIn, learnValueIn, setValue, structureOnlyMaster,
 } from "@/model/edit";
 import { layerRows, rowDraws } from "@/model/rows";
@@ -72,12 +73,12 @@ import type { Box } from "@/model/place";
 import { makeHiddenPropsEqual, unsaved, type TabMeta } from "@/tabs";
 import { discardCount, dropRecovery, keepRecovery, type RecoveredMaster } from "@/recovery";
 import {
-  assetToFile, imageBundle, previewOnce, readCustomImage, readPrintMask, readPacked, readRaster, saveBytes, slotAsset,
-  type CustomFile, type LoadedRaster,
+  imageBundle, mintCustomAssetId, readCustomImage, readPacked, readRaster, saveBytes, slotAsset,
 } from "@/assets/io";
 import { useExport } from "@/useExport";
 import { useViewPrefs } from "@/useViewPrefs";
 import { useGuideAnchors } from "@/useGuideAnchors";
+import { useLabelArt } from "@/useLabelArt";
 import { useZoomPan, ZOOM_FACTOR } from "@/useZoomPan";
 import { EditSurface } from "@/surface";
 import { useRenderSource } from "@/useRenderSource";
@@ -132,7 +133,7 @@ import { notify } from "@/notify";
 import { COARSE, useMedia, usePhoneLayout } from "@/usePhoneLayout";
 import { importedFamilies, importedFontBundle, loadLabelFaces, registerImportedFonts } from "@/fonts";
 import { fontFamilyOf, usedFontFamilies, type FontFamilyId } from "@/fontCatalog";
-import { strokeSpec, type PlanAssets } from "@/plan";
+import { strokeSpec } from "@/plan";
 
 // Resolve the chunk directly: a Suspense retry can leave the pane empty
 // for several frames after the module has arrived.
@@ -212,11 +213,6 @@ const MasterSaveReview = lazy<ComponentType<MasterSaveReviewProps>>(() => import
  *  history entry holds both, so a master edit and a value edit undo alike. */
 type Doc = { master: Master; label: LabelFile };
 
-/** The asset ids the two page-art layers resolve to while the texture / mask
- *  slots hold art. The slots are fixed roles in both containers
- *  (labelfile.ts's texture/<name>, mask/<name>), so the layers carry no id
- *  of their own; App binds them here and registers the same ids in the
- *  render assets (see withPageArt and the assembly effect). */
 /** Shift + an arrow key moves the selection this many points instead of one —
  *  the coarse step, as in every design tool. */
 const NUDGE_SHIFT_PT = 10;
@@ -224,25 +220,6 @@ const NUDGE_SHIFT_PT = 10;
 /** A fresh label on `master`: nothing filled, no variant on. */
 const newLabel = (master: Master): LabelFile =>
   ({ formatVersion: 3, masterId: master.id, enabledVariants: [], values: {} });
-
-/** Mint a new image asset id. One spelling of the format, so every drop
- *  site mints ids a saved project's `ImageLayer.asset` can always resolve
- *  against a customImages entry here, regardless of which added it. */
-function mintCustomAssetId(): string {
-  return `custom-asset-${crypto.randomUUID().slice(0, 8)}`;
-}
-
-/** The page-art layers bound to the loaded slots: a background/mask layer
- *  draws the slot's art (under PAGE_ART_ID) while the slot holds any, and
- *  nothing otherwise — a layer the master switched off is not in `layers`
- *  at all, so switching Background off is what the old eye did. */
-function withPageArt(layers: Layer[], hasTexture: boolean, hasMask: boolean): Layer[] {
-  return layers.map((l) => {
-    if (l.kind !== "image" || (l.role !== "background" && l.role !== "mask")) return l;
-    const has = l.role === "background" ? hasTexture : hasMask;
-    return { ...l, asset: has ? PAGE_ART_ID[l.role] : "" };
-  });
-}
 
 /** The "N value(s) benched" notes a rebind reports for what didn't fit. */
 const benchedNotes = (dropped: { values: string[]; variants: string[] }): string[] => [
@@ -287,8 +264,6 @@ function focusContentField(layerId: string, stillActive: () => boolean) {
  *  is where the label's masterHint may be read from (masters.ts hintTrusted).
  *  `master` is a crash-recovery snapshot's own master (FileToOpen). */
 type LabelSource = { name: string; bytes: Uint8Array; path?: string; master?: RecoveredMaster };
-/** A texture or mask slot's state setter, or fillEmpty's wrapper of one. */
-type SetSlot = (fn: (old: LoadedRaster | null) => LoadedRaster | null) => void;
 const fileSource = async (f: File): Promise<LabelSource> =>
   ({ name: f.name, bytes: await readArchiveFile(f) });
 
@@ -529,25 +504,6 @@ export const DocumentEditor = memo(function DocumentEditor({
   const guides = useMemo(
     () => guideLines({ physical: master.physical, guides: master.guides }),
     [master.physical, master.guides]);
-  const [texture, setTexture] = useState<LoadedRaster | null>(null);
-  const [mask, setMask] = useState<LoadedRaster | null>(null);
-  // Every per-id image asset this document carries: image layers' art,
-  // collab logos included (an image layer's value is a key here).
-  const [customImages, setCustomImages] = useState<Record<string, CustomFile>>({});
-  /** False once this tab has unmounted (set by the unmount cleanup that
-   *  releases `held`): every asset commit checks it (#432). */
-  const alive = useRef(true);
-  const savedAssetsRef = useRef({ texture, mask, customImages });
-  savedAssetsRef.current = { texture, mask, customImages };
-  // The layers that DRAW: enabled, values applied, page art bound to the
-  // loaded slots. What the preview (through useSettledQr), the hit boxes, the
-  // drag targets and the exports all plan from.
-  const drawLayers = useMemo(() => withPageArt(
-    rows.filter(rowDraws).map((r) => r.layer),
-    !!texture, !!mask,
-  ), [rows, texture, mask]);
-  const pageOn = (role: "background" | "mask") =>
-    drawLayers.some((l) => l.kind === "image" && l.role === role);
   /** A row or canvas click, resolved against the anchor and the list's row
    *  order (front to back). A background click (null) clears everything. */
   const clearSelection = () => setSelection(EMPTY_SELECTION);
@@ -690,7 +646,7 @@ export const DocumentEditor = memo(function DocumentEditor({
   const [edited, setEdited] = useState(false);
   const editedRef = useRef(edited);
   editedRef.current = edited;
-  /** Boot-restore's resetDocument goes through swapLoaded, which markDirty.
+  /** Boot-restore's resetDocument goes through clearArt, which markDirty.
    *  While this is set they must not flip `edited` — an untitled tab has to
    *  stay pristine so an OS-open can reuse it, and a keystroke during the
    *  await must not be cleared afterwards. */
@@ -717,7 +673,7 @@ export const DocumentEditor = memo(function DocumentEditor({
     }
     if (next === doc || (next.master === doc.master && next.label === doc.label)) return false;
     // Always mark edited: boot-restore's restoringRef only suppresses
-    // swapLoaded/onTexture, not a keystroke while assets are still loading.
+    // clearArt/onTexture, not a keystroke while assets are still loading.
     setDirty(true);
     setEdited(true);
     exportStale();
@@ -1130,151 +1086,13 @@ export const DocumentEditor = memo(function DocumentEditor({
   };
   const invalidLayers = useMemo(() => new Map(Object.entries(errors)), [errors]);
 
-  /** Replaces (or, with null, removes) a loaded asset, revoking the old
-   *  thumbnail URL — the one shape every drop and every X share. `next` is a
-   *  previewOnce minter, called in the updater, so the new thumbnail URL is
-   *  minted only as the value commits (#432); a closed tab commits nothing. */
-  const swapLoaded = <T extends { previewUrl: string }>(
-    set: (fn: (old: T | null) => T | null) => void, next: (() => T) | null,
-  ) => {
-    if (!alive.current) return;
-    markDirty();
-    set((old) => { if (old) URL.revokeObjectURL(old.previewUrl); return next?.() ?? null; });
-  };
-
-  /** The texture/mask well's X. Those slots are outside the history (see
-   *  history.ts), so ⌘Z can't bring a cleared file back; this always returns
-   *  the well's Undo instead (#426). It restores the value the clear actually
-   *  removed (read in the updater, not a render's closure, so a decode landing
-   *  in between can't swap in an older file), keeping its bytes and minting a
-   *  fresh thumbnail URL, since the clear revoked the old one. A drop still
-   *  decoding for the slot is dropped with it (#686). */
-  const clearLoaded = (slot: "texture" | "mask", set: SetSlot) => {
-    runs.current[slot]++;
-    let gone: LoadedRaster | null = null;
-    swapLoaded<LoadedRaster>((fn) => set((old) => { gone = old; return fn(old); }), null);
-    return () => {
-      const was: LoadedRaster | null = gone;
-      if (was) swapLoaded(set, previewOnce(was, assetToFile({ name: was.name, bytes: was.srcBytes })));
-    };
-  };
-
-  /** A successful decode clears only its own slot's earlier failure — not the
-   *  other slot's error, which it may land beside (adoptMasterAssets decodes
-   *  both at once). */
-  const textureError = useOwnedToast(active);
-  const maskError = useOwnedToast(active);
-  /** Bumped when an open installs another document. A tab stays pristine while
-   *  its first drop decodes, so an open can reuse it; a decode started before
-   *  that belongs to the replaced document and must not commit (#685). Boot
-   *  restore doesn't bump it: that is the same untitled document, so art
-   *  dropped during it still lands. */
-  const docRun = useRef(0);
-  const sameDocument = () => {
-    const run = docRun.current;
-    return () => run === docRun.current;
-  };
-  /** Bumped by every drop on a slot and by its X (`texture`, `mask`), and by
-   *  every master's adopt (`adopt`). */
-  const runs = useRef({ texture: 0, mask: 0, adopt: 0 });
-  /** sameDocument that also takes the newest run of `kind`: of two drops on a
-   *  slot, or two masters' adopts, only the newer commits, whichever decode
-   *  finishes last (#686, #687). */
-  const newestRun = (kind: "texture" | "mask" | "adopt") => {
-    const run = ++runs.current[kind];
-    const sameDoc = sameDocument();
-    return () => sameDoc() && run === runs.current[kind];
-  };
-  /** swapLoaded's `set` for a master's template art: only a slot still empty
-   *  when the decode lands takes it (#687). */
-  const fillEmpty = (set: SetSlot): SetSlot => (fn) => set((old) => old ?? fn(null));
-  /** A drop by default; adoptMasterAssets passes its own `current` and `set`. */
-  async function onTexture(f: File, current = newestRun("texture"), set: SetSlot = setTexture) {
-    try {
-      const mint = previewOnce(await readRaster(f), f);
-      if (current()) { swapLoaded(set, mint); textureError.clear(); }
-    } catch (err) {
-      if (current()) textureError.set(t('Could not load texture "{{name}}": {{error}}', { name: f.name, error: errMsg(err) }));
-    }
-  }
-  async function onMask(f: File, current = newestRun("mask"), set: SetSlot = setMask) {
-    try {
-      const mint = previewOnce(await readRaster(f), f);
-      if (current()) { swapLoaded(set, mint); maskError.clear(); }
-    } catch (err) {
-      if (current()) maskError.set(t('Could not load mask "{{name}}": {{error}}', { name: f.name, error: errMsg(err) }));
-    }
-  }
-
-  /** An image layer's well: read the dropped file into the per-id store
-   *  and point the layer (its fill value, or the master's own asset) at the
-   *  minted id. The previous asset's bytes are deliberately KEPT: undo can
-   *  point the layer back at it (#75), until no history step can (#737). */
-  // A good image clears only the load error a bad one set (#511).
-  const imageError = useOwnedToast(active);
-  async function onLayerImage(layer: ImageLayer, f: File) {
-    const assetId = mintCustomAssetId();
-    const current = sameDocument();
-    const read = layer.role === "printMask" ? readPrintMask : readCustomImage;
-    const mint = previewOnce(await read(f), f);
-    if (!alive.current || !current()) return;
-    setCustomImages((old) => ({ ...old, [assetId]: mint() }));
-    // Its own undo step: the decode lands whenever it lands, so the timing
-    // window would fold it into whatever the user did last (#702).
-    setContent(layer, assetId, false);
-  }
-
-  // Replaced art stays only while undo, redo or the bench can reach it: once
-  // the stack trims it, or a new edit ends its redo, nothing can (#737). Runs
-  // per undo step, not per keystroke: folded edits keep `past` and an empty
-  // `future`. `gone` comes from this render's store, so art added since, whose
-  // doc this render hasn't seen, is never in it. A history with no past has
-  // replaced nothing yet, so an open leaves everything it unpacked.
-  useEffect(() => {
-    if (!past.length) return;
-    const held = new Set([...past, doc, ...future].flatMap((d) => [...heldAssetIds(d.master, d.label)]));
-    const gone = Object.keys(customImages).filter((id) => !held.has(id));
-    if (!gone.length) return;
-    for (const id of gone) URL.revokeObjectURL(customImages[id].previewUrl);
-    setCustomImages((old) => Object.fromEntries(Object.entries(old).filter(([id]) => !gone.includes(id))));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- see above; doc and customImages are this render's
-  }, [past, future.length]);
-
-  /** The images the doc still names. The store also keeps replaced/cleared
-   *  art so undo can bring it back (#75); the preview, the exports and Save
-   *  read only this live subset, so kept art is never decoded or packed
-   *  (#84). Keyed by the live-id list, so an edit that changes no image
-   *  reference keeps the same object and the preview doesn't re-decode. */
-  const liveIds = useMemo(() => {
-    const refs = referencedAssetIds(master, label);
-    return Object.keys(customImages).filter((id) => refs.has(id)).join("\n");
-  }, [customImages, master, label]);
-  const liveImages = useMemo(() => Object.fromEntries(
-    liveIds ? liveIds.split("\n").map((id) => [id, customImages[id]]) : []), [customImages, liveIds]);
-  /** The planner's asset descriptors: every image's intrinsic aspect (an
-   *  SVG source's ink too, so it plans as paths), plus the page art under
-   *  PAGE_ART_ID while the slots hold it. */
-  const planAssetsOf = (): PlanAssets => ({
-    guides,
-    custom: {
-      ...Object.fromEntries(Object.entries(liveImages).map(([id, c]) => [
-        id,
-        { aspect: c.aspect, ...(c.image.kind === "svg" ? { art: { kind: "svg" as const, svg: c.image.svg } } : {}) },
-      ])),
-      ...(texture ? { [PAGE_ART_ID.background]: { aspect: texture.aspect } } : {}),
-      ...(mask ? { [PAGE_ART_ID.mask]: { aspect: mask.aspect } } : {}),
-    },
-  });
-  /** The texture/mask bytes for a build, honoring the page-art layers'
-   *  enabled switch by omission: a switched-off Background is "no texture"
-   *  to every backend, the exports included. */
-  const pageArt = (preview: boolean) => ({
-    texture: !texture || !pageOn("background") ? undefined
-      : preview
-        ? { bytes: texture.previewBytes, kind: "png" as const }
-        : { bytes: texture.bytes, kind: texture.kind },
-    maskPng: !mask || !pageOn("mask") ? undefined : preview ? mask.previewBytes : mask.bytes,
-  });
+  // The texture, the mask and the image store, and what follows from them
+  // (useLabelArt.ts). isRaster above reads customImages, but only handlers and
+  // the JSX below run it, after this render has declared it.
+  const {
+    texture, mask, customImages, liveImages, drawLayers, pageOn, pageArt, planAssetsOf, savedAssetsRef, alive,
+    onTexture, onMask, onLayerImage, clearTexture, clearMask, adoptMasterAssets, clearArt, installArt,
+  } = useLabelArt({ active, rows, doc, past, future, guides, markDirty, setContent });
 
   // Export metadata comes from the artwork, not the local filename.
   const contentTitle = titleOf(drawLayers) || t("Untitled");
@@ -1627,23 +1445,6 @@ export const DocumentEditor = memo(function DocumentEditor({
     if (box && layer) patch(id, unbindPatch(layer, box));
   };
 
-  /** The assets this tab holds right now, read by the unmount cleanup: a
-   *  closed tab releases their thumbnails, or each one pins its file's bytes
-   *  for the rest of the session (#85).
-   *  `alive` goes false with it, so a decode that lands after the tab closed
-   *  commits nothing: React 19 still runs a setState updater on an unmounted
-   *  component, and the updater is where the thumbnail is minted (#432). */
-  const held = useRef({ texture, mask, customImages });
-  held.current = { texture, mask, customImages };
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-      const { texture, mask, customImages } = held.current;
-      for (const a of [texture, mask, ...Object.values(customImages)]) if (a) URL.revokeObjectURL(a.previewUrl);
-    };
-  }, []);
-
   /** The same save-identity pattern for the .master this document's master
    *  was last saved to or opened from — tagged with that master's id, since
    *  undo can swap the document's master without touching these refs. Read
@@ -1670,12 +1471,7 @@ export const DocumentEditor = memo(function DocumentEditor({
     masterFileHandle.current = null;
     bindMasterPath(next.master.id, isTauri() ? masterPath ?? masterIndex()[next.master.id]?.path : undefined);
     clearSelection();
-    swapLoaded(setTexture, null);
-    swapLoaded(setMask, null);
-    setCustomImages((old) => {
-      for (const c of Object.values(old)) URL.revokeObjectURL(c.previewUrl);
-      return {};
-    });
+    clearArt();
   }
 
   /** This document's label with its master hint. The hint names this tab's
@@ -1943,35 +1739,6 @@ export const DocumentEditor = memo(function DocumentEditor({
       reportLoadError(t("Could not open master: {{error}}", { error: errMsg(err) }));
       return null;
     }
-  }
-
-  /** Adopt a master's template assets under the label-delta rule: art the
-   *  label already loaded wins — only EMPTY slots fall back to the master's,
-   *  and image bytes fill in only for ids the store doesn't hold (checked
-   *  again as they commit, so an id filled meanwhile mints no thumbnail).
-   *  Slots are read from savedAssetsRef, not this render's state: a switch
-   *  adopts only after its awaits (the library write), so art dropped in
-   *  that window must still win (#516). Texture and mask are checked again
-   *  as they commit too, and a newer adopt or open drops them, so they land
-   *  only on the master that asked (#687). A late image needs no such check:
-   *  it lands under its own id, which only a master naming that id reads. */
-  async function adoptMasterAssets(a: MasterAssets): Promise<void> {
-    const { texture, mask, customImages } = savedAssetsRef.current;
-    const current = newestRun("adopt");
-    await Promise.all([
-      !texture && a.texture ? onTexture(assetToFile(a.texture), current, fillEmpty(setTexture)) : null,
-      !mask && a.mask ? onMask(assetToFile(a.mask), current, fillEmpty(setMask)) : null,
-      (async () => {
-        const missing = Object.entries(a.customImages ?? {}).filter(([id]) => !customImages[id]);
-        if (!missing.length) return;
-        const entries = await Promise.all(missing.map(async ([id, x]) =>
-          [id, await readPacked(x, readCustomImage)] as const));
-        if (!alive.current) return;
-        setCustomImages((prev) => ({
-          ...Object.fromEntries(entries.filter(([id]) => !prev[id]).map(([id, mint]) => [id, mint()])), ...prev,
-        }));
-      })(),
-    ]);
   }
 
   /** Re-aim THIS document at `target`: the label routed through rebindLabel
@@ -2364,17 +2131,11 @@ export const DocumentEditor = memo(function DocumentEditor({
           { id: toastId("load-error") });
         return "cancelled";
       }
-      docRun.current++;
       resetDocument(next, masterPath);
       if (recovered) pristineMaster.current = recovered.base; // the edits stay unsaved
-      if (tex) swapLoaded(setTexture, tex);
-      if (msk) swapLoaded(setMask, msk);
-      if (images.length) setCustomImages(() => Object.fromEntries(images.map(([id, mint]) => [id, mint()])));
+      installArt({ texture: tex, mask: msk, images });
       setDirty(benched);
       setEdited(benched);
-      // The label this replaced took its texture and mask with it, and their load errors.
-      textureError.clear();
-      maskError.clear();
       if (notes.length) notify.warning(translate("Opened {{file}} with changes", { file: baseName(f.name) }),
         { id: toastId("label-warning"), description: notes.join(" · ") });
       return true;
@@ -2638,12 +2399,12 @@ export const DocumentEditor = memo(function DocumentEditor({
       if (layer.role === "background") {
         return <FileDrop label={t("Texture")} accept={{ "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"], "image/webp": [".webp"] }}
           fileName={texture?.name} previewUrl={texture?.previewUrl}
-          onFile={(f) => void onTexture(f)} onClear={() => clearLoaded("texture", setTexture)} />;
+          onFile={(f) => void onTexture(f)} onClear={clearTexture} />;
       }
       if (layer.role === "mask") {
         return <FileDrop label={t("Metallic mask")} accept={{ "image/png": [".png"], "image/webp": [".webp"] }}
           fileName={mask?.name} previewUrl={mask?.previewUrl}
-          onFile={(f) => void onMask(f)} onClear={() => clearLoaded("mask", setMask)} />;
+          onFile={(f) => void onMask(f)} onClear={clearMask} />;
       }
       const file = customImages[layer.asset];
       const printMask = layer.role === "printMask";
@@ -2652,7 +2413,7 @@ export const DocumentEditor = memo(function DocumentEditor({
         ...(printMask ? { "image/webp": [".webp"] } : { "image/jpeg": [".jpg", ".jpeg"] }),
       }}
         fileName={file?.name} previewUrl={file?.previewUrl}
-        onFile={(f) => onLayerImage(layer, f).then(imageError.clear, (err) => imageError.set(t("Could not load image: {{error}}", { error: errMsg(err) })))}
+        onFile={(f) => onLayerImage(layer, f)}
         // In history (the well names ⌘Z): returns no undo of its own. Its own
         // step (coalesce false), so ⌘Z right after a fast drop-then-X brings
         // the art back instead of undoing the drop too.

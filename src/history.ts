@@ -5,8 +5,9 @@
 // an undo stack. Only the config goes through here — loaded texture/mask
 // files and the transient preview state are deliberately outside it, so undo
 // never re-runs an image decode. Their wells' X offers its own Undo instead
-// (App.tsx clearLoaded, #426). An image layer's art isn't in the entries either,
-// only its asset id; App.tsx keeps the bytes for as long as an entry names them.
+// (useLabelArt.ts clearLoaded, #426). An image layer's art isn't in the entries
+// either, only its asset id; useLabelArt.ts keeps the bytes for as long as an
+// entry names them.
 import { useCallback, useRef, useState } from "react";
 
 // Consecutive edits closer together than this collapse into one undo step, so

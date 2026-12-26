@@ -44,7 +44,7 @@ const image = (l: Omit<ImageLayer, "kind" | "enabled" | "style"> &
  *  the reference plate's 29.88pt). */
 const UPC_MOD = 29.88 / 29;
 
-/** The laurel's image asset id, fixed rather than minted (App.tsx
+/** The laurel's image asset id, fixed rather than minted (assets/io.ts
  *  mintCustomAssetId) so masters/lolev.master and the tests agree. */
 export const LOGO_ASSET = "custom-asset-laurel";
 
