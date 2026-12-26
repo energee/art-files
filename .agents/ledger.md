@@ -381,6 +381,7 @@ no status, no attempts, no delta.
 - delta: PR #490 splits three of them with no behavior change: model/edit.ts 1247 → 43 (editRecords, editLayers, editGestures, editVariants, editLabel, editSave), LayerInspector.tsx 1045 → 160 (Controls, Sections, Template), PreviewCompare.tsx 977 → 744 (previewOverlay.ts, InPlaceRichField.tsx). edit.ts's runtime export list is unchanged. tests/module-size.test.ts holds each split module and its parts at or under 750 lines. Still open: src/three/canScene.ts (848), src/psd/build.ts (811), src/components/TextEditor.tsx (780)
 - evidence: on fix/433, npx tsc --noEmit and npm run lint clean, npm run build OK, related vitest files green (see PR #490)
 - re-check 2026-10-11 @ 0bb506c: still in-progress. PR #490 merged as 94cb40b. Remaining three still over 750: src/three/canScene.ts 848, src/psd/build.ts 802 (811 → 802 after b37a27d #501), src/components/TextEditor.tsx 780
+- re-check 2026-12-26 @ c35e8563: still in-progress. Over 750: src/three/canScene.ts 1148, src/components/TextEditor.tsx 846. src/psd/build.ts is 721, under the limit. src/App.tsx has its own entry, 2026-12-26
 - release: binary-impacting (app source moved, no visible change); CHANGELOG [Unreleased] / Changed bullet present
 
 ## 2026-10-11 updater-download-timeout
@@ -2146,3 +2147,11 @@ no status, no attempts, no delta.
 - status: prepared on release/captiva-0.1.132
 - delta: Patch release for preview recovery after graphics resets and long suspensions (#892).
 - evidence: On release/captiva-0.1.132, 11 release tests, locked Cargo metadata, production build, release notes and metadata checks against origin/main and label-lab-v0.1.131 passed.
+
+## 2026-12-26 App.tsx split, parts 1 to 4
+- finding: [user request] src/App.tsx — 3,268 lines at c35e8563. #486 and #674 had split it to 2,366 and 2,606 lines, and it grew back because tests/module-size.test.ts left it out.
+- status: in-progress; four stacked branches, refactor/status-bar → refactor/label-art → refactor/layer-content → refactor/layer-gestures
+- attempts: 1/3
+- delta: App.tsx 3,268 → 2,607 lines with no behavior change. The status bar is components/StatusBar.tsx, the texture, mask and image store useLabelArt.ts, the inspector's content fields components/LayerContent.tsx, and dragging, resizing, snapping and nudging useLayerGestures.ts. module-size.test.ts now holds App.tsx to a limit of its own, which each part lowers.
+- evidence: On refactor/layer-gestures, all 261 test files, tsc, ESLint, knip, the production build and the release check against origin/main passed. A scripted browser session of 281 steps (page, pictures, files, blob URLs, render counts) played the same on that build and on origin/main's. Not run in the desktop app.
+- release: binary-impacting (app source moved, no visible change); queued under Unreleased → Changed, no version bump.

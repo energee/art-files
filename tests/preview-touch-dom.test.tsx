@@ -179,7 +179,7 @@ it("a hidden preview commits once per parent render, however often onDragCancel 
   } as Parameters<typeof PreviewCompare>[0]);
   const render = () => act(() => {
     root.render(createElement(Profiler, { id: "p", onRender: () => { commits++; } },
-      createElement(PreviewCompare, props(() => {})))); // App's cancelGesture: new every render
+      createElement(PreviewCompare, props(() => {})))); // useLayerGestures' cancelGesture: new every render
   });
   render();
   commits = 0;

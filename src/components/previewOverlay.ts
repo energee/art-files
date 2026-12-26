@@ -39,9 +39,9 @@ export const HANDLES = ([-1, 0, 1] as const).flatMap((hy) => ([-1, 0, 1] as cons
 /** Blue for a page guide (the master's margins/centre, or a manual one),
  *  fuchsia for another layer's edge or middle — the Photoshop/Sketch
  *  convention, and the only way to tell at a glance WHICH kind of alignment
- *  the drag caught. App classifies the line (SnapMark.guide); comparing
- *  coordinates here could not tell a manual guide from a layer edge, nor an
- *  X guide's value landing on a Y line. */
+ *  the drag caught. useLayerGestures classifies the line (SnapMark.guide);
+ *  comparing coordinates here could not tell a manual guide from a layer edge,
+ *  nor an X guide's value landing on a Y line. */
 export const snapColor = (mark: SnapMark) => (mark.guide ? "bg-info" : "bg-primary");
 
 /** A snap that happened: the line (guide space), how far the indicator

@@ -20,8 +20,9 @@ const text = (l: Partial<TextLayer> & Pick<Layer, "id" | "x" | "y">): TextLayer 
 const assets = { custom: {} };
 const guides = { left: 0, center: 100, right: 200, top: 0, bottom: 400 };
 
-/** The whole selection dragged by (dx, dy), the way App's onDrag does it:
- *  every patch computed against the layers AS THEY WERE at the drag's start. */
+/** The whole selection dragged by (dx, dy), the way useLayerGestures' onDrag
+ *  does it: every patch computed against the layers AS THEY WERE at the drag's
+ *  start. */
 const dragged = (layers: Layer[], ids: string[], dx: number, dy: number): Layer[] =>
   layers.map((l) => (ids.includes(l.id)
     ? deepMerge(l, moveBy(l, dx, dy, new Set(ids))) as Layer : l));

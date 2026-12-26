@@ -2,9 +2,10 @@
 // on an unlocked layer moves it, a press on a selection tick resizes it, a
 // finger's tap picks the layer under it and two taps open a text layer in
 // place (the rules are touchPress.ts), and the click a drag leaves behind is
-// swallowed. A move or resize reports cumulative deltas to App, which folds
-// the gesture into one undo step; cancelLayerGesture undoes it, as Escape, a
-// cancelled touch, a starting pinch (useZoomPan) and a hidden preview do.
+// swallowed. A move or resize reports cumulative deltas to useLayerGestures,
+// which folds the gesture into one undo step; cancelLayerGesture undoes it, as
+// Escape, a cancelled touch, a starting pinch (useZoomPan) and a hidden preview
+// do.
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { LayerBox } from "@/hittestLayers";
 import type { EditSurface } from "@/surface";
@@ -37,8 +38,8 @@ export function useSheetPress({
   onDragCancel: () => void;
 }) {
   // Which lines (if any) the in-flight drag has snapped to, purely to drive
-  // the highlights — the drag math itself is App's (snapDelta/moveBy),
-  // which reports back what it landed on.
+  // the highlights — the drag math itself is useLayerGestures' (snapDelta and
+  // moveBy), which reports back what it landed on.
   const [snap, setSnap] = useState<SnapLines>({ x: null, y: null, dx: 0, dy: 0 });
 
   // The live measurement badge: the layer it hangs off, and the distance
@@ -48,7 +49,7 @@ export function useSheetPress({
 
   // Drag-to-move: pointerdown on an unlocked layer arms a two-axis drag;
   // crossing the threshold (3px, a finger 10px) starts the gesture
-  // (first=true); App folds every move into ONE undo step.
+  // (first=true); useLayerGestures folds every move into ONE undo step.
   const drag = useRef<{
     id: string; startClientX: number; startClientY: number;
     delta: (x: number, y: number) => Point; pointerId: number; started: boolean;

@@ -8,8 +8,8 @@
 // to the drawn glyphs, a pill toolbar floating above it, or a plain box for
 // a number/code layer — applying live, one undo step per session. Pointer-
 // down on an unlocked layer arms a two-axis drag that reports cumulative
-// deltas; App turns them into the layer's position patch (moveBy) and folds
-// the drag into one undo step the same way.
+// deltas; useLayerGestures turns them into the layer's position patch (moveBy)
+// and folds the drag into one undo step the same way.
 //
 // The overlay geometry (page-space boxes, trim guide, selection ticks) lives
 // in previewOverlay.ts, the rich-text in-place session in InPlaceRichField.tsx
@@ -130,20 +130,21 @@ export const PreviewCompare = forwardRef<
     fontFamily?: string;
     /** Drag-to-move: called on every pointermove past the threshold with
      *  the CUMULATIVE delta from the drag's start, in label points, `first`
-     *  true on the movement that crosses the threshold — App applies moveBy
-     *  against the layer as it was at the start (and every other selected
-     *  layer, if `id` is selected) and folds the drag into one undo step.
-     *  Returns the lines the drag snapped to, which drive
-     *  the highlights here. */
+     *  true on the movement that crosses the threshold — useLayerGestures
+     *  applies moveBy against the layer as it was at the start (and every
+     *  other selected layer, if `id` is selected) and folds the drag into one
+     *  undo step. Returns the lines the drag snapped to, which drive the
+     *  highlights here. */
     onDrag: (id: string, dx: number, dy: number, first: boolean) => SnapLines;
-    /** Escape mid-drag or mid-resize: App undoes the gesture's single step,
-     *  if it opened one. Never called when the drag never crossed the
-     *  threshold (a plain click). */
+    /** Escape mid-drag or mid-resize: useLayerGestures undoes the gesture's
+     *  single step, if it opened one. Never called when the drag never crossed
+     *  the threshold (a plain click). */
     onDragCancel: () => void;
     /** Corner-handle resize, same session contract as onDrag: cumulative
      *  page-space pointer deltas and the grabbed handle, `uniform` while shift is held, `first` on the
-     *  movement that opens the undo step. App applies resizeBy, and reports
-     *  back what the grabbed edge snapped to (same contract as onDrag). */
+     *  movement that opens the undo step. useLayerGestures applies resizeBy,
+     *  and reports back what the grabbed edge snapped to (same contract as
+     *  onDrag). */
     onResize: (id: string, handle: ResizeHandle, dx: number, dy: number, uniform: boolean, first: boolean) => SnapLines;
     /** The layer currently being edited on the preview, null when idle. */
     onEditSession: (id: string | null) => void;
