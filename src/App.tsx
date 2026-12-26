@@ -49,7 +49,7 @@ import { useHistory, type Coalesce } from "@/history";
 import type {
   AddLayerKind, LabelFile, Layer, LayerValue, Master,
 } from "@/model/layers";
-import { bindingOf, uppercaseOf, validateLayer } from "@/model/layers";
+import { bindingOf, validateLayer } from "@/model/layers";
 import { applyDiff, exportBase as exportBaseOf, foldLabelScale, titleOf, withStoredValue } from "@/model/resolveLayers";
 import { getPath, type DeepPartial } from "@/model/merge";
 import { formatPatch, isPage, sharedPatch, sharesPath, type Peer } from "@/model/multiEdit";
@@ -59,7 +59,6 @@ import {
 } from "@/model/edit";
 import { layerRows, rowDraws } from "@/model/rows";
 import { convertConfigV1, convertLabelV2, guideLines } from "@/model/convert";
-import { formatLink, parseLink } from "@/model/format";
 import { rebindLabel } from "@/model/rebindLayers";
 import {
   MASTER_EXT, masterNameFromFile, packLabel, packMaster, unpackLabel, unpackMaster,
@@ -100,9 +99,8 @@ import { StatusBar, viewState, type ViewMode } from "@/components/StatusBar";
 import { LayerList } from "@/components/LayerList";
 import { createLayerHover } from "@/components/layerHover";
 import { useStableCallback } from "@/useStableCallback";
+import { LayerContent } from "@/components/LayerContent";
 import { LayerInspector, type InspectorSection } from "@/components/LayerInspector";
-import { ChoiceBox, TextEditor, tabOutKey } from "@/components/TextEditor";
-import { FileDrop } from "@/components/FileDrop";
 import { MasterPicker, type LibraryEntry } from "@/components/MasterPicker";
 import { AssetDropOverlay } from "@/components/AssetDropOverlay";
 import { setCmykPdf, type RenderSettings } from "@/settings";
@@ -123,9 +121,6 @@ import {
 import {
   Sidebar, SidebarContent, SidebarInset, SidebarProvider, SidebarTrigger,
 } from "@/components/ui/sidebar";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { QrDestination } from "@/components/QrDestination";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { baseName, cn, errMsg } from "@/lib/utils";
@@ -232,7 +227,7 @@ const benchedNotes = (dropped: { values: string[]; variants: string[] }): string
 const TAB_TOASTS = ["label-warning", "restore-warning", "image-warning", "switched"] as const;
 
 /** Focuses a layer's value field in the inspector (`<id>-content`, see
- *  contentFor), or clicks it when it is the inspector's T button, which opens
+ *  LayerContent), or clicks it when it is the inspector's T button, which opens
  *  the on-label editor. The inspector mounts a frame or two after a selection, so this
  *  waits for the field. A focused toast control is blurred first: leaving the
  *  toast region any other way lets Sonner hand focus back to whatever held it
@@ -2377,88 +2372,6 @@ export const DocumentEditor = memo(function DocumentEditor({
       ? withStoredValue(resolved, stored) : resolved;
   }
 
-  /** The inspector's content slot for the selected layer: the rich text
-   *  field (or number/code box) for text, the image well for images, the
-   *  payload box for barcode/QR — each writing through setContent, so every
-   *  layer's content belongs to this label. */
-  function contentFor(resolved: Layer): React.ReactNode {
-    const layer = shownLayer(resolved);
-    const id = `${layer.id}-content`;
-    if (layer.kind === "text") {
-      return (
-        <TextEditor id={id} label={t(layer.input === "number" ? "Number" : layer.input === "code" ? "Code" : "Text")}
-          lines={layer.lines} base={layer.style}
-          onChange={(lines) => setContent(layer, lines, id)}
-          uppercase={uppercaseOf(layer)}
-          input={layer.input} min={layer.min} max={layer.max} symbology={layer.symbology}
-          suffix={layer.suffix} choices={layer.choices} title={layer.title}
-          onTabOut={() => tabToLayer(layer.id)} />
-      );
-    }
-    if (layer.kind === "image") {
-      if (layer.role === "background") {
-        return <FileDrop label={t("Texture")} accept={{ "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"], "image/webp": [".webp"] }}
-          fileName={texture?.name} previewUrl={texture?.previewUrl}
-          onFile={(f) => void onTexture(f)} onClear={clearTexture} />;
-      }
-      if (layer.role === "mask") {
-        return <FileDrop label={t("Metallic mask")} accept={{ "image/png": [".png"], "image/webp": [".webp"] }}
-          fileName={mask?.name} previewUrl={mask?.previewUrl}
-          onFile={(f) => void onMask(f)} onClear={clearMask} />;
-      }
-      const file = customImages[layer.asset];
-      const printMask = layer.role === "printMask";
-      return <FileDrop label={printMask ? t("Mask") : t("Image")} accept={{
-        "image/svg+xml": [".svg"], "image/png": [".png"],
-        ...(printMask ? { "image/webp": [".webp"] } : { "image/jpeg": [".jpg", ".jpeg"] }),
-      }}
-        fileName={file?.name} previewUrl={file?.previewUrl}
-        onFile={(f) => onLayerImage(layer, f)}
-        // In history (the well names ⌘Z): returns no undo of its own. Its own
-        // step (coalesce false), so ⌘Z right after a fast drop-then-X brings
-        // the art back instead of undoing the drop too.
-        onClear={() => { setContent(layer, "", false); }} />;
-    }
-    // A code layer edits its TEMPLATE (`format`, stashed by resolveLayers when
-    // the value carried {ref}s), never the expansion — typing into the
-    // expansion would bake today's beer name into the master. `value` is the
-    // template verbatim whenever there are no refs to expand.
-    const template = layer.format ?? layer.value;
-    // Leave hand-written templates (multiple refs, custom transforms) editable verbatim.
-    const link = layer.kind === "qr" ? parseLink(template) : undefined;
-    if (link && formatLink(link.prefix, link.id ?? "") === template) {
-      return <QrDestination key={id} id={id} link={link} value={layer.value} rows={rows} error={errors[layer.id]}
-        onChange={(next, typing) => setContent(layer, next, typing ? id : false)}
-        onTabOut={() => tabToLayer(layer.id)} />;
-    }
-    return (
-      <div className="space-y-1" onKeyDown={tabOutKey(() => tabToLayer(layer.id))}>
-        <Label id={`${id}-label`} htmlFor={id} className="text-xs text-muted-foreground">
-          {layer.kind === "barcode" ? t("Code") : t("Value")}
-        </Label>
-        {/* A vocabulary makes this the same picker the styled fields use —
-            the barcode's tiers are filled HERE, not through TextEditor. */}
-        {layer.choices?.length ? (
-          <ChoiceBox id={id} className="h-7 font-mono text-xs" value={template}
-            choices={layer.choices} invalid={!!errors[layer.id]}
-            placeholder={layer.kind === "qr" ? "https://example.com/beer/{name|slug}" : t("digits")}
-            onCommit={(v) => setContent(layer, v, id)} />
-        ) : (
-          <Input id={id} className="h-7 font-mono text-xs" value={template}
-            placeholder={layer.kind === "qr" ? "https://example.com/beer/{name|slug}" : t("digits")}
-            aria-invalid={errors[layer.id] ? true : undefined}
-            onChange={(e) => setContent(layer, e.target.value, id)} />
-        )}
-        {errors[layer.id] && <p className="text-xs text-destructive-text">{errors[layer.id]}</p>}
-        {layer.format !== undefined && (
-          <p className="truncate font-mono text-[11px] text-muted-foreground" title={layer.value}>
-            → {layer.value}
-          </p>
-        )}
-      </div>
-    );
-  }
-
   // Stable identities for the memoized panels, so a keystroke re-renders only
   // the inspector and the canvas (#605).
   // In selection mode the list's own picks keep the mode on (modeSelection).
@@ -2887,7 +2800,10 @@ export const DocumentEditor = memo(function DocumentEditor({
                   ? () => !!previewPane.current && !!previewRef.current?.editText(
                     inspected.layer.id, previewPane.current.getBoundingClientRect())
                   : undefined}
-                content={contentFor(inspected.layer)}
+                content={<LayerContent layer={shownLayer(inspected.layer)} rows={rows} errors={errors}
+                  texture={texture} mask={mask} customImages={customImages}
+                  onTexture={onTexture} onMask={onMask} onLayerImage={onLayerImage}
+                  clearTexture={clearTexture} clearMask={clearMask} setContent={setContent} tabToLayer={tabToLayer} />}
                 pastDie={pastDie.has(inspected.layer.id)}
                 rasterArt={isRaster(inspected.layer)}
                 fontFamily={family}

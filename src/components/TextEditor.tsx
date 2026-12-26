@@ -685,8 +685,8 @@ export function TextEditor(props: TextEditorProps) {
 
 const LABEL_CLASS = "text-xs text-muted-foreground";
 
-/** A layer field's keydown for `onTabOut` (App's barcode and QR fields use
- *  it too): a plain Tab, not one that is part of an IME composition. */
+/** A layer field's keydown for `onTabOut` (LayerContent's barcode and QR
+ *  fields use it too): a plain Tab, not one that is part of an IME composition. */
 export function tabOutKey(onTabOut: (() => boolean) | undefined) {
   if (!onTabOut) return undefined;
   return (e: React.KeyboardEvent<HTMLElement>) => {
@@ -701,7 +701,7 @@ export function tabOutKey(onTabOut: (() => boolean) | undefined) {
  *  refused, and committing it teaches the master (edit.ts's setContentIn).
  *
  *  Strings in, strings out, so it serves both fill surfaces: the styled-text
- *  field below, and App's own code field, where a barcode's tiers are filled.
+ *  field below, and LayerContent's code field, where a barcode's tiers are filled.
  *  Neither knows what the other validates — this only picks. */
 export function ChoiceBox(props: {
   id: string;
