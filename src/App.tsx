@@ -34,7 +34,6 @@ import { Redo2, Undo2 } from "lucide-react";
 import { DialogLoadFailed, DialogLoading, loadFailedMessage } from "@/components/LazyDialog";
 import { SettingsNav } from "@/components/SettingsNav";
 import { Suspense, lazy, memo, type ComponentPropsWithRef, type ComponentType, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import { t as translate, useCachedT } from "@/i18n";
 import { commitFieldDraft, dialogOpen, isTypingTarget, keyOwner, shortcutLabel } from "@/keys";
 import { useTheme } from "@/theme";
@@ -96,7 +95,7 @@ import { startPreviewAssets } from "@/three/previewAssets";
 import {
   BLEED_SHIFT, PAGE, setBleed as setLayoutBleed, setOutputDpi,
 } from "@/layout";
-import { Can, FourPack } from "@/components/icons";
+import { StatusBar, viewState, type ViewMode } from "@/components/StatusBar";
 import { LayerList } from "@/components/LayerList";
 import { createLayerHover } from "@/components/layerHover";
 import { useStableCallback } from "@/useStableCallback";
@@ -293,34 +292,10 @@ type SetSlot = (fn: (old: LoadedRaster | null) => LoadedRaster | null) => void;
 const fileSource = async (f: File): Promise<LabelSource> =>
   ({ name: f.name, bytes: await readArchiveFile(f) });
 
-/** "rendered" is the flat label in the 3D scene (CanSceneMode "flat"). */
-type ViewMode = "2d" | "can" | "rendered";
-/** Which view the preview is in. The 2D divider anywhere between its ends is
- *  "compare": neither Label nor Mask. The status bar and the View menu checks
- *  both read this, so they can't disagree. Exported for tests. */
-export const viewState = (mode: ViewMode, split: number) =>
-  mode !== "2d" ? mode : split === 0 ? "label" : split === 100 ? "mask" : "compare";
-/** The status bar's clickable readouts (zoom, trim size): a faint idle
- *  border so they read as controls, not as text like the readouts beside them.
- *  Zoom puts it on a wrapping label so the "%" sits inside the border. */
-const STATUS_CONTROL = "touch:min-h-tap rounded border border-border/60 bg-transparent text-xs text-muted-foreground outline-none hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
-
 /** Focus once when the lazy settings fields mount, not on each settings edit. */
 function focusSettings(el: HTMLDivElement | null): void {
   el?.querySelector<HTMLElement>("button, input, [tabindex]")?.focus();
 }
-
-/** One segment of a status-bar segmented control (the view and the 1|4 can count). */
-const segmentClass = (on: boolean) =>
-  `px-2 py-0.5 text-xs touch:min-h-tap touch:min-w-tap outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-    on ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"}`;
-/** The four preview views in keys-1–4 order, as the status bar lists them. */
-const VIEWS = [
-  { state: "label", label: "Label", id: "view-label" },
-  { state: "mask", label: "Mask", id: "view-mask" },
-  { state: "rendered", label: "Rendered", id: "view-rendered" },
-  { state: "can", label: "Can", id: "view-can" },
-] as const;
 
 /** A file the shell wants this editor to open. seq is monotonic — a new
  *  value triggers the open, so a re-render can never re-open. Exactly one
@@ -677,9 +652,6 @@ export const DocumentEditor = memo(function DocumentEditor({
   const surface = useMemo(() => surfaceMode ? new EditSurface() : undefined, [surfaceMode]);
   const shownZoomPct = viewMode === "2d" ? Math.round(zoom * 100) : camZoomPct;
   const view = viewState(viewMode, split);
-  // The status bar's "Compare" note, which the view group points at so a
-  // screen reader hears the state too. useId: each open tab has its own.
-  const compareId = useId();
   // Published to layout.ts during render, not from an effect: the rulers
   // and the px length unit read PAGE and OUTPUT_DPI while rendering.
   // ACTIVE editor only: a hidden editor's memo bail freezes its `render`.
@@ -3080,105 +3052,13 @@ export const DocumentEditor = memo(function DocumentEditor({
               </div>
             )}
           </div>
-          {/* Preview toolbar, in every view. It makes the same room for the
-              inspector sheet as the pane above. On a phone it wraps onto a
-              second row instead of scrolling sideways, its fixed height
-              becoming a minimum to fit it, mouse or finger; on a touch screen it
-              also grows to fit its 44px controls. */}
-          <div className={cn("flex h-8 shrink-0 items-center overflow-x-auto border-t border-border bg-sidebar px-2 touch:h-auto",
-            phone && "h-auto min-h-8 flex-wrap", "transition-[margin] duration-200",
-            active && inspected && phone && !narrow && "mr-[300px]")}>
-            {/* The "%" sits inside the border so the readout is one control;
-                clicking it focuses the input. */}
-            <label className={`flex shrink-0 items-center px-1 py-0.5 focus-within:text-foreground focus-within:ring-2 focus-within:ring-ring ${STATUS_CONTROL}`}>
-            <input
-              ref={zoomField}
-              value={zoomDraft ?? String(shownZoomPct)}
-              onChange={(e) => setZoomDraft(e.target.value)}
-              onFocus={(e) => e.currentTarget.select()}
-              onBlur={() => applyTypedZoom()}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-                else if (e.key === "Escape") {
-                  e.preventDefault();
-                  // Blur commits the draft, so clear it before that handler runs.
-                  flushSync(() => setZoomDraft(null));
-                  e.currentTarget.blur();
-                }
-              }}
-              title={t("Type a zoom percentage. 100 fits the view.")}
-              aria-label={t("Zoom percentage")}
-              className="w-8 bg-transparent text-right tabular-nums outline-none touch:w-10 touch:text-tap" />
-            %
-            </label>
-            <span className="mx-2 h-3.5 w-px shrink-0 bg-border" />
-            {/* Pick a view directly; keys 1–4 do the same. Mid-split (Compare)
-                none is pressed and the group is described by the Compare
-                note. Each label starts with its visible text. */}
-            <div role="group" aria-label={t("View mode")} aria-keyshortcuts="1 2 3 4"
-              aria-describedby={view === "compare" ? compareId : undefined}
-              className="flex shrink-0 overflow-hidden rounded border border-border">
-              {VIEWS.map((v) => {
-                const warm = twoD && (v.state === "rendered" || v.state === "can")
-                  ? () => prepareView(v.state === "rendered" ? "flat" : canSceneMode) : undefined;
-                const command = byId(v.id);
-                return (
-                  <button key={v.id} type="button" aria-pressed={view === v.state}
-                    title={t("{{name}} view ({{shortcut}})", { name: command.label, shortcut: command.key })}
-                    onPointerEnter={warm} onFocus={warm}
-                    onPointerLeave={warm && cancelPreparation} onBlur={warm && cancelPreparation}
-                    onClick={() => command.run()}
-                    className={segmentClass(view === v.state)}>
-                    {command.label}
-                  </button>
-                );
-              })}
-            </div>
-            {view === "compare" && <span id={compareId} className="ml-2 shrink-0 text-xs text-muted-foreground">{t("Compare")}</span>}
-            {proofProfile && view !== "mask" && <>
-              <button type="button" aria-pressed={proof.enabled} aria-busy={proof.pending}
-                title={t("Preview print colors with {{profile}}", { profile: proofProfile.name })}
-                onClick={proof.toggle}
-                className={`ml-2 flex shrink-0 items-center gap-1.5 rounded border border-border ${segmentClass(proof.enabled)}`}>
-                {proof.pending && <span aria-hidden="true" className="size-3 animate-spin rounded-full border border-current border-r-transparent" />}
-                {t("Proof colors")}
-              </button>
-            </>}
-            {viewMode === "can" && (
-              <div role="group" aria-label={t("Cans shown")}
-                className="ml-2 flex shrink-0 overflow-hidden rounded border border-border">
-                {([1, 4] as const).map((n) => (
-                  <button key={n} type="button" aria-pressed={cans === n}
-                    title={n === 1 ? t("One can") : t("Four-pack")}
-                    aria-label={n === 1 ? t("One can") : t("Four-pack")}
-                    onClick={() => setCans(n)}
-                    className={segmentClass(cans === n)}>
-                    {n === 1 ? <Can className="size-4" /> : <FourPack className="size-4" />}
-                  </button>
-                ))}
-              </div>
-            )}
-            {viewMode === "can" && (
-              <label title={t("Turn the lights around the can")}
-                className="ml-2 flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-                {t("Lighting")}
-                <input type="range" aria-label={t("Lighting")} min={-180} max={180} step={5}
-                  value={lightDeg} onChange={(e) => setLightDeg(Number(e.target.value))}
-                  className="w-24 accent-primary touch:min-h-tap" />
-                <span className="w-10 tabular-nums">{lightDeg}°</span>
-              </label>
-            )}
-            {viewMode === "rendered" && (
-              <label title={t("Bend the label like it's on a can: 0% flat, 100% the can's curve")}
-                className="ml-2 flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-                {t("Curve")}
-                <input type="range" aria-label={t("Curve")} min={0} max={100} step={1}
-                  value={curvePct} onChange={(e) => setCurvePct(Number(e.target.value))}
-                  className="w-24 accent-primary touch:min-h-tap" />
-                <span className="w-8 tabular-nums">{curvePct}%</span>
-              </label>
-            )}
-          </div>
+          <StatusBar phone={phone} besideInspector={active && !!inspected && phone && !narrow}
+            zoomField={zoomField} zoomDraft={zoomDraft} setZoomDraft={setZoomDraft}
+            applyTypedZoom={applyTypedZoom} shownZoomPct={shownZoomPct}
+            view={view} byId={byId} canSceneMode={canSceneMode}
+            prepareView={prepareView} cancelPreparation={cancelPreparation}
+            proofProfile={proofProfile} proof={proof} cans={cans} setCans={setCans}
+            lightDeg={lightDeg} setLightDeg={setLightDeg} curvePct={curvePct} setCurvePct={setCurvePct} />
         </section>
         {/* One selection-driven Sheet: floating on desktop, docked on phones. Open
             while a layer is selected, closed (Esc, the inspector's close button
