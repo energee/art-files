@@ -4,6 +4,11 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
+## [Unreleased]
+
+### Changed
+- **Internal cleanup, no visible change.** The status bar moved out of the main editor file; the app behaves exactly as before.
+
 ## [0.1.132] - 2026-12-22
 
 ### Fixed
