@@ -316,9 +316,9 @@ it("opens the on-canvas editor on a rejected ABV, not the master value (#171)", 
   });
 });
 
-// docs/plans/choice-input.md — the barcode and QR fill through App's own code
-// field, not TextEditor, so wiring the picker into TextEditor alone left the
-// tier list unreachable exactly where a tier is filled.
+// docs/plans/choice-input.md — the barcode and QR fill through LayerContent's
+// own code field, not TextEditor, so wiring the picker into TextEditor alone
+// left the tier list unreachable exactly where a tier is filled.
 it("offers the barcode's tiers in the field that fills it", async () => {
   await withEditor(async () => {
     await selectLayer("barcode");
