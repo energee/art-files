@@ -1,5 +1,5 @@
 // bitmapCache.ts — the preview's decoded bitmaps, one per source bytes
-// object (#413). The render-source assembly in App.tsx re-runs whenever any
+// object (#413). The render-source assembly in useRenderSource re-runs when any
 // asset input changes; asking this cache instead of createImageBitmap means
 // only new or changed bytes decode, and `retain` closes just the bitmaps the
 // new generation no longer uses (bitmaps aren't GC'd on their own).

@@ -7,7 +7,7 @@ that section to the new version (see .agents/release-steward.md).
 ## [Unreleased]
 
 ### Changed
-- **Internal cleanup, no visible change.** The status bar moved out of the main editor file; the app behaves exactly as before.
+- **Internal cleanup, no visible change.** The status bar and artwork handling moved out of the main editor file; the app behaves exactly as before.
 
 ## [0.1.132] - 2026-12-22
 

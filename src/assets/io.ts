@@ -3,7 +3,7 @@
 // slots, readCustomImage for an image layer's art), the decode → recolor →
 // re-encode pixel pipeline the exports use, and the bytes a Save packs back
 // out. Every function is state-free, so an open can decode everything before
-// it commits (#81); the React state that holds the results stays in App.tsx.
+// it commits (#81); the React state that holds the results is in useLabelArt.ts.
 import type { Fill } from "@/types";
 import { bytesPart } from "@/filePickers";
 import { EMBEDDABLE_RASTER, mimeFor, rasterKind, tintRgba } from "@/collab";
@@ -32,8 +32,15 @@ export type LoadedRaster = Loaded & { kind: "png" | "jpg"; srcBytes: Uint8Array 
  *  one, filling an image layer). `image` is what the renderer needs;
  *  previewUrl is the raw file, so an SVG thumbnails as itself; `aspect` is
  *  the intrinsic w/h the planner sizes the box by before/without a decoded
- *  bitmap. Keyed by the id minted at drop (App.tsx mintCustomAssetId). */
+ *  bitmap. Keyed by the id minted at drop (mintCustomAssetId). */
 export type CustomFile = { image: CollabImage; name: string; previewUrl: string; aspect: number };
+
+/** Mint a new image asset id. One spelling of the format, so every drop
+ *  site mints ids a saved project's `ImageLayer.asset` can always resolve
+ *  against a customImages entry, regardless of which added it. */
+export function mintCustomAssetId(): string {
+  return `custom-asset-${crypto.randomUUID().slice(0, 8)}`;
+}
 
 /** Encode a canvas's pixels as PNG bytes — the shared tail of every
  *  decode/recolor/re-encode pipeline in this file. */
@@ -117,7 +124,7 @@ type Decoded<T> = Omit<T, "previewUrl">;
  *  the value mints nothing, and StrictMode's second run of the updater
  *  reuses the first URL instead of leaking one. React 19 still runs an
  *  updater on an unmounted component, so the caller must not commit once
- *  its tab has closed (DocumentEditor's `alive`). */
+ *  its tab has closed (useLabelArt.ts's `alive`). */
 export function previewOnce<T extends object>(a: T, src: Blob): () => T & { previewUrl: string } {
   let v: (T & { previewUrl: string }) | undefined;
   return () => v ??= { ...a, previewUrl: URL.createObjectURL(src) };
