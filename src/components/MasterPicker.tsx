@@ -1,8 +1,8 @@
 // MasterPicker.tsx — the head of the sidebar, above the Layers list: a Select
 // listing known masters (the library index — masters.ts), and nothing else.
 // Picking another library master switches at once, with no confirm card: the
-// rebind (model/rebindLayers.ts) is one undoable step, and App's toast names
-// what it set aside and offers Undo (⌘Z) — as Delete Variant does.
+// rebind (model/rebindLayers.ts) is one undoable step, and useMasterLibrary's
+// toast names what it set aside and offers Undo (⌘Z) — as Delete Variant does.
 //
 // The file verbs stay in the File menu — Open Master…, and forking the
 // template with File → Save Master As…, which mints a new master id, rebinds
@@ -13,8 +13,8 @@
 // is something to save: a save writes into whichever version this Select
 // names, so the picker is where you can see the target while choosing to
 // write it.
-// It runs the File menu's own Save Master (App's requestMasterSave) — the
-// same direct write or review, same dirty gate, no second path.
+// It runs the File menu's own Save Master (useMasterSave.ts's
+// requestMasterSave) — the same direct write or review, no second path.
 //
 // The menu answers one question — WHICH VERSION AM I EDITING — in three
 // registers (docs/plans/label-first-editing.md, Task 12):
@@ -122,9 +122,9 @@ export function MasterPicker(props: {
    *  before the index's path for that id (#405). */
   resolve: (id: string) => Promise<{ master: Master; assets: MasterAssets } | null>;
   /** Commits a rebind onto `target`, as soon as it is picked and resolved.
-   *  The caller rebinds its own live document (App.tsx's commitRebind) and
-   *  reports what was set aside. The resolved template assets ride along so
-   *  the caller adopts them without a second file read. */
+   *  The caller rebinds its own live document (useMasterLibrary.ts's
+   *  commitRebind) and reports what was set aside. The resolved template
+   *  assets ride along so the caller adopts them without a second file read. */
   onMaster: (target: Master, assets: MasterAssets) => void | Promise<void>;
   /** The variant being edited, or null for the base master. */
   version: string | null;
@@ -145,7 +145,7 @@ export function MasterPicker(props: {
   /** The save button's text — File → Save Master…'s own title ("Save
    *  Master…", or "Save Variant…" on a variant), so the two always match. */
   saveLabel: string;
-  /** Whether the master itself changed (App's templateMoved). Label
+  /** Whether the master itself changed (useMasterFile.ts's templateMoved). Label
    *  overrides alone don't show the button: they are this beer's, ⌘S saves
    *  them, and File → Save Master… still offers to promote them. */
   templateMoved: boolean;

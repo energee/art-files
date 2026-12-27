@@ -41,7 +41,7 @@ const fits = (kind: Layer["kind"] | undefined, value: LayerValue): boolean =>
  *  open path calls this on every open). `dropped` is everything now benched,
  *  including ids that were benched before. `from` is the master the label is
  *  leaving; the v3 match is by layer id alone so it is not consulted, but it
- *  stays in the signature so the App call site (which has both) is stable. */
+ *  stays in the signature so the useMasterLibrary call site (which has both) is stable. */
 export function rebindLabel(
   label: LabelFile, _from: Master | undefined, to: Master,
 ): { label: LabelFile; dropped: { values: string[]; variants: string[] } } {

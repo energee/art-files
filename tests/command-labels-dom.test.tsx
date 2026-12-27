@@ -67,6 +67,7 @@ it("a keystroke looks up no command label", async () => {
   const keys = lookup.mock.calls.map(([key]) => key);
   expect(keys).not.toContain("New Tab");
   expect(keys).not.toContain("Zoom to Fit");
+  expect(keys).not.toContain("Save Master…"); // useMasterSave.ts has a cached t of its own
 });
 
 it("a language change relabels every command, and changing back restores them", async () => {

@@ -22,7 +22,7 @@ function setPath(obj: Record<string, unknown>, path: string, value: unknown): vo
 // --- Dirty check ------------------------------------------------------------
 
 /** Is `edited` different from `base` — the cheap half of the master's dirty
- *  flag, and all App needs on the edit path. masterChanges answers the same
+ *  flag, and all useMasterFile needs on the edit path. masterChanges answers the same
  *  question itemised, but walks every layer and every variant diff to do it,
  *  which is too much to run per pointermove. Order of keys is ignored; order
  *  of layers (draw order) is not — including a variant's added layers, whose

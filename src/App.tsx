@@ -35,39 +35,32 @@ import { Button } from "@/components/ui/button";
 import { Redo2, Undo2 } from "lucide-react";
 import { DialogLoadFailed, DialogLoading } from "@/components/LazyDialog";
 import { SettingsNav } from "@/components/SettingsNav";
-import { Suspense, lazy, memo, type ComponentType, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Suspense, lazy, memo, type ComponentType, useEffect, useMemo, useRef, useState } from "react";
 import { t as translate, useCachedT } from "@/i18n";
 import { commitFieldDraft, dialogOpen, isTypingTarget, keyOwner, shortcutLabel } from "@/keys";
 import { useTheme } from "@/theme";
 import { isTauri } from "@tauri-apps/api/core";
 import { basename } from "@tauri-apps/api/path";
 import { legacyCollabEnabled, parseConfigFile } from "@/defaults";
-import { machineName } from "@/qr";
 import { LABEL_EXT, readArchiveFile, type LabelAsset } from "@/labelfile";
 import { masterFilter, masterTypes, isAbort } from "@/filePickers";
-import { confirmOverwrite, openThrough, readNativeFile, saveThrough } from "@/files";
+import { openThrough, readNativeFile } from "@/files";
 import type { AddLayerKind, LabelFile, Master } from "@/model/layers";
 import { validateLayer } from "@/model/layers";
 import { exportBase as exportBaseOf, foldLabelScale, titleOf } from "@/model/resolveLayers";
 import { formatPatch, isPage } from "@/model/multiEdit";
 import {
-  adoptMaster, masterAssetIds, masterFontIds, referencedFontIds, bindingPatch, clearLabelOverride, isLabelOnly, applyPromotions, pinPromoted, masterChanges, masterDiff, type MasterChange, moveLayersIn, setContentIn, learnValueIn, setValue, structureOnlyMaster,
+  masterAssetIds, masterFontIds, referencedFontIds, bindingPatch, clearLabelOverride, isLabelOnly, masterDiff, moveLayersIn, setContentIn, learnValueIn, setValue, structureOnlyMaster,
 } from "@/model/edit";
 import { layerRows, rowDraws } from "@/model/rows";
 import { convertConfigV1, convertLabelV2, guideLines } from "@/model/convert";
 import { rebindLabel } from "@/model/rebindLayers";
-import {
-  MASTER_EXT, masterNameFromFile, packLabel, packMaster, unpackLabel, unpackMaster,
-  type MasterAssets,
-} from "@/model/files";
-import { starterMaster } from "@/model/starterLayers";
-import { SHIPPED_MASTER_ID, hintPath, hintTrusted, labelRelativeHint, masterIndex, newMasterId, rememberMaster, removeFromLibrary, resolveDefaultMaster, resolveLabelMaster, resolveMasterById, saveTargetFor, type MasterSaveTarget, type ResolvedMaster } from "@/masters";
+import { MASTER_EXT, packLabel, packMaster, unpackLabel, unpackMaster, type MasterAssets } from "@/model/files";
+import { SHIPPED_MASTER_ID, hintPath, hintTrusted, labelRelativeHint, masterIndex, rememberMaster, resolveDefaultMaster, resolveLabelMaster, resolveMasterById, saveTargetFor, type ResolvedMaster } from "@/masters";
 import { hitBoxesFromLayout, selectionBounds } from "@/hittestLayers";
 import { makeHiddenPropsEqual, unsaved, type TabMeta } from "@/tabs";
 import { discardCount, dropRecovery, keepRecovery, type RecoveredMaster } from "@/recovery";
-import {
-  imageBundle, mintCustomAssetId, readCustomImage, readPacked, readRaster, saveBytes, slotAsset,
-} from "@/assets/io";
+import { imageBundle, mintCustomAssetId, readCustomImage, readPacked, readRaster, slotAsset } from "@/assets/io";
 import { useExport } from "@/useExport";
 import { useViewPrefs } from "@/useViewPrefs";
 import { useGuideAnchors } from "@/useGuideAnchors";
@@ -78,7 +71,7 @@ import { useRenderSource } from "@/useRenderSource";
 import { useSoftProof } from "@/useSoftProof";
 import { useSettledQr } from "@/useSettledQr";
 import { overlayTitlebar } from "@/titlebar";
-import { useFileBaseline, useProjectSave, useSaveTurns } from "@/useProjectSave";
+import { useProjectSave } from "@/useProjectSave";
 // setBleed is aliased so the call site reads as what it writes: the
 // document's actual geometry (layout.ts), not a view option.
 import {
@@ -89,7 +82,7 @@ import { LayerList } from "@/components/LayerList";
 import { useStableCallback } from "@/useStableCallback";
 import { LayerContent } from "@/components/LayerContent";
 import { LayerInspector } from "@/components/LayerInspector";
-import { MasterPicker, type LibraryEntry } from "@/components/MasterPicker";
+import { MasterPicker } from "@/components/MasterPicker";
 import { AssetDropOverlay } from "@/components/AssetDropOverlay";
 import { setCmykPdf, type RenderSettings } from "@/settings";
 import { gestureIds, resolveSelect, type Selection, type SelectMods } from "@/selection";
@@ -109,7 +102,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { baseName, cn, errMsg } from "@/lib/utils";
 import { notify } from "@/notify";
 import { COARSE, useMedia } from "@/usePhoneLayout";
-import { importedFamilies, importedFontBundle, registerImportedFonts } from "@/fonts";
+import { importedFontBundle, registerImportedFonts } from "@/fonts";
 import { SettingsPage } from "@/components/SettingsPage";
 import type { Doc } from "@/model/edit";
 import { useCanScene } from "@/useCanScene";
@@ -120,6 +113,9 @@ import { useLabelFonts } from "@/useLabelFonts";
 import { useLabelProblems } from "@/useLabelProblems";
 import { useLayerEdits } from "@/useLayerEdits";
 import { useLayerSelection } from "@/useLayerSelection";
+import { useMasterFile } from "@/useMasterFile";
+import { benchedNotes, useMasterLibrary } from "@/useMasterLibrary";
+import { useMasterSave } from "@/useMasterSave";
 import { usePreviewLayers } from "@/usePreviewLayers";
 import { usePreviewView } from "@/usePreviewView";
 
@@ -140,12 +136,6 @@ const MasterSaveReview = lazy<ComponentType<MasterSaveReviewProps>>(() => import
 /** Shift + an arrow key moves the selection this many points instead of one —
  *  the coarse step, as in every design tool. */
 const NUDGE_SHIFT_PT = 10;
-
-/** The "N value(s) benched" notes a rebind reports for what didn't fit. */
-const benchedNotes = (dropped: { values: string[]; variants: string[] }): string[] => [
-  ...(dropped.values.length ? [translate("{{count}} value benched: {{names}}", { count: dropped.values.length, names: dropped.values.join(", ") })] : []),
-  ...(dropped.variants.length ? [translate("{{count}} variant benched: {{names}}", { count: dropped.variants.length, names: dropped.variants.join(", ") })] : []),
-];
 
 /** What every open path hands to openProject. Each entry point converts
  *  to this shape itself (fileSource for picked Files), so the shared
@@ -236,10 +226,11 @@ export const DocumentEditor = memo(function DocumentEditor({
   recoveryKey,
 }: DocumentEditorProps) {
   const t = useCachedT();
-  const { toastId, reportLoadError } = useEditorToasts();
+  const toasts = useEditorToasts();
+  const { toastId, reportLoadError } = toasts;
   const edits = useDocumentEdits({ exportStale: () => exportStale(), toastId });
   const {
-    doc, docRef, version, past, future, setDoc, resetDoc, undo, redo, ownsStep, canUndo, canRedo,
+    doc, docRef, version, past, future, resetDoc, undo, redo, ownsStep, canUndo, canRedo,
     dirty, setDirty, edited, setEdited, editedRef, restoringRef, markDirty, mutating,
     edit, editMaster, editLabel, patch, patchMany, setContent,
   } = edits;
@@ -257,50 +248,6 @@ export const DocumentEditor = memo(function DocumentEditor({
   /** A finished fileToOpen attempt, until the effect below reports it. */
   const [openSettled, setOpenSettled] = useState<{ seq: number; cancelled: boolean } | null>(null);
   const [bootReady, setBootReady] = useState(false);
-  // The master as of the last open/save — the baseline the "unsaved master
-  // edits" dot (Save Master) compares against, itemised by masterChanges.
-  const pristineMaster = useRef(doc.master);
-  // Bumped by every save/open so the memo below re-reads the ref.
-  const [savedTick, repaintMasterDirty] = useState(0);
-  /** Which save the review dialog is standing in front of, or null. */
-  const [pendingSave, setPendingSave] = useState<{ as: boolean } | null>(null);
-  /** The close prompt's Save waiting on a master save (masterSaveSlot):
-   *  told whether it ended in a written master. A ref, so a replaced
-   *  pendingSave or an unmount can't strand it. */
-  const reviewDone = useRef<((saved: boolean) => void) | null>(null);
-  const settleReview = (saved: boolean) => {
-    reviewDone.current?.(saved);
-    reviewDone.current = null;
-  };
-  /** A finished Save Master's outcome, held for one commit so reviewDone
-   *  hears it only after onMeta has reported the new masterUnsaved. */
-  const [reviewEnded, setReviewEnded] = useState<boolean | null>(null);
-  // What a Save Master would write: the structural and fill-contract edits
-  // already in the master, plus this label's overrides offered for promotion.
-  // Itemised ONLY while the dialog is up — every property edit is a label
-  // override now, so this memo's inputs change on every pointermove of a drag,
-  // and walking the whole master and its variants at pointer rate to answer
-  // "is anything dirty" was most of a drag's work.
-  const masterChangeList = useMemo(
-    () => (pendingSave
-      ? masterChanges(pristineMaster.current, master, label, version ?? undefined) : []),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- savedTick re-reads the ref
-    [pendingSave, master, label, version, savedTick]);
-  // The dirty flag is the cheap superset of the same question: the template
-  // moved, or the label holds an override that a save could offer to promote.
-  // It enables File → Save Master… (so overrides can still be promoted) and
-  // can do so for an override that happens to equal what the master already
-  // says — the review then opens with nothing in it, which is the honest
-  // answer to "what would this save write?". The picker's pink button reads
-  // templateMoved alone: an override is this beer's, saved by ⌘S.
-  // Only the master compare is worth memoizing, and it depends on `master`
-  // alone — keeping `label.overrides` out of the deps stops a drag's
-  // per-pointermove override writes from re-walking the whole master.
-  const templateMoved = useMemo(
-    () => masterDiff(pristineMaster.current, master),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- savedTick re-reads the ref
-    [master, savedTick]);
-  const masterDirty = templateMoved || Object.keys(label.overrides ?? {}).length > 0;
 
   // Which instance the window/document-level key listeners below belong to.
   const activeRef = useRef(active);
@@ -331,14 +278,6 @@ export const DocumentEditor = memo(function DocumentEditor({
     if (first) inPlaceSessions.current += 1;
     return `in-place-${inPlaceSessions.current}`;
   };
-  // The document the Switched toast's Undo applies to (commitRebind). Once the
-  // document is any other, that Undo could only do nothing, so the toast goes.
-  const switchedDoc = useRef<Doc | null>(null);
-  useEffect(() => {
-    if (!switchedDoc.current || doc === switchedDoc.current) return;
-    switchedDoc.current = null;
-    notify.dismiss(toastId("switched"));
-  }, [doc, toastId]);
   // A failed label Save has a toast of its own, so the next Save that works can
   // dismiss it without touching an open or load failure.
   const reportSaveError = (text: string) => { notify.error(text, { id: toastId("save-error") }); };
@@ -347,13 +286,6 @@ export const DocumentEditor = memo(function DocumentEditor({
   const [missingMaster, setMissingMaster] = useState<{
     id: string; where: string; current: string; choose: (c: "current" | "locate" | null) => void;
   } | null>(null);
-  // Bumped wherever this tab changes the library (a row remembered, removed
-  // or retired): the index lives in localStorage, so nothing else in the
-  // document changes. `library` below is read once per bump, not on every
-  // render (a pan or wheel renders per event). Another tab's changes are
-  // picked up when this tab comes to the front, another window's through
-  // the storage event.
-  const [libraryTick, refreshLibrary] = useReducer((n: number) => n + 1, 0);
   const preview = usePreviewView(active, rowById);
   const {
     setSplit, viewMode, setViewMode, twoD, view, show2d, cans, setCans, canSceneMode, surfaceMode, surface, domInk,
@@ -521,12 +453,11 @@ export const DocumentEditor = memo(function DocumentEditor({
     renderError, setRenderError, blocked, blockedWhy, guardExport, onMissingGlyph,
   } = useLabelProblems({ active, layerSelection, setSidebarOpen });
 
-  // The texture, the mask and the image store, and what follows from them
-  // (useLabelArt.ts).
+  const art = useLabelArt({ active, rows, doc, past, future, guides, markDirty, setContent });
   const {
     texture, mask, customImages, liveImages, drawLayers, pageOn, pageArt, planAssetsOf, savedAssetsRef, alive,
     onTexture, onMask, onLayerImage, clearTexture, clearMask, adoptMasterAssets, clearArt, installArt,
-  } = useLabelArt({ active, rows, doc, past, future, guides, markDirty, setContent });
+  } = art;
 
   // Export metadata comes from the artwork, not the local filename.
   const contentTitle = titleOf(drawLayers) || t("Untitled");
@@ -565,13 +496,6 @@ export const DocumentEditor = memo(function DocumentEditor({
   const { canvasSource: originalSource, previewReady, assetsFailed } = source;
   const proofProfile = render.cmykPdf ? render.printerProfile : undefined;
   const proof = useSoftProof(originalSource, active, proofProfile);
-  const preparationReady = bootReady && previewReady && !!proof.canvasSource
-    && !fileToOpen && !blocked && !assetsFailed && !renderError && !exportBusy
-    && !editSession && !transforming && !panning && !settingsOpen && !covered
-    && !missingMaster && !pendingSave;
-  const { CanView, intent, opening, prepareView, cancelPreparation } = useCanScene({
-    active, ready: preparationReady, doc, preview, setRenderError, canvasSource: proof.canvasSource, drawLayers, render,
-  });
 
   const layerEdits = useLayerEdits({ edits, layerSelection, show2d, customImages, source, toastId });
   const {
@@ -609,19 +533,8 @@ export const DocumentEditor = memo(function DocumentEditor({
   });
   nudgeRef.current = nudge;
 
-  /** The same save-identity pattern for the .master this document's master
-   *  was last saved to or opened from — tagged with that master's id, since
-   *  undo can swap the document's master without touching these refs. Read
-   *  them only through saveTargetFor (#78). */
-  const masterFileHandle = useRef<MasterSaveTarget<FileSystemFileHandle> | null>(null);
-  const masterFilePath = useRef<MasterSaveTarget<string> | null>(null);
-  const masterBaseline = useFileBaseline();
-  /** Bind Save Master to a desktop file (or to none), starting its baseline. */
-  const bindMasterPath = (id: string, path?: string | null) => {
-    masterFilePath.current = path ? { id, target: path } : null;
-    masterBaseline.record(path ?? null);
-  };
-  const masterInput = useRef<HTMLInputElement>(null);
+  const masterFile = useMasterFile(doc);
+  const { pristineMaster, templateMoved, masterDirty, masterFileHandle, masterFilePath, bindMasterPath } = masterFile;
 
   /** Full-document replacement for Open: swap the whole Doc in (resetting
    *  history) and clear every asset slot — an open is a full restore.
@@ -676,29 +589,33 @@ export const DocumentEditor = memo(function DocumentEditor({
     pack: packProject, exportBase, onSaved: onProjectSaved, onError: reportSaveError,
   });
   const title = fileStem || contentTitle;
-  // masterUnsaved is templateMoved, NOT the Save Master `masterDirty` above:
+  // masterUnsaved is templateMoved, NOT the Save Master `masterDirty`:
   // label overrides ride in the .label, so ⌘S already saves them.
+  // Keep this above useMasterSave: it reports a finished save, and the shell
+  // must have this tab's new state first.
   useEffect(() => {
     onMeta({ title, dirty, edited, masterUnsaved: templateMoved, filePath });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [title, dirty, edited, templateMoved, filePath]);
   saveSlot.current = () => saveProject();
   if (fileHandleSlot) fileHandleSlot.current = boundHandle;
-  if (masterSaveSlot) masterSaveSlot.current = () => new Promise<boolean>((done) => {
-    settleReview(false);
-    reviewDone.current = done;
-    requestMasterSave(false);
+  const masters = useMasterLibrary({ active, edits, clearSelection, adoptMasterAssets: art.adoptMasterAssets, masterFile, toasts });
+  const {
+    library, refreshLibrary, resolveLibraryMaster, forgetLibraryMaster, pickLibraryMaster,
+    tryParseMaster, openMasterPicker, openMasterBytes, masterInput,
+  } = masters;
+  const masterSave = useMasterSave({ edits, art, masterFile, refreshLibrary, toasts, masterSaveSlot });
+  const {
+    pendingSave, setPendingSave, settleReview, masterChangeList, writeMaster, requestMasterSave, saveLabel,
+  } = masterSave;
+
+  const preparationReady = bootReady && previewReady && !!proof.canvasSource
+    && !fileToOpen && !blocked && !assetsFailed && !renderError && !exportBusy
+    && !editSession && !transforming && !panning && !settingsOpen && !covered
+    && !missingMaster && !pendingSave;
+  const { CanView, intent, opening, prepareView, cancelPreparation } = useCanScene({
+    active, ready: preparationReady, doc, preview, setRenderError, canvasSource: proof.canvasSource, drawLayers, render,
   });
-  // Declared after the onMeta effect, so in a shared commit it runs second:
-  // the shell decides the close on meta that already says the master saved.
-  useEffect(() => {
-    if (reviewEnded === null) return;
-    settleReview(reviewEnded);
-    setReviewEnded(null);
-  }, [reviewEnded]);
-  // An unmounted editor will never finish the review: don't leave the shell
-  // (or a quit sweep) waiting on it.
-  useEffect(() => () => settleReview(false), []);
 
   // Crash recovery (#394): while this tab holds unsaved work, keep a packed
   // label of it, and any unsaved master, a moment after each change; drop it
@@ -733,300 +650,6 @@ export const DocumentEditor = memo(function DocumentEditor({
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the snapshot reads this render's doc/assets
   }, [hasUnsaved, templateMoved, doc, texture, mask, customImages, recoveryKey, filePath]);
-
-  /** The template assets a Save Master captures: the loaded texture/mask
-   *  (the art being authored IS the template art) plus the bytes of every
-   *  image asset the master names — its layers and every variant entry,
-   *  including a variant's `{ asset }` patch on an existing layer
-   *  (masterAssetIds), and the imported fonts it names (masterFontIds).
-   *  Label-only values stay label deltas. `m` is the
-   *  master being WRITTEN (promotions applied), so a promoted image value's
-   *  bytes ride along instead of leaving the file naming an asset it lacks.
-   *  `missing` counts ids the store has no bytes for (a label whose zip lacked
-   *  them); saveMaster notes those, since no save can carry them. */
-  function masterAssetBundle(m: Master): { assets: MasterAssets; missing: number } {
-    const ids = [...masterAssetIds(m)];
-    return {
-      assets: {
-        texture: slotAsset(texture), mask: slotAsset(mask), customImages: imageBundle(customImages, ids),
-        fonts: importedFontBundle(masterFontIds(m)),
-      },
-      missing: ids.filter((id) => !customImages[id]).length,
-    };
-  }
-
-  /** Start a master write. Only the save the close prompt is waiting on
-   *  (reviewDone) reports back: a plain Save Master still writing when a
-   *  later close prompt's Save starts must not settle that newer one. A
-   *  throw before saveMaster's own try still ends it (unsaved), then
-   *  rejects as before. */
-  function writeMaster(as: boolean, promote: readonly MasterChange[] = []) {
-    const waiting = reviewDone.current;
-    const report = (saved: boolean) => {
-      if (waiting && waiting === reviewDone.current) setReviewEnded(saved);
-    };
-    void saveMasterInTurn(as, promote).then(report, (err: unknown) => { report(false); throw err; });
-  }
-
-  /** File → Save Master… / Save Master As…, the picker's button and the
-   *  close prompt's Save. The review (MasterSaveReview) opens only when the
-   *  label has an override or value to promote — the one decision a save
-   *  asks for; otherwise the write starts at once and its Saved toast says
-   *  how many changes went in. */
-  function requestMasterSave(as: boolean) {
-    const promotable = masterChanges(pristineMaster.current, master, label, version ?? undefined)
-      .some((c) => c.kind === "promote");
-    if (promotable) setPendingSave({ as });
-    else writeMaster(as);
-  }
-
-  /** The write behind File → Save Master… / Save Master As… (see
-   *  requestMasterSave). `promote` is the review's ticked rows: the label
-   *  overrides and values to fold into the template.
-   *
-   *  Save As also FORKS — a fresh master id, the document rebound onto it, and
-   *  the file written. That is what "Duplicate as new master…" used to do
-   *  except for the writing, so there is one verb for it now, not two.
-   *
-   *  packMaster goes through the same three-way platform save path as
-   *  saveProject, then registers the file in the library index and moves the
-   *  master-dirty baseline. Called through saveMasterInTurn, so writes can't
-   *  finish out of order. */
-  async function saveMaster(as = false, promote: readonly MasterChange[] = []): Promise<boolean> {
-    // Another tab's Save Master may have moved the file: nothing pushes that
-    // into this tab's copy, so writing it blind would erase those edits (#682).
-    const boundPath = as ? null : saveTargetFor(masterFilePath.current, master.id);
-    if (boundPath) {
-      const choice = await confirmOverwrite(boundPath, masterBaseline.at());
-      if (choice === "cancel") return false;
-      as = choice === "save-as";
-    }
-    // A promotion re-validates through parseMaster; surface a rejection as an
-    // error toast like the write failures below instead of an unhandled
-    // rejection from the `void saveMasterInTurn(...)` caller (#92).
-    let promoted: ReturnType<typeof applyPromotions>;
-    try {
-      promoted = applyPromotions(master, label, promote, version ?? undefined, new Set(importedFamilies().keys()));
-    } catch (err) {
-      reportLoadError(t("Could not save master: {{error}}", { error: errMsg(err) }));
-      return false;
-    }
-    /** What goes into the file, for the Saved toast: the master's own
-     *  changes since its last open/save, plus each promotion. */
-    const written = masterChanges(pristineMaster.current, master, label, version ?? undefined)
-      .filter((c) => c.kind !== "promote").length + promote.length;
-    const forked = as
-      ? { ...promoted.master, id: newMasterId() }
-      : promoted.master;
-    const { assets, missing } = masterAssetBundle(forked);
-    const suggested = machineName(forked.name) || "master";
-    /** A fork takes its display name from the file it was saved as — without
-     *  this the library would list two masters called "Starter" and no way to
-     *  tell them apart (there is no master-name field anywhere in the UI).
-     *
-     *  Only a name the user actually TYPED counts: accepting the suggested
-     *  filename must not rename "Starter" to its own slug, and that is also the
-     *  common case, which keeps the original display name. */
-    const titled = (file: string): Master => {
-      const base = masterNameFromFile(file);
-      return as && base && base !== suggested && base !== forked.name
-        ? { ...forked, name: base } : forked;
-    };
-    /** Adopt `m` as the saved master: the document's, the library's, and the
-     *  baseline the next review diffs against. A plain save with nothing
-     *  promoted is a no-op edit and pushes no history entry.
-     *
-     *  A master edited during the write keeps that edit and gets the same
-     *  promotions folded in, so the document still carries what the file
-     *  now holds; a promotion whose layer or variant was deleted during the
-     *  write is skipped (the deletion wins) rather than costing the others.
-     *  A document that moved to another master (Open Master during the
-     *  write) is left alone: baseline, save target and Saved toast. */
-    const commit = async (m: Master, where: string, ours: boolean, bytes?: Uint8Array) => {
-      if (ours) edit((d) => {
-        if (d.master.id !== master.id) return d;
-        let rebased = m;
-        if (d.master !== master) {
-          const target = version === null ? undefined : d.master.variants.find((v) => v.id === version);
-          const surviving = promote.filter((c) =>
-            (version === null || target) && (d.master.layers.some((l) => l.id === c.layerId)
-              || target && Object.hasOwn(target.layers, c.layerId)));
-          rebased = applyPromotions(d.master, label, surviving, version ?? undefined, new Set(importedFamilies().keys())).master;
-        }
-        const liveMaster = as ? { ...rebased, id: m.id, name: m.name } : rebased;
-        // Keep newer label edits, including a newly changed promoted field.
-        // Redundant overrides can be promoted again on the next master save.
-        return { master: liveMaster, label: adoptMaster(d.label === label ? promoted.label : pinPromoted(d.label, promote), liveMaster) };
-      }, false); // the write ends whenever it ends: never fold into a nearby edit (#702)
-      const baseline = pristineMaster.current;
-      await rememberMaster(m, where, bytes);
-      refreshLibrary();
-      // An Open Master during that await set its own baseline: it stays (#696).
-      if (ours && pristineMaster.current === baseline) pristineMaster.current = m;
-      repaintMasterDirty((n) => n + 1);
-    };
-    try {
-      const path = as ? null : saveTargetFor(masterFilePath.current, master.id);
-      const handle = as ? null : saveTargetFor(masterFileHandle.current, master.id);
-      const saved = await saveThrough((name) => packMaster(titled(name), assets), {
-        name: suggested + MASTER_EXT, type: "application/zip", filter: masterFilter(), types: masterTypes(),
-        target: path ? { path } : handle ? { handle } : null,
-      }, saveBytes);
-      if (!saved) return false;
-      const ours = docRef.current.master.id === master.id;
-      if (ours && saved.target && "path" in saved.target) bindMasterPath(forked.id, saved.target.path);
-      else if (ours && saved.target && "handle" in saved.target) masterFileHandle.current = { id: forked.id, target: saved.target.handle };
-      await commit(titled(saved.name), saved.name, ours, saved.bytes);
-      if (ours) {
-        notify.success(t("Saved {{file}}", { file: baseName(saved.name) }),
-          written ? { description: t("{{count}} changes", { count: written }) } : undefined);
-        // Its own toast: the master saved, but an image in it can't be reopened.
-        if (missing) notify.warning(t("{{count}} image in {{file}} has no file to save", { count: missing, file: baseName(saved.name) }),
-          { id: toastId("image-warning"), description: t("It will be blank when you reopen this master.", { count: missing }) });
-      }
-      return true;
-    } catch (err) {
-      reportLoadError(t("Could not save master: {{error}}", { error: errMsg(err) }));
-      return false;
-    }
-  }
-
-  const saveMasterInTurn = useSaveTurns(saveMaster);
-
-  /** Parse a candidate .master file (ZIP or legacy JSON; a v1 file is
-   *  refused), reporting a clear error and leaving the document untouched
-   *  on a bad file. */
-  function tryParseMaster(bytes: Uint8Array): { master: Master; assets: MasterAssets } | null {
-    try {
-      return unpackMaster(bytes);
-    } catch (err) {
-      reportLoadError(t("Could not open master: {{error}}", { error: errMsg(err) }));
-      return null;
-    }
-  }
-
-  /** Re-aim THIS document at `target`: the label routed through rebindLabel
-   *  (non-destructive — whatever doesn't match is benched on `dormant`) and
-   *  the master swapped, in one history step. No confirm: a toast names what
-   *  was set aside and offers Undo, which is ⌘Z while the switch is still the
-   *  latest step. Undo restores the master and label only — art
-   *  adoptMasterAssets put into an EMPTY texture, mask or image slot stays, as
-   *  asset slots sit outside the undo history. `clean` says whether the
-   *  freshly bound master reads as saved (Open Master / the library pick) or
-   *  not (a never-written duplicate, so Save Master stays live). */
-  function commitRebind(target: Master, clean = true) {
-    const { master: from, label: current } = docRef.current;
-    const { label: next, dropped } = rebindLabel(current, from, target);
-    const switched: Doc = { master: target, label: next };
-    markDirty();
-    setDoc(switched, false); // async callers: never fold into a nearby edit (#702)
-    if (clean) { pristineMaster.current = target; repaintMasterDirty((n) => n + 1); }
-    clearSelection();
-    // The texture and mask survive a master switch, and so do their load errors.
-    const notes = benchedNotes(dropped);
-    // One id per editor, so a second switch replaces the first one's toast. A
-    // switch with nothing to report leaves switchedDoc on the earlier one, so
-    // the effect above retires that toast as the document moves on.
-    if (notes.length) {
-      switchedDoc.current = switched;
-      notify.info(t("Switched to “{{name}}”", { name: target.name }), {
-        id: toastId("switched"),
-        description: notes.join(" · "),
-        // Still checked here: a click can land before the effect has dismissed it.
-        action: { label: t("Undo"), onClick: () => { if (docRef.current === switched) mutating(undo)(); } },
-      });
-    }
-  }
-
-  /** Parsed bytes from any Open Master source (native path, FS-Access
-   *  handle, hidden input): remembered in the library and switched to at
-   *  once, like a picker pick. */
-  async function openMasterBytes(
-    bytes: Uint8Array, name: string, src: { handle?: FileSystemFileHandle; path?: string },
-  ) {
-    const r = tryParseMaster(bytes);
-    if (!r) return;
-    await registerImportedFonts(r.assets.fonts); // before the switch renders with them
-    await rememberMaster(r.master, name, bytes);
-    refreshLibrary();
-    commitRebind(r.master);
-    // Bind Save Master only once the doc is on this master (#81).
-    const id = r.master.id;
-    masterFileHandle.current = src.handle ? { id, target: src.handle } : null;
-    bindMasterPath(id, src.path);
-    await adoptMasterAssets(r.assets);
-  }
-
-  /** MasterPicker's library pick. The bytes are
-   *  already in the master cache (the picker resolved them from disk or the
-   *  cache), so only the index / last-applied record needs touching. */
-  async function pickLibraryMaster(target: Master, assets: MasterAssets) {
-    await registerImportedFonts(assets.fonts); // before the switch renders with them
-    const path = masterIndex()[target.id]?.path ?? "";
-    await rememberMaster(target, path);
-    refreshLibrary();
-    masterFileHandle.current = null;
-    bindMasterPath(target.id, isTauri() ? path : null);
-    commitRebind(target);
-    await adoptMasterAssets(assets);
-  }
-
-  /** MasterPicker's library listing: the shipped master plus every master
-   *  the index remembers, id → name, file path and lastSeen (resolved
-   *  lazily on pick).
-   *  `inLibrary` is an index row, which is what Remove can drop. Re-read
-   *  only on a libraryTick bump or when this tab comes to the front — see
-   *  refreshLibrary. */
-  const library = useMemo(() => {
-    const idx = masterIndex();
-    const entries: Record<string, LibraryEntry> = {
-      // Always listed; the loop below replaces it when the index has a row.
-      [SHIPPED_MASTER_ID]: { name: starterMaster().name, builtIn: true },
-    };
-    for (const [id, e] of Object.entries(idx)) entries[id] = { ...entries[id], ...e, inLibrary: true };
-    return entries;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the inputs live in localStorage; libraryTick and active say when to re-read
-  }, [libraryTick, active]);
-  useEffect(() => {
-    window.addEventListener("storage", refreshLibrary);
-    return () => window.removeEventListener("storage", refreshLibrary);
-  }, []);
-
-  /** MasterPicker's resolve. A lookup can retire an index row whose file now
-   *  holds another master, or whose file is gone with no remembered copy
-   *  (#428), so the menu re-reads the library afterwards. */
-  async function resolveLibraryMaster(id: string) {
-    const r = await resolveMasterById(id);
-    refreshLibrary();
-    return r;
-  }
-
-  /** Drop a remembered master from the library. The open document and the
-   *  file on disk stay as they are. Returns the picker's Undo, which puts the
-   *  library row back and re-lists it. */
-  async function forgetLibraryMaster(id: string) {
-    const undo = await removeFromLibrary(id);
-    refreshLibrary();
-    return async () => { await undo(); refreshLibrary(); };
-  }
-
-  /** File → Open Master…: native dialog on desktop (a real path, so the
-   *  next launch can re-read the file), FS-Access picker in the browser,
-   *  hidden-input fallback elsewhere. */
-  async function openMasterPicker() {
-    try {
-      const target = await openThrough({ filter: masterFilter(), types: masterTypes() });
-      if (target === undefined) { masterInput.current?.click(); return; }
-      if (target === null) return;
-      if ("path" in target) await openMasterBytes(await readNativeFile(target.path), target.path, target);
-      else {
-        const file = await target.handle.getFile();
-        await openMasterBytes(await readArchiveFile(file), file.name, target);
-      }
-    } catch (err) {
-      if (!isAbort(err)) reportLoadError(t("Could not open master: {{error}}", { error: errMsg(err) }));
-    }
-  }
 
   /** A new untitled tab starts on the hardcoded fixture (useHistory is sync)
    *  and then swaps in the last master this operator applied — layers and
@@ -1387,9 +1010,6 @@ export const DocumentEditor = memo(function DocumentEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phone, drawBoxes, selected, inspectorHidden, previewLayers, render.bleedIn]);
   const inspectorPage = useStableCallback(() => previewRef.current?.getPageElement() ?? null);
-  /** File → Save Master… and the picker's button: the review writes into the
-   *  version the picker names, and both say which. */
-  const saveLabel = version === null ? t("Save Master…") : t("Save Variant…");
   const commands: Command[] = [
     { id: "tab-new", label: t("New Tab"), key: "n", mods: "⌘", run: onNewTab },
     { id: "tab-close", label: t("Close Tab"), key: "w", mods: "⌘", run: onCloseTab },
