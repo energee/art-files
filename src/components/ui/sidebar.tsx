@@ -161,7 +161,7 @@ function Sidebar({ overlay = false, className, children, ...props }: React.Compo
         className="relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear in-data-resizing:transition-none group-data-[collapsible=offcanvas]:w-0" />}
       {/* Its mousedown is held off so a tap leaves focus where it was:
           closing then hands focus inside the panel to the Layers toggle
-          (App's closeLayers) instead of it falling to the page. */}
+          (useEditorPanels.ts) instead of it falling to the page. */}
       {overlay && open && <div data-slot="sidebar-backdrop" aria-hidden="true"
         className="fixed inset-0 z-40 bg-black/30" onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen(false)} />}
       <div data-slot="sidebar-container" data-side="left" inert={state === "collapsed"}

@@ -125,8 +125,8 @@ export function LayerInspector(props: {
   content?: ReactNode;
   /** The type icon opens text or a number on the sheet. False if it isn't visible. */
   onEditText?: () => boolean;
-  /** Why the label's value for this layer is invalid (App's errors), shown
-   *  beside the type icon while the field it would show is on the label. */
+  /** Why the label's value for this layer is invalid (useLayerSelection's
+   *  errors), shown beside the type icon while the field it would show is on the label. */
   error?: string;
   pastDie?: boolean;
   /** The master's typeface, display only. */

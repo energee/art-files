@@ -733,9 +733,9 @@ it("leaves nothing inert on a desktop with Layers open", async () => {
   expect(document.querySelectorAll("[inert]")).toHaveLength(0);
 });
 
-// Every way of closing Layers runs App's closeLayers, so focus inside the
-// panel moves to the Layers toggle instead of falling to the page as the
-// panel goes inert.
+// These ways of closing Layers run useEditorPanels' closeLayers, so focus
+// inside the panel moves to the Layers toggle instead of falling to the page
+// as the panel goes inert.
 const cmdB = () => act(async () => {
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", metaKey: true, bubbles: true, cancelable: true }));
 });

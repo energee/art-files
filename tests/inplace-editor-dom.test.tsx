@@ -36,7 +36,7 @@ const H = (W * PAGE.h) / PAGE.w;
 const rect = { x: 0, y: 0, left: 0, top: 0, right: W, bottom: H, width: W, height: H, toJSON: () => ({}) } as DOMRect;
 
 /** Mount the preview and double-click the centre of one text layer's box.
- *  `editLayerOf` stands in for App's shownLayer (what the label holds). */
+ *  `editLayerOf` stands in for useLayerSelection's shownLayer (what the label holds). */
 function openEditor(id: string, opts: {
   layers?: Layer[]; editLayerOf?: (l: Layer) => Layer;
   drawAssets?: CanvasRenderSource["drawAssets"];

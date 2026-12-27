@@ -11,7 +11,7 @@ export type LayerPatch = DeepPartial<Layer>;
 export type Entry = DeepPartial<Layer>;
 
 /** The document the editor holds: a master and the label being filled on it.
- *  Mirrors App's own `Doc`; declared here so the routing is pure. */
+ *  One history entry holds both, so a master edit and a value edit undo alike. */
 export interface Doc { master: Master; label: LabelFile }
 
 export function variantOf(master: Master, id: string): Variant {

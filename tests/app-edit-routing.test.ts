@@ -3,8 +3,8 @@
 // an override and the master stays identical to the template; content lands in
 // label.values for ANY layer, with no `fillable` gate. The routing is a pure
 // model function (edit.ts's patchLayers / setContentIn) so it can be tested
-// without mounting App — App's `patch` / `patchMany` / `setContent` are thin
-// wrappers over it.
+// without mounting App — useDocumentEdits' `patch` / `patchMany` / `setContent`
+// are thin wrappers over it.
 import { describe, expect, it, vi } from "vitest";
 import {
   adoptMaster, addVariant, applyPromotions, pinPromoted, removeLayerIn, checkLabelBindings, clearLabelOverride, overrideBadges, patchLayers, setContentIn, setLabelOverride,
@@ -113,7 +113,7 @@ describe("property patches route to the label", () => {
     expect(d.master).toEqual(lolevMaster());
   });
 
-  // The working version is the LAST enabled variant (App reads it off the
+  // The working version is the LAST enabled variant (read off the
   // label), so appending here silently retargeted the master Select and the
   // next save's promotions at a variant the user only switched a layer on in.
   it("enables that variant BENEATH the working version, leaving the target put", () => {
@@ -134,8 +134,8 @@ describe("property patches route to the label", () => {
   // Issue #93: the label path wrote `enabled: false` with no binding check, so
   // switching off a layer another one is bound to (Collab's lead-in hangs
   // below Description) left placeLayers throwing on preview and export. The
-  // master path refuses this in parseMaster; App's `edit` now runs
-  // checkLabelBindings over every result, whichever label path made it.
+  // master path refuses this in parseMaster; useDocumentEdits' `edit`
+  // now runs checkLabelBindings over every result, whichever label path made it.
   const collabDoc = (): Doc => ({ ...doc(), label: { ...newLabel(lolevMaster()), enabledVariants: ["collab"] } });
   const disable = (...ids: string[]): [string, DeepPartial<Layer>][] => ids.map((id) => [id, { enabled: false }]);
   const CHAIN = ["description", "collabLead", "collabLeft"];

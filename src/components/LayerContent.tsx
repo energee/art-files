@@ -18,7 +18,7 @@ export function LayerContent({
   layer, rows, errors, texture, mask, customImages, onTexture, onMask, onLayerImage,
   clearTexture, clearMask, setContent, tabToLayer,
 }: {
-  /** The layer as its field shows it (App.tsx's shownLayer). */
+  /** The layer as its field shows it (useLayerSelection.ts's shownLayer). */
   layer: Layer;
   rows: LayerRow[];
   /** Why a layer's value is invalid, by layer id. */
@@ -37,7 +37,7 @@ export function LayerContent({
   tabToLayer: (from: string) => boolean;
 }) {
   const { t } = useTranslation();
-  // App.tsx's focusContentField finds the field by this id.
+  // useLayerSelection.ts's focusContentField finds the field by this id.
   const id = `${layer.id}-content`;
   if (layer.kind === "text") {
     return (

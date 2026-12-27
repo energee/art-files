@@ -102,8 +102,9 @@ export const PreviewCompare = forwardRef<
      *  all computed from, so they cannot disagree. A QR's value trails the
      *  typing (useSettledQr). */
     layers: Layer[];
-    /** Maps a resolved layer to the one the in-place editor opens on (App:
-     *  its stored value, if the resolver rejected it — see shownLayer). */
+    /** Maps a resolved layer to the one the in-place editor opens on (its
+     *  stored value, if the resolver rejected it — useLayerSelection.ts's
+     *  shownLayer). */
     editLayerOf: (layer: Layer) => Layer;
     /** Which layers the list (or previous clicks here) have selected — one
      *  outline is drawn per id. */
@@ -165,7 +166,7 @@ export const PreviewCompare = forwardRef<
     /** Repaint trigger only: the paint effect reads geometry from the live
      *  PAGE, which App's render already updated via setLayoutBleed. */
     bleedIn: number;
-    /** A failed frame, for App's error strip; "" on the next good frame. */
+    /** A failed frame, for the error toast; "" on the next good frame. */
     onRenderError?: (message: string) => void;
     /** The app's length unit (rulers.ts), which the drag/resize readout speaks. */
     unit: LengthUnit;
@@ -261,13 +262,13 @@ export const PreviewCompare = forwardRef<
         };
         onRenderError?.("");
       } catch (err) {
-        // Routed to App's error strip; the canvases keep whatever frame
+        // Routed to the error toast (useLabelProblems.ts); the canvases keep whatever frame
         // last painted successfully.
         onRenderError?.(errMsg(err));
       }
     });
     return () => cancelAnimationFrame(raf);
-    // onRenderError is a useState setter in App — identity-stable.
+    // onRenderError is a useState setter (useLabelProblems.ts) — identity-stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canvasRender, plan, rasterScale, bleedIn, maskShown, layers, painted]);
 

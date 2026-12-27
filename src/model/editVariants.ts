@@ -20,8 +20,8 @@ export function toggleVariant(label: LabelFile, id: string): LabelFile {
   return { ...label, enabledVariants };
 }
 
-/** Enables `id` WITHOUT making it the working version. App reads the working
- *  version off the END of `enabledVariants`, so appending here would silently
+/** Enables `id` WITHOUT making it the working version. useDocumentEdits reads the
+ *  working version off the END of `enabledVariants`, so appending here would silently
  *  retarget the master Select — and the next Save Master's promotions — at a
  *  variant the user only meant to switch a layer on inside. One from the end
  *  keeps the chosen version while still winning over everything below it.

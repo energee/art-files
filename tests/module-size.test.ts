@@ -11,7 +11,7 @@ const MAX_LINES = 750;
 /** App.tsx's line count, rounded up to the next 50. Each part that moves out
  *  lowers it; nothing raises it. Two earlier splits left App.tsx at 2,366 and
  *  2,606 lines, and with no limit here it grew back to 3,268. */
-const APP_MAX_LINES = 2650;
+const APP_MAX_LINES = 2300;
 const SPLIT = [
   "src/model/edit.ts",
   "src/model/editRecords.ts",
@@ -32,6 +32,12 @@ const SPLIT = [
   "src/useLabelArt.ts",
   "src/components/LayerContent.tsx",
   "src/useLayerGestures.ts",
+  "src/useEditorPanels.ts",
+  "src/components/SettingsPage.tsx",
+  "src/useEditorToasts.ts",
+  "src/useDocumentEdits.ts",
+  "src/useLayerSelection.ts",
+  "src/useLabelProblems.ts",
 ];
 
 const lineCount = (file: string) =>

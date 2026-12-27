@@ -1,7 +1,7 @@
 // src/model/edit.ts — the pure editing operations on the v3 model (spec:
 // docs/superpowers/specs/2026-09-04-master-as-layers-design.md, "UI" and
 // "Removed"). Every function returns a new object and never mutates its
-// input, so App can keep undo snapshots by reference.
+// input, so useDocumentEdits can keep undo snapshots by reference.
 //
 // The one routing rule: WHERE AN EDIT LANDS FOLLOWS THE LAYER. A layer a
 // variant's diff ADDS (an id master.layers lacks) is edited in that diff; a

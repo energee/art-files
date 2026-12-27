@@ -987,8 +987,8 @@ describe("LayerInspector fill vocabulary", () => {
   });
 
   // Emptying the box to retype must not push a blank at the model: parseMaster
-  // refuses a choice with no value, App catches the throw into the menu-bar
-  // alert, and the field sprang back with a red banner that stayed up.
+  // refuses a choice with no value, `edit` turns the throw into an error toast,
+  // and the field sprang back with a message that stayed up.
   it("lets a value box go empty while retyping without emitting a blank", () => {
     const { onChange } = render(text({ choices: STYLES }));
     const box = $("#name-choice-0-value") as HTMLInputElement;
@@ -1003,7 +1003,7 @@ describe("LayerInspector fill vocabulary", () => {
   });
 
   // An appended choice must arrive VALID: parseMaster rejects a blank value
-  // ("has a choice with no value") and App discards the whole edit, so an
+  // ("has a choice with no value") and `edit` drops the whole change, so an
   // empty new row would never reach the screen to be typed into.
   it("appends a usable choice, and drops the title when it is blanked", () => {
     const { onChange } = render(text({ choices: STYLES }));

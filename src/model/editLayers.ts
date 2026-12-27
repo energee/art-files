@@ -347,8 +347,8 @@ export function reparse(next: Master, before: Master, importedFonts?: ReadonlySe
 
 /** setLayer plus the inspector's clear rule: an own-property `undefined` in
  *  `patch` DELETES that key from the layer's record instead of being skipped
- *  (LayerInspector emits `{ width: undefined }`, `{ h: undefined }`). The one
- *  write path App uses for every inspector / list / drag patch.
+ *  (LayerInspector emits `{ width: undefined }`, `{ h: undefined }`). patchLayers
+ *  (editLabel.ts) sends only a patch's fill contract through it.
  *  `importedFonts`: the imported font ids the tab carries (see reparse). */
 export function patchLayer(master: Master, id: string, patch: LayerPatch, importedFonts?: ReadonlySet<string>): Master {
   const p = patch as Record<string, unknown>;

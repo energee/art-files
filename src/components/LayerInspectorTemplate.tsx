@@ -33,8 +33,8 @@ export const Vocabulary = memo(function Vocabulary(props: Ctx & { layer: Layer }
    *  absent and [] stay one state (parseMaster normalises the same way). */
   const put = (next: Choice[]) => set({ choices: next.length ? next : undefined });
   /** A new row must arrive with a VALID value. parseMaster rejects a blank one
-   *  ("has a choice with no value") and App drops the whole failed edit, so an
-   *  empty row would never survive the round trip to be typed into. Numbered
+   *  ("has a choice with no value") and useDocumentEdits drops the whole failed
+   *  edit, so an empty row would never survive the round trip to be typed into. Numbered
    *  on collision, like addVariant's ids, so two clicks give two rows. */
   const fresh = (): string => {
     let value = t("New choice");

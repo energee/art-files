@@ -1,8 +1,8 @@
 // settings.ts — per-operator settings that outlive a session on this machine:
 // the Document Settings render knobs (die-cut corner radius, foil-edge
 // softness, export DPI, bleed) and the saved color swatches. Both persist in
-// localStorage, like the view toggles (App.tsx) and the master index
-// (masters.ts): they describe this operator's press and habits rather than any
+// localStorage, like the view toggles (useViewPrefs.ts) and the master
+// index (masters.ts): they describe this operator's press and habits rather than any
 // one label, so none of it enters a .label file or the config history. The
 // reusable style/barcode library that used to sit beside them is gone — a
 // master is the saved style, and a barcode value is filled on its layer.
