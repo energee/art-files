@@ -205,8 +205,7 @@ describe("master library index", () => {
   // Task 4's save/open round trip: a saved-then-reparsed master registers
   // under its own id, exactly as a freshly authored one would. This passes
   // unchanged because rememberMaster itself didn't change — the real work of
-  // Task 4 is App.tsx's save/open wiring, which has no automated harness
-  // (see task-4-report.md).
+  // Task 4 is the editor's save/open wiring, tested in save-races-dom.test.tsx.
   it("a saved master registers in the library index under its own id", () => {
     const m = parseMasterJson(JSON.parse(serializeMaster(starterMaster())));
     rememberMaster(m, "/tmp/starter.master");

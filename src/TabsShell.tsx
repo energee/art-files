@@ -359,7 +359,7 @@ export default function TabsShell() {
    *  browser (yields a writable handle, so Save rewrites the picked file),
    *  hidden-input fallback elsewhere. A browser pick of a file a tab already
    *  holds focuses that tab. The editor runs the actual open (see
-   *  fileToOpen in App.tsx). */
+   *  fileToOpen in useOpenLabel.ts). */
   async function openProjectPicker() {
     try {
       const target = await openThrough({ filter: labelFilter(), types: labelTypes() });

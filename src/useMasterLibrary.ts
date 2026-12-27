@@ -197,3 +197,4 @@ export function useMasterLibrary({ active, edits, clearSelection, adoptMasterAss
     tryParseMaster, openMasterPicker, openMasterBytes, masterInput,
   };
 }
+export type MasterLibrary = ReturnType<typeof useMasterLibrary>;

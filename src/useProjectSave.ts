@@ -13,8 +13,8 @@ import { baseName, errMsg } from "@/lib/utils";
 import { t } from "@/i18n";
 
 type ProjectSaveInputs = {
-  /** This document as .label bytes (App.tsx packProject), for the file at
-   *  `labelPath` — the native path on desktop, a bare file name in a browser
+  /** This document as .label bytes (useLabelPersistence.ts's packProject), for
+   *  the file at `labelPath` — the native path on desktop, a bare file name in a browser
    *  — so the master hint can be written relative to it (#428). Called with
    *  the bound path (or nothing) before any dialog, to fail an oversized
    *  label early; those bytes are written only when that is the target. */
@@ -24,7 +24,7 @@ type ProjectSaveInputs = {
   /** Marks the document saved; returns whether it was unchanged during the
    *  write — the close-tab caller must not close over edits made meanwhile. */
   onSaved: (pathChanged: boolean) => boolean;
-  /** Reports a failed save (App.tsx passes notify.error). */
+  /** Reports a failed save (useLabelPersistence.ts's reportSaveError). */
   onError: (error: string) => void;
 };
 
