@@ -172,8 +172,8 @@ it("marks a held arrow's repeats and leaves modifier arrows to the app", () => {
 });
 
 // Rulers does not deselect itself: a click on ruler chrome is meant to reach
-// the pane, whose pasteboard handler treats it as a miss (App.tsx's
-// missedEverything). So these assert on what ESCAPES the overlay — `escaped`
+// the pane, whose pasteboard handler treats it as a miss (PreviewPane.tsx's
+// onClick). So these assert on what ESCAPES the overlay — `escaped`
 // counts clicks arriving at the container, standing in for that handler.
 describe("Rulers background click — what reaches the pasteboard", () => {
   /** The strip that drags out a horizontal guide, with pointer capture

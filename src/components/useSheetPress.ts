@@ -360,7 +360,7 @@ export function useSheetPress({
     // Keep cameraGesture through the trailing click; the next down resets it.
   }
 
-  // Held in a ref so cancelLayerGesture keeps one identity: App passes a new
+  // Held in a ref so cancelLayerGesture keeps one identity: PreviewPane passes a new
   // onDragCancel every render, and PreviewCompare's no-source effect must not
   // re-run (and render again) on each of them.
   const onDragCancelRef = useRef(onDragCancel);
@@ -383,8 +383,8 @@ export function useSheetPress({
   // Escape mid-drag cancels it, the same path a starting pinch takes
   // (cancelLayerGesture). Capture phase + preventDefault marks the Escape as
   // spent before the inspector Sheet's document listener sees it, so
-  // cancelling a drag doesn't also close the inspector and deselect (App's
-  // Sheet onOpenChange, #117).
+  // cancelling a drag doesn't also close the inspector and deselect (InspectorSheet's
+  // onOpenChange, #117).
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.code === "Space" && !(e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]"))) {

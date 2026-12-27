@@ -2155,3 +2155,11 @@ no status, no attempts, no delta.
 - delta: App.tsx 3,268 → 2,607 lines with no behavior change. The status bar is components/StatusBar.tsx, the texture, mask and image store useLabelArt.ts, the inspector's content fields components/LayerContent.tsx, and dragging, resizing, snapping and nudging useLayerGestures.ts. module-size.test.ts now holds App.tsx to a limit of its own, which each part lowers.
 - evidence: On refactor/layer-gestures, all 261 test files, tsc, ESLint, knip, the production build and the release check against origin/main passed. A scripted browser session of 281 steps (page, pictures, files, blob URLs, render counts) played the same on that build and on origin/main's. Not run in the desktop app.
 - release: binary-impacting (app source moved, no visible change); queued under Unreleased → Changed, no version bump.
+
+## 2026-12-26 App.tsx split, parts 5 to 10
+- finding: [user request] src/App.tsx — still 2,607 lines after parts 1 to 4; the owner asked for significantly fewer.
+- status: in-progress; six stacked branches on refactor/layer-gestures, refactor/document-edits → refactor/preview-view → refactor/master-files → refactor/open-label → refactor/editor-commands → refactor/editor-layout
+- attempts: 1/3
+- delta: App.tsx 2,607 → 295 lines with no behavior change. It now calls one hook per concern (src/use*.ts: the document, selection, panels, preview, fonts, layer edits, masters, opening and saving, commands, keys) and four components that each draw one area of the window (EditorSidebar, EditorHeader, PreviewPane, InspectorSheet). module-size.test.ts holds App.tsx to 350 lines and every new file to the common limit.
+- evidence: On refactor/editor-layout, all 261 test files, tsc, ESLint, knip, the production build and the release check against origin/main passed; the first five branches passed all tests, tsc and ESLint too. A scripted browser session of 281 steps (page, pictures, files, blob URLs) played the same on that build and on main's from before the split. Not run in the desktop app.
+- release: binary-impacting (app source moved, no visible change); queued under Unreleased → Changed, no version bump.

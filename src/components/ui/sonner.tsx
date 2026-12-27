@@ -32,7 +32,7 @@ import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { usePhoneLayout } from "@/usePhoneLayout";
 
-// The phone header (DocumentEditor's <header> in src/App.tsx) is 57px tall on
+// The phone header (EditorHeader.tsx's <header>) is 57px tall on
 // a touch screen (44px buttons), measured; nothing computes it, so a change to
 // that header's height or padding must update this figure too. A toast's
 // close button sits 6px above its top edge and its touch reach 13px more

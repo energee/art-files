@@ -177,9 +177,9 @@ export function GuidePicker({ picker, manual, unit, geometry }: {
         if (!event.relatedTarget?.closest("[data-picker-hit], [data-slot=guide-edge-picker]")) preview(null);
       }}
       onKeyDown={(event) => {
-        // Escape belongs to App, which also restores the inspector's focus,
-        // and so do the ⌘/Ctrl/Alt shortcuts (Undo, Save, the panels). Only
-        // bare keys, which would act on the canvas underneath, stop here.
+        // Escape belongs to useGuideAnchors.ts, which also restores the focus,
+        // and the ⌘/Ctrl/Alt shortcuts (Undo, Save, the panels) to the editor.
+        // Only bare keys, which would act on the canvas underneath, stop here.
         if (event.key === "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
         event.stopPropagation();
         if (event.key !== "Tab") return;

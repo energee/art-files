@@ -66,7 +66,7 @@ it("shapes the text when it or its size changes, not on a wheel tick or a drag",
   const root = createRoot(container);
   const style = { fill: "#000000", layer: "white" } as const;
   const layer: TextLayer = { id: "t", name: "Text", kind: "text", enabled: true, x: 0, y: 0, anchor: "left", size: 10, align: "left", style, lines: [{ text: "Hx", ...style }] };
-  // Fresh closures and Sets on every call, the way App renders the inspector.
+  // Fresh closures and Sets on every call, the way the editor renders the inspector.
   const render = async (value: TextLayer) => {
     await act(async () => {
       root.render(createElement(LayerInspector, {

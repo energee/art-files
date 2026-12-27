@@ -1,10 +1,10 @@
 // zoom-pan-render-dom.test.tsx — a zoom or pan gesture moves the preview
-// without re-rendering the editor (#714): the mounted DocumentEditor counts
-// its renders through a PreviewCompare stand-in while the gesture writes the
+// without re-rendering the editor (#714): a Profiler counts the renders of the
+// mounted DocumentEditor and all it draws while the gesture writes the
 // transform and the zoom readout straight to the DOM, then publishes the zoom
 // to React once it settles. Counts, never timings.
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, Profiler } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { PREVIEW_OVERSAMPLE } from "../src/layout";
@@ -19,7 +19,7 @@ const probe = vi.hoisted(() => ({
 }));
 vi.mock("../src/components/PreviewCompare", () => ({
   SNAP_PT: 6,
-  PreviewCompare: (props: PreviewProps) => { probe.renders++; probe.preview = props; return null; },
+  PreviewCompare: (props: PreviewProps) => { probe.preview = props; return null; },
 }));
 vi.mock("../src/components/CanView", () => ({ CanView: () => null }));
 vi.mock("../src/components/Rulers", () => ({
@@ -45,12 +45,12 @@ async function mountEditor() {
   document.body.appendChild(container);
   const root = createRoot(container);
   await act(async () => {
-    root.render(createElement(DocumentEditor, {
+    root.render(createElement(Profiler, { id: "editor", onRender: () => { probe.renders++; } }, createElement(DocumentEditor, {
       active: true, fileToOpen: null, onOpenSettled: vi.fn(), onMeta: vi.fn(),
       saveSlot: { current: null }, render: { ...DEFAULT_RENDER }, onRenderChange: vi.fn(),
       onOpenProject: vi.fn(), onNewTab: vi.fn(), onCloseTab: vi.fn(),
       onCheckForUpdates: vi.fn(), tabStripHost: vi.fn(),
-    }));
+    })));
   });
   unmount = async () => { await act(async () => { root.unmount(); }); container.remove(); };
   const pane = container.querySelector("[data-export-status]")!.parentElement!;

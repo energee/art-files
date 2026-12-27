@@ -156,7 +156,7 @@ it.each(["logo", "qr"])("a double-tap or a double-click on the non-text %s layer
 });
 
 it("a hidden layer opens nothing", () => {
-  mount({ layers: ALL.filter((l) => l.id !== "name") }); // App passes only the layers that draw
+  mount({ layers: ALL.filter((l) => l.id !== "name") }); // the editor passes only the layers that draw
   tapAt("name", 1000); tapAt("name", 1200);
   doubleClickAt("name");
   expect(sessions()).not.toContain("name");

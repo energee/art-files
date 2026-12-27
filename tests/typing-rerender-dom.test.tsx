@@ -1,8 +1,8 @@
 // typing-rerender-dom.test.tsx — typing in the inspector re-renders the
 // inspector and the canvas, not the Layers list, the rulers or the menubar
 // (#605). Each panel is the real memoized component, re-wrapped with its own
-// comparator around a render counter, so the count drops only when App hands
-// it stable props and the comparator lets the keystroke through. A canvas drag
+// comparator around a render counter, so the count drops only when it gets
+// stable props and the comparator lets the keystroke through. A canvas drag
 // and a scrub of X ask the same of the Layers list (#716).
 // @vitest-environment happy-dom
 import { act, createElement, type ComponentType, type MemoExoticComponent } from "react";

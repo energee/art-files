@@ -2,16 +2,16 @@
 // stay under the 750-line budget the production-readiness audit set, so a
 // split cannot quietly grow back into one file. Each split module is listed
 // with the siblings that now hold its code; add a module and its parts here
-// when its own split lands. App.tsx is still being split, so it has a budget
-// of its own.
+// when its own split lands. App.tsx only connects its parts, so its own
+// budget is far smaller.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const MAX_LINES = 750;
-/** App.tsx's line count, rounded up to the next 50. Each part that moves out
- *  lowers it; nothing raises it. Two earlier splits left App.tsx at 2,366 and
- *  2,606 lines, and with no limit here it grew back to 3,268. */
-const APP_MAX_LINES = 800;
+/** App.tsx calls the editor's parts and draws the frame around them: room for
+ *  a new part's calls, not for its logic. Two earlier splits left App.tsx at
+ *  2,366 and 2,606 lines, and with no limit here it grew back to 3,268. */
+const APP_MAX_LINES = 350;
 const SPLIT = [
   "src/model/edit.ts",
   "src/model/editRecords.ts",
@@ -51,6 +51,10 @@ const SPLIT = [
   "src/components/MasterDialogs.tsx",
   "src/useEditorCommands.ts",
   "src/useEditorKeys.ts",
+  "src/components/EditorSidebar.tsx",
+  "src/components/EditorHeader.tsx",
+  "src/components/PreviewPane.tsx",
+  "src/components/InspectorSheet.tsx",
 ];
 
 const lineCount = (file: string) =>

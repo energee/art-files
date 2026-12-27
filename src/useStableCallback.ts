@@ -1,6 +1,6 @@
 // useStableCallback.ts — a handler whose identity never changes but which
-// always runs the latest render's closure. App hands these to its memoized
-// panels (Layers list, rulers), so a keystroke that only rebuilt a closure
+// always runs the latest render's closure. The editor hands these to its
+// memoized panels (Layers list, rulers), so a keystroke that only rebuilt a closure
 // does not re-render them (#605).
 import { useCallback, useLayoutEffect, useRef } from "react";
 

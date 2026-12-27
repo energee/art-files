@@ -6,7 +6,7 @@
 // swallows its trailing click. Mounted like tests/zoom-pan-render-dom.test.tsx,
 // with a PreviewCompare stand-in that exposes the handle the pane asks.
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, Profiler } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_RENDER } from "../src/settings";
@@ -28,7 +28,7 @@ vi.mock("../src/components/PreviewCompare", async () => {
         showArt() {}, showMask() {}, editText: () => false, getPageElement: () => null,
         layerGestureArmed: () => probe.armed, cancelLayerGesture: () => probe.cancel!(), endTap() {}, resizeFinger: () => null,
       }));
-      probe.renders++; probe.preview = props; return null;
+      probe.preview = props; return null;
     },
   };
 });
@@ -61,12 +61,12 @@ async function mountEditor() {
   document.body.appendChild(container);
   const root = createRoot(container);
   await act(async () => {
-    root.render(createElement(DocumentEditor, {
+    root.render(createElement(Profiler, { id: "editor", onRender: () => { probe.renders++; } }, createElement(DocumentEditor, {
       active: true, fileToOpen: null, onOpenSettled: vi.fn(), onMeta: vi.fn(),
       saveSlot: { current: null }, render: { ...DEFAULT_RENDER }, onRenderChange: vi.fn(),
       onOpenProject: vi.fn(), onNewTab: vi.fn(), onCloseTab: vi.fn(),
       onCheckForUpdates: vi.fn(), tabStripHost: vi.fn(),
-    }));
+    })));
   });
   unmount = async () => { await act(async () => { root.unmount(); }); container.remove(); };
   const pane = container.querySelector<HTMLElement>("[data-export-status]")!.parentElement!;

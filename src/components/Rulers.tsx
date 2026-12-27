@@ -140,8 +140,8 @@ function CursorMarkers({ paneRef, paneLeft, paneTop }: {
   );
 }
 
-/** Memoized, so typing in the inspector skips it (#605); App passes stable
- *  callbacks. A zoom or pan reaches it through `view`, not a render of App. */
+/** Memoized, so typing in the inspector skips it (#605); PreviewPane passes
+ *  stable callbacks. A zoom or pan reaches it through `view`, not a render of App. */
 export const Rulers = memo(function Rulers(props: {
   paneRef: RefObject<HTMLDivElement | null>;
   previewRef: RefObject<PreviewCompareHandle | null>;

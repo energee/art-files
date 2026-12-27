@@ -3,7 +3,7 @@
 // Open Master over hidden values, and the Switched toast that follows it. Export,
 // save and open results are toasts, so the real <Toaster /> is mounted beside
 // the editor (mount) and read from the document. The native menu's errors are
-// toasts too: AppMenu is mocked, and the test calls the callback App gives it.
+// toasts too: AppMenu is mocked, and the test calls the callback the editor gives it.
 // The last section covers which toasts go with the tab, which survive a Save or
 // a master switch, and the error paths of opening and saving (a promotion and a
 // boot restore that fail are simulated by mocks: no user action reaches them).

@@ -119,7 +119,7 @@ it("a menu rebuilt for a newly active tab still runs its commands", async () => 
   const ran: string[] = [];
   const updates = vi.fn();
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  // App mounts AppMenu only for the active tab, so a switch unmounts one
+  // The editor mounts AppMenu only for the active tab, so a switch unmounts one
   // tab's menu and mounts the next in a single commit.
   const show = (tab: string) => act(async () => {
     root.render(createElement(AppMenu, {
