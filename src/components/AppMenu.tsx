@@ -109,7 +109,7 @@ export const APP_MENUS: SubmenuEntry[] = [
   },
   {
     // Remove Layer's ⌫ is display-only, like Undo's: Delete/Backspace go
-    // through App's guarded listener, which stands aside in text fields.
+    // through useEditorKeys' guarded listener, which stands aside in text fields.
     kind: "submenu", id: "layer-menu", text: "Layer", items: [
       { kind: "action", id: "layer-add-text", text: "Add Text Layer" },
       { kind: "action", id: "layer-add-image", text: "Add Image Layer" },
@@ -327,10 +327,11 @@ type NativeAction = MenuItem | CheckMenuItem;
 
 
 /** Native menus must own modified accelerators so macOS can display them.
- *  Bare 1–3/R/G bindings deliberately stay in App's guarded key listener:
+ *  Bare 1–4/R/G bindings deliberately stay in useEditorKeys' guarded listener:
  *  registering those with the OS would fire them while the user is typing.
- *  So do display-only shortcuts other than Undo/Redo (whose run below hands a
- *  focused field its own undo): ⌘B would take Bold from a text field. */
+ *  Display-only shortcuts other than Undo/Redo (whose run below hands a
+ *  focused field its own undo) get no accelerator either: ⌘B would take Bold
+ *  from a text field. */
 export function nativeAccelerator(command: Command): string | undefined {
   if (!command.key && command.id !== "undo" && command.id !== "redo") return undefined;
   const glyphs = shortcutOf(command, true);
@@ -575,7 +576,7 @@ function useNativeMenu(
         const api = await import("@tauri-apps/api/menu");
         const tag = `#${++nativeMenuBuilds}`;
         const run = (id: string) => {
-          // Before the lookup, as in App's key handler; ⌘Z below is the
+          // Before the lookup, as in useEditorKeys; ⌘Z below is the
           // field's own undo, so it leaves the draft alone.
           if (id !== "undo" && id !== "redo" && !dialogOpen()) commitFieldDraft();
           const command = commandsRef.current[id];
@@ -588,7 +589,7 @@ function useNativeMenu(
             setResync((n) => n + 1);
           }
           // Native accelerators fire before the webview's keydown, so they
-          // follow App's key rules: the focused field keeps its own undo
+          // follow useEditorKeys' rules: the focused field keeps its own undo
           // stack, and a modal dialog blocks every command on the tab behind
           // it — ⌘Z (#225) as much as ⌘W, ⌘S or a menu click (#244).
           if ((id === "undo" || id === "redo") && isTypingTarget(document.activeElement)) {

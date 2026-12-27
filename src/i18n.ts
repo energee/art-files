@@ -73,7 +73,7 @@ void i18n.use(initReactI18next).init({
 export const t = i18n.t.bind(i18n);
 
 /** useTranslation's `t` for a component that re-reads fixed labels on every
- *  render (App's command table, #725): plain lookups are remembered, while a
+ *  render (the editor's command table, #725): plain lookups are remembered, while a
  *  call with options still goes to i18next. A language change gives a new `t`
  *  and so a new cache, which is what relabels everything. */
 export function useCachedT(): TFunction {

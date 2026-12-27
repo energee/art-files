@@ -73,7 +73,7 @@ import { openGuide } from "@/guide";
 import { setLanguage } from "@/i18n";
 import { notify } from "@/notify";
 
-/** The export rows App.tsx offers with Settings → Export as (Art + mask) on; with it
+/** The export rows the editor offers with Settings → Export as (Art + mask) on; with it
  *  off it offers the other optional exports (one file each) instead. */
 const PAIRED = new Set(["export-both", "export-both-as", "export-art", "export-mask", "export-psds", "export-psds-as"]);
 const offered = (pairs: boolean) => (entry: { id: string; optional?: true }) =>
@@ -120,7 +120,7 @@ it("re-checks View → Label after choosing it while Label is already the view",
   }
 });
 
-// Mid-split (Compare) App passes every view check false; the native rows
+// Mid-split (Compare) every view check is false; the native rows
 // follow, and One Can / Four-Pack are check rows of their own.
 it("shows Compare as no view checked, and installs the can-count checks", async () => {
   const menu = await mount(() => undefined, {

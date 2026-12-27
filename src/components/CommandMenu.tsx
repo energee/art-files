@@ -19,7 +19,7 @@ const CommandPalette = lazy<ComponentType<CommandPaletteProps>>(() => import("@/
     },
   })));
 
-/** One entry in the app's command table (see App's `commands`). `key` is the
+/** One entry in the app's command table (useEditorCommands.ts). `key` is the
  *  bare key that fires it, `shortcut` the glyphs shown to the user — separate
  *  fields because ⌘Z is displayed here but handled by its own listener. */
 export interface Command {

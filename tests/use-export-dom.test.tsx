@@ -57,7 +57,7 @@ let failBuild = false;
  *  state the build saw. */
 let builds: string[] = [];
 
-/** Stands for App's "Export … As…" pair command, which Export again runs: the
+/** Stands for the "Export … As…" pair command, which Export again runs: the
  *  editor's latest render exporting the pair, asking. */
 const again = vi.fn((format: "pdf" | "psd") => {
   void (format === "pdf" ? api.buildFull({ ask: true }, "pair") : api.exportPsd({ ask: true }, "pair"));
@@ -260,8 +260,8 @@ it("Export again asks even when the art file's path is remembered", async () => 
 }, 30000);
 
 // The warning outlives the render that made it. Export again hands the format to
-// the editor (App runs its own Export … As… command); this stands in for that
-// with the latest render's export, which App's live command table also is.
+// the editor (it runs its own Export … As… command); this stands in for that
+// with the latest render's export, which the live command table also is.
 it("Export again exports the label as it is when clicked, not as the cancelled export saw it", async () => {
   save.next = [
     async () => ({ name: "/out/Lupula.pdf", bytes: new Uint8Array(), target: { path: "/out/Lupula.pdf" } }),
@@ -486,7 +486,7 @@ it("a later save leaves an earlier download's URL alone until its time is up (#6
 
 // Phone layout, Phase 5 (Task 5.3). An export asked for while one builds (a
 // second tap on a slow phone) does nothing; its menu rows are disabled
-// meanwhile (App's exportBusy). Task 5.1 could not catch this in a browser:
+// meanwhile (useEditorCommands' exportBusy). Task 5.1 could not catch this in a browser:
 // the build finished before the menu could reopen.
 it("an export asked for while another is building does nothing, and one file is saved", async () => {
   let release!: (saved: Saved) => void;

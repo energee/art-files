@@ -205,3 +205,4 @@ export function useLayerEdits({ edits, layerSelection, show2d, customImages, sou
     switchVersion, onNewVariant, onRenameVersion, onRemoveVersion,
   };
 }
+export type LayerEdits = ReturnType<typeof useLayerEdits>;

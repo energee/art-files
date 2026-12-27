@@ -70,7 +70,8 @@ export default function TabsShell() {
   const { t } = useTranslation();
   const [state, setState] = useState(() => initialTabs(translate("Untitled")));
   // The OS-open listener and window-close handler are registered once but
-  // route against the current tabs; same pattern as App.tsx's commandsRef.
+  // route against the current tabs; same pattern as
+  // useEditorCommands.ts's commandsRef.
   // The ref, not `state`, is the authority: EVERY transition goes through
   // apply(), which advances it before React re-renders, so a second caller
   // in the same task (the OS drain loop) already sees the first one's

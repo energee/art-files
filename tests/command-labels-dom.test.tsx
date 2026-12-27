@@ -1,4 +1,4 @@
-// command-labels-dom.test.tsx — App's command table is rebuilt on every render
+// command-labels-dom.test.tsx — the command table is rebuilt on every render
 // for its closures, but its labels only change with the language (#725): a
 // keystroke must not walk i18next for them, and a language change must still
 // reach every one.
