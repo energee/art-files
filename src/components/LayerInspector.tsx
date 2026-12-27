@@ -173,7 +173,7 @@ export function LayerInspector(props: {
   const onMatchGuide = useStableCallback((axis: "x" | "y") => props.onMatchGuide?.(axis));
   const onDetachGuide = useStableCallback((axis: "x" | "y") => props.onDetachGuide?.(axis));
   const onMore = useStableCallback((section: Parameters<Ctx["onMore"]>[0]) => props.onMore?.(section));
-  // App builds new Sets with every edit; only new contents should reach `badge`.
+  // useLayerEdits builds new Sets with every edit; only new contents should reach `badge`.
   const overriddenKey = JSON.stringify([
     [...props.overridden.variant], [...props.overridden.label], props.overridden.variantName,
   ]);

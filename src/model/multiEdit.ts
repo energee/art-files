@@ -5,7 +5,7 @@
 // Position and Style to every layer that shows them, a kind's own settings
 // (Typography, Image, Barcode, QR) to layers of that kind. Names and bindings
 // belong to one layer and never fan out. Pure, so the rule is tested without
-// a DOM (tests/multi-edit.test.ts); App.tsx feeds the result to patchLayers.
+// a DOM (tests/multi-edit.test.ts); useLayerEdits.ts feeds the result to patchLayers.
 import { bindingOf, type Layer } from "./layers";
 import { deepEqual, getPath } from "./merge";
 import type { LayerPatch } from "./editRecords";

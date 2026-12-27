@@ -366,7 +366,7 @@ export const PreviewCompare = forwardRef<
     for (const c of [artCanvas.current, maskCanvas.current]) if (c) c.width = c.height = 0;
   }, [canvasRender, cancelLayerGesture, hover]);
 
-  // Report the open session so App can render its draft, and COMMIT the
+  // Report the open session so usePreviewLayers can render its draft, and COMMIT the
   // one that just ended if it changed anything.
   // One effect covers every open/close path.
   const openSession = useRef<string | null>(null);
@@ -376,8 +376,8 @@ export const PreviewCompare = forwardRef<
     if (ended && ended !== editing && edited.current) onEditCommit(ended);
     edited.current = false;
     onEditSession(editing);
-    // onEditSession is a useState setter in App — identity-stable; this
-    // render's onEditCommit already sees the session's last keystroke.
+    // onEditSession is a useState setter (usePreviewView.ts) — identity-stable;
+    // this render's onEditCommit already sees the session's last keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing]);
 

@@ -219,7 +219,7 @@ describe("MasterPicker", () => {
     onTestFinished(() => ua.mockRestore());
     const props = renderPicker({ version: "collab" });
     deleteVariant();
-    // App's delete drops the variant from the master and the version.
+    // The editor's delete drops the variant from the master and the version.
     const without = { ...props.master, variants: [] };
     act(() => { root.render(createElement(MasterPicker, { ...props, master: without, version: null })); });
     const status = () => container.querySelector('[role="status"]')!.textContent!;

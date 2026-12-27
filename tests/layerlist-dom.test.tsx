@@ -418,7 +418,7 @@ describe("LayerList", () => {
 
   it("has one Add layer, which targets whatever version the Select names", async () => {
     // It used to carry a submenu per variant. The master Select decides the
-    // working version now, and App routes the add there.
+    // working version now, and the add goes there.
     const props = render(baseProps());
     await openMenu(byLabel("Add layer"));
     expect(menuItem("Collab")).toBeUndefined();

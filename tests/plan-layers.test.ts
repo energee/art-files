@@ -521,8 +521,8 @@ describe("planLayers text: the block's Fill and Metallic drive every line", () =
   });
 });
 
-// App's past-the-die check and the preview's plan run on the same draw list in
-// one render; each keystroke used to measure every layer for both (#730).
+// The past-the-die check (usePreviewLayers.ts) and the preview's plan run on the
+// same draw list in one render; each keystroke used to measure every layer for both (#730).
 describe("the measuring pass", () => {
   const list = () => [text({ id: "a", x: 0, y: 0 }), text({ id: "b", x: 0, y: 40 })];
 

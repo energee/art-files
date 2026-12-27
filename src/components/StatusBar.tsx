@@ -18,7 +18,7 @@ export type ViewMode = "2d" | "can" | "rendered";
 /** Which view the preview is in. The 2D divider anywhere between its ends is
  *  "compare": neither Label nor Mask. The status bar and the View menu checks
  *  both read this, so they can't disagree. */
-export const viewState = (mode: ViewMode, split: number) =>
+export const viewState = (mode: ViewMode, split: number): "label" | "mask" | "compare" | "rendered" | "can" =>
   mode !== "2d" ? mode : split === 0 ? "label" : split === 100 ? "mask" : "compare";
 
 /** The status bar's clickable zoom readout: a faint idle border so it reads
