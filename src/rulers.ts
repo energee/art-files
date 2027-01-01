@@ -12,7 +12,7 @@ import type { GuideTarget } from "@/model/guideAnchor";
 export type LengthUnit = "in" | "mm" | "pt" | "px";
 export const LENGTH_UNITS: readonly LengthUnit[] = ["in", "mm", "pt", "px"];
 export type GuideAxis = "x" | "y";
-/** The rulers' thickness (CSS px). App insets the 2D preview by it while the
+/** The rulers' thickness (CSS px). PreviewPane insets the 2D preview by it while the
  *  rulers show, so Fit places the label clear of them. */
 export const RULER_SIZE = 20;
 

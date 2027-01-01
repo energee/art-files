@@ -22,7 +22,7 @@ import { boxOfLayer } from "./fixtures";
 
 type PreviewProps = import("react").ComponentProps<typeof import("../src/components/PreviewCompare").PreviewCompare>;
 const probe = vi.hoisted(() => ({ preview: null as PreviewProps | null, actions: [] as Command[] }));
-// The real PreviewCompare, wrapped only to read the props App hands it.
+// The real PreviewCompare, wrapped only to read the props the editor hands it.
 vi.mock("../src/components/PreviewCompare", async (original) => {
   const real = await original<typeof import("../src/components/PreviewCompare")>();
   const { createElement: h } = await import("react");

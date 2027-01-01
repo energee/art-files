@@ -7,7 +7,7 @@ that section to the new version (see .agents/release-steward.md).
 ## [Unreleased]
 
 ### Changed
-- **Internal cleanup, no visible change.** The status bar, artwork handling, content fields, the dragging, resizing and snapping of layers, undo, selection, the preview, masters, opening and saving, and the commands moved out of the main editor file; the app behaves exactly as before.
+- **Internal cleanup, no visible change.** Every part of the editor now has a file of its own, and the main editor file only connects them; the app behaves exactly as before.
 
 ## [0.1.132] - 2026-12-22
 

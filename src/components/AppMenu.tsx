@@ -763,8 +763,8 @@ function useNativeMenu(
   }, [installed, menuShape, signature, resync]);
 }
 
-/** Memoized, so typing in the inspector skips it (#605): App hands it actions
- *  and check states that change only when a menu row would. */
+/** Memoized, so typing in the inspector skips it (#605): EditorHeader hands it
+ *  actions and check states that change only when a menu row would. */
 export const AppMenu = memo(function AppMenu(props: {
   actions: Command[];
   checked: CheckedState;

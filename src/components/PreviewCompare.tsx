@@ -70,7 +70,7 @@ export interface PreviewCompareHandle {
   showMask: () => void;
   /** Open a layer from the inspector, unless it is outside the visible pane. */
   editText: (id: string, pane: DOMRect) => boolean;
-  /** The exact page box rulers measure; its client rect includes App's CSS transform. */
+  /** The exact page box rulers measure; its rect includes PreviewPane's CSS transform. */
   getPageElement: () => HTMLDivElement | null;
   /** A press is down on a layer (move) or a tick (resize), started or not. */
   layerGestureArmed: () => boolean;
@@ -115,13 +115,13 @@ export const PreviewCompare = forwardRef<
      *  exactly as they do in the Layers list. */
     onPick: (id: string | null, mods: SelectMods) => void;
     /** Called on every keystroke of an in-place session with the layer's
-     *  new lines. `first` is true on the session's opening keystroke; App
-     *  uses it to fold the whole session into one undo step. */
+     *  new lines. `first` is true on the session's opening keystroke;
+     *  PreviewPane uses it to fold the whole session into one undo step. */
     onEditText: (id: string, lines: TextLine[], first: boolean) => void;
     /** An in-place session that changed something ended — Enter, Escape,
      *  click-away, or the preview going away; every end keeps the typing.
-     *  Called once, after the last onEditText; App learns the final value
-     *  into the layer's choices here, never per keystroke (the sidebar
+     *  Called once, after the last onEditText; PreviewPane learns the
+     *  final value into the layer's choices here, never per keystroke (the sidebar
      *  picker's commit rule). */
     onEditCommit: (id: string) => void;
     onEditUppercase: (id: string, uppercase: boolean, first: boolean) => void;
@@ -156,7 +156,7 @@ export const PreviewCompare = forwardRef<
     /** Divider position as % of width showing white-ink, on every change. */
     onSplit?: (pct: number) => void;
     /** Draw the trim guide at the edge of the art box. One of the overlays
-     *  App's Guides toggle switches together with the ruler guides. */
+     *  the Guides toggle switches together with the ruler guides. */
     bleed?: boolean;
     /** Die-cut corner radius, % of the label's short side. */
     cornerRadiusPct: number;
@@ -489,7 +489,7 @@ export const PreviewCompare = forwardRef<
         // Width cap in the style object, not the class list, so the 3D scene
         // can import the same rule (fitSheetWidth) and frame its label to
         // this sheet: at most PREVIEW_MAX_W, and no wider than the zoom
-        // layer's height (cqh; App makes it the size container) allows, so
+        // layer's height (cqh; PreviewPane makes it the size container) allows, so
         // 100% shows the whole label on a short pane.
         maxWidth: `min(${PREVIEW_MAX_W}px, ${(100 * PAGE.w) / PAGE.h}cqh)`,
         aspectRatio: `${PAGE.w} / ${PAGE.h}`,

@@ -161,7 +161,7 @@ export function LayerInspector(props: {
   const { layer } = props;
   const { t } = useTranslation();
   // One identity each, so the sections' memo holds, while a call runs this
-  // instance's latest closure. App keys the inspector by layer, so these can
+  // instance's latest closure. InspectorSheet keys the inspector by layer, so these can
   // never reach the next selection's layer, even from a late blur.
   const set = useStableCallback(props.onChange);
   const onReset = useStableCallback(props.onReset);
@@ -314,7 +314,7 @@ export function LayerInspector(props: {
             {selectionName}
           </h2>
         ) : <Input
-          // Also names the inspector dialog (App.tsx, #616).
+          // Also names the inspector dialog (InspectorSheet.tsx, #616).
           id={`${layer.id}-name`}
           aria-label={t("Layer name")}
           className="h-7 flex-1 text-xs font-medium touch:order-last touch:basis-full"

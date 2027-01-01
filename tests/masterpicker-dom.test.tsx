@@ -248,7 +248,7 @@ describe("MasterPicker", () => {
     const onSaveMaster = vi.fn();
     renderPicker({ version: "collab", onSaveMaster, saveLabel: "Save Variant…" });
     const save = container.querySelector("#variant-save") as HTMLButtonElement;
-    // The File menu's own wording for the same command (App passes it).
+    // The File menu's own wording for the same command (the editor passes it).
     expect(save.textContent).toBe("Save Variant…");
     act(() => { save.click(); });
     expect(onSaveMaster).toHaveBeenCalled();

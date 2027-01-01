@@ -234,7 +234,7 @@ it("localizes native Help and the guide action and reports opener failures", asy
 });
 
 // Quit is not the menu's own work, so its failure is reported with its source:
-// App shows it as a toast apart from an install or update error.
+// the editor shows it as a toast apart from an install or update error.
 it("reports a failed Quit as the quit source", async () => {
   const platformSpy = vi.spyOn(navigator, "userAgent", "get")
     .mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)");

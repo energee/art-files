@@ -64,3 +64,4 @@ export function usePreviewLayers({ doc, errors, preview, anchors, settledLayers,
     : invalidLayers, [pastDieKey, invalidLayers, t]);
   return { previewLayers, drawBoxes, pastDie, flaggedLayers };
 }
+export type PreviewLayers = ReturnType<typeof usePreviewLayers>;

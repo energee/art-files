@@ -583,8 +583,8 @@ describe("in-place number/code field validation", () => {
 // UX audit (2026-10) #2 — Style (a layer with choices) opened the rich lines
 // field on the canvas, which applies every keystroke, and every apply learned
 // a choice. The canvas now opens the plain box the sidebar's picker field is,
-// and reports the session's COMMIT once, when it ends, so App learns only the
-// final value.
+// and reports the session's COMMIT once, when it ends, so the editor learns
+// only the final value.
 describe("in-place session on a choice field (Style)", () => {
   const type = (input: HTMLInputElement, text: string) => act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);

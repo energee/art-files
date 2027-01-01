@@ -116,7 +116,7 @@ describe("what the memo skips", () => {
     lines: [{ text: "Hazy", ...STYLE }], size: 15.83, align: "center", style: STYLE, ...over,
   });
   type Props = Parameters<typeof LayerInspector>[0];
-  /** Fresh closures and Sets on every call, the way App renders the inspector. */
+  /** Fresh closures and Sets on every call, the way the editor renders the inspector. */
   const show = (l: Layer, over: Partial<Props> = {}) => {
     const props: Props = {
       layer: l, layerNames: [{ id: "name", name: "Name" }, { id: "logo", name: "Logo" }],

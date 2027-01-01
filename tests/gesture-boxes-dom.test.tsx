@@ -63,6 +63,14 @@ it("a resize move pays one place pass, the render's own (#732)", async () => {
   expect(layerBoxes).toHaveBeenCalledTimes(5);
 });
 
+it("a render that moves no layer pays no place pass", async () => {
+  await mountEditor();
+  vi.mocked(layerBoxes).mockClear();
+  await act(async () => probe.preview!.onPick("name", {}));
+  expect(probe.preview!.selected).toEqual(["name"]);
+  expect(layerBoxes).not.toHaveBeenCalled();
+});
+
 it("a guide drag move pays no place pass", async () => {
   await mountEditor();
   vi.mocked(layerBoxes).mockClear();

@@ -46,7 +46,7 @@
      (scrollbars, form controls) follow along. */
   color-scheme: light dark;
   /* The inspector's height when it rises from the bottom (under 768px wide,
-     src/App.tsx). The sheet and the preview's bottom margin both read it, so
+     InspectorSheet.tsx). The sheet and the preview's bottom margin both read it, so
      the toolbar always rests on the sheet. 45svh, but it yields on a short
      screen so the preview keeps 150px above it, down to a 180px sheet: 345px
      is the header and tab strip (102) plus a toolbar wrapped to two rows (up
@@ -293,7 +293,7 @@ input[type="number"]::-webkit-inner-spin-button {
    bright window stays too light for muted text. The glass takes on whatever
    is behind it, so muted text and rules are translucent black (white in dark),
    as macOS's own label colours are. The preview pane stays solid
-   (bg-background, App.tsx) so the glass never tints the artwork. Unlayered,
+   (bg-background, PreviewPane.tsx) so the glass never tints the artwork. Unlayered,
    like the field rule above, to beat the bg utilities. */
 :root[data-glass] {
   --sidebar: light-dark(transparent, color-mix(in oklab, var(--card) 40%, transparent));

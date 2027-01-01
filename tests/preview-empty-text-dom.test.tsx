@@ -67,7 +67,7 @@ it("keeps the in-place editor mounted when its text is deleted mid-session", () 
   render("AB");
   dblclickNearAnchor();
   expect(editor()).not.toBeNull();
-  render(""); // App's onEditText round-trip after ⌘A, Delete
+  render(""); // the editor's onEditText round-trip after ⌘A, Delete
   expect(editor()).not.toBeNull();
 });
 

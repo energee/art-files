@@ -20,7 +20,7 @@ import { isMacOS, shortcutLabel } from "@/keys";
 // grip at the right end, so a finger on the rest of the row scrolls the list.
 // On a touch screen the row menu starts with Select, which turns on selection
 // mode (announced, not shown): each row tap then toggles that row (a
-// Shift-click still selects a range), until App ends the mode.
+// Shift-click still selects a range), until EditorSidebar ends the mode.
 // The header carries the title and the "Add layer" menu.
 //
 // Props-only: no app state, no model imports beyond types. Every write goes
@@ -75,7 +75,7 @@ export interface LayerListProps {
    *  variant; the Select decides now, so there is one Add layer. */
   onAdd: (kind: AddLayerKind) => void;
   /** Where focus goes when the Add layer menu closes; its own button when
-   *  unset. App sets the Layers toggle on a phone, where adding closes the
+   *  unset. EditorSidebar sets the Layers toggle on a phone, where adding closes the
    *  Layers overlay and that button goes inert with it. */
   addFocus?: React.RefObject<HTMLElement | null>;
   /** The row menu's Remove, and the Delete/Backspace key on a selected row. */
@@ -88,7 +88,7 @@ export interface LayerListProps {
    *  tooltips name the reason. */
   invalid?: ReadonlyMap<string, string>;
   /** Selection mode (touch only): every row tap toggles that row, as a
-   *  ⌘/Ctrl-click does. App derives it: it ends when the selection changes
+   *  ⌘/Ctrl-click does. EditorSidebar derives it: it ends when the selection changes
    *  any other way (cleared, a pick on the label, Add layer, Remove), when no
    *  live layer is selected, or when Layers closes. */
   selecting: boolean;
@@ -492,7 +492,7 @@ function LayerListView(props: LayerListProps): React.JSX.Element {
     props.onStartSelecting();
     announce(t("Selecting layers. Tap a layer to add or remove it."));
   };
-  // The mode ends outside the list (App derives it), so its end is heard
+  // The mode ends outside the list (EditorSidebar derives it), so its end is heard
   // here, as the prop turns off.
   const [wasSelecting, setWasSelecting] = useState(props.selecting);
   if (wasSelecting !== props.selecting) {

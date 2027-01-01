@@ -148,7 +148,7 @@ function SidebarProvider({
   )
 }
 
-// `overlay` (App.tsx sets it on a phone): the sidebar slides over the content
+// `overlay` (EditorSidebar.tsx sets it on a phone): the sidebar slides over the content
 // instead of taking room beside it, with a backdrop that closes it, no resize
 // handle, and always 85% of the screen wide: it sets its own --sidebar-width,
 // so the desktop width (saved or default) neither sizes it nor is changed by it.

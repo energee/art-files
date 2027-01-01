@@ -1,8 +1,8 @@
 // StatusBar.tsx — the toolbar under the preview: the zoom readout, the
 // Label | Mask | Rendered | Can control with its Compare note, Proof colors,
 // and the Can and Rendered views' own knobs (one can or four, Lighting,
-// Curve). It keeps no state of its own: App passes everything in. viewState,
-// the one answer to which view the preview is in, lives here too.
+// Curve). It keeps no state of its own: PreviewPane passes everything in.
+// viewState, the one answer to which view the preview is in, lives here too.
 import { useId, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { Can, FourPack } from "@/components/icons";

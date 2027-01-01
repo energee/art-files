@@ -48,7 +48,7 @@ function paintFor(faces: { base: Face; bold: Face }, st: Style, proof?: CanvasAs
  *  `_white ink_` show as bold and white ink rather than as punctuation. The
  *  field retains native selection even when the preview paints the glyphs
  *  underneath it. Header/Bold/White-ink toggles
- *  float above it as a fixed pill, portaled to <body> so App's CSS zoom
+ *  float above it as a fixed pill, portaled to <body> so PreviewPane's CSS zoom
  *  scales the text with the artwork but never the toolbar chrome. */
 export function InPlaceRichField(props: {
   layer: TextLayer;
