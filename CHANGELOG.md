@@ -9,6 +9,9 @@ that section to the new version (see .agents/release-steward.md).
 ### Changed
 - **Internal cleanup, no visible change.** The status bar moved out of the main editor file; the app behaves exactly as before.
 
+### Security
+- **Patched libraries in the Linux app.** Updated the libraries that talk to the Linux desktop (D-Bus) to versions that fix four flaws: one bad message could cut a program off from the desktop or use up its memory (RUSTSEC-2026-0724, RUSTSEC-2026-0740, RUSTSEC-2026-0741), and a deadlock could stop it from answering (RUSTSEC-2026-0752). No visible change.
+
 ## [0.1.132] - 2026-12-22
 
 ### Fixed
