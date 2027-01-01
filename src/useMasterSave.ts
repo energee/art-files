@@ -246,3 +246,4 @@ export function useMasterSave({ edits, art, masterFile, refreshLibrary, toasts, 
   const saveLabel = version === null ? t("Save Master…") : t("Save Variant…");
   return { pendingSave, setPendingSave, settleReview, masterChangeList, writeMaster, requestMasterSave, saveLabel };
 }
+export type MasterSave = ReturnType<typeof useMasterSave>;

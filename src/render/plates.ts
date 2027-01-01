@@ -9,8 +9,8 @@
 // the art, plan for output, paint.
 //
 // Only v3 labels without the legacy collab roles render. v1 and v2 labels,
-// and those roles, need App's open path (collab art adoption, the v1 config
-// parse), so they are refused with a message.
+// and those roles, need the editor's open path (useOpenLabel.ts: collab art
+// adoption, the v1 config parse), so they are refused with a message.
 //
 // Kept free of fonts.ts (its ?url imports), React, three and Tauri. Modules
 // on this path call t() from @/i18n (model/files, model/layers, labelfile,
@@ -58,8 +58,8 @@ export async function renderLabelPlates(input: {
   maxArea: number;
 }): Promise<{ art: OffscreenCanvas; mask: OffscreenCanvas }> {
   const unpacked = unpackLabel(input.label);
-  // A v3 label can still carry the legacy collab roles, which only App's
-  // open adopts (as image values); a re-save in Label Lab writes them anew.
+  // A v3 label can still carry the legacy collab roles, which only the
+  // editor's open adopts (as image values); a re-save in Label Lab writes them anew.
   if (!unpacked.label || unpacked.assets.collabLeft || unpacked.assets.collabCenter)
     throw new Error("Open and save this label in Label Lab first");
   const { master, assets: masterAssets } = unpackMaster(input.master);

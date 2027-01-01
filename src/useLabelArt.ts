@@ -1,8 +1,8 @@
 // useLabelArt.ts — the art one editor tab holds: the texture, the mask and the
 // per-id image store (every image layer's file). Every change to it happens
 // here: a drop, a well's X, a master's template art, an opened label's art, and
-// the release of thumbnail URLs when art is replaced or the tab closes. App.tsx
-// asks for a change by what it means (clearTexture, installArt); no setter, run
+// the release of thumbnail URLs when art is replaced or the tab closes. Other
+// files ask for a change by what it means (clearTexture, installArt); no setter, run
 // counter or load-error toast leaves this file. Also derived here: the layers
 // that draw, the images the document still names, and the asset inputs the
 // preview and the exports plan and build from. Decoding a file is assets/io.ts.
@@ -274,8 +274,8 @@ export function useLabelArt({
     ]);
   }
 
-  /** Empties both slots and the image store, for App.tsx's resetDocument.
-   *  Boot restore runs it too, so it does not bump docRun. */
+  /** Empties both slots and the image store, for useOpenLabel.ts's
+   *  resetDocument. Boot restore runs it too, so it does not bump docRun. */
   function clearArt() {
     swapLoaded(setTexture, null);
     swapLoaded(setMask, null);

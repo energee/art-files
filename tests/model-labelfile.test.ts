@@ -22,7 +22,7 @@ describe("label file v2", () => {
   it("round-trips a benched dormant store (Task 4b)", () => {
     // The whole point of `dormant` (model/types.ts) is that a rebind's bench
     // survives a save/open — pinned here directly against the parse/
-    // serialize pair, not just exercised indirectly through App.tsx's
+    // serialize pair, not just exercised indirectly through the editor's
     // save/open plumbing.
     const withBench: LabelFileV2 = {
       ...v2,

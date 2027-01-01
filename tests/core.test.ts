@@ -340,7 +340,7 @@ describe("config", () => {
     const cfg = parseConfigFile(JSON.stringify(legacy));
     expect(cfg.logo.offsetY).toBe(40);
     expect(cfg).not.toHaveProperty("collabEnabled");
-    // This is what App's open path turns into enabledVariants: ["collab"].
+    // This is what the open path turns into enabledVariants: ["collab"].
     expect(legacyCollabEnabled(JSON.stringify(legacy))).toBe(true);
   });
 

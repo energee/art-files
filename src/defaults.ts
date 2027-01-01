@@ -132,8 +132,8 @@ export function defaultConfig(): LabelConfig {
 /** Was this v1 config JSON saved as a collab? `collabEnabled` no longer
  *  exists on LabelConfig — Collab is an ordinary master variant — so the
  *  open path reads the saved flag from the raw JSON here and turns a `true`
- *  into `enabledVariants: ["collab"]` (App.tsx's openProject). parseConfigFile
- *  drops the key itself. Unparseable JSON is not this function's error to
+ *  into `enabledVariants: ["collab"]` (useOpenLabel.ts's openProject).
+ *  parseConfigFile drops the key itself. Unparseable JSON is not this function's error to
  *  report: parseConfigFile throws on it moments later. */
 export function legacyCollabEnabled(json: string): boolean {
   try {
@@ -194,8 +194,8 @@ export function parseConfigFile(json: string): LabelConfig {
   }
   // `collabEnabled` was deleted from LabelConfig when Collab became an
   // ordinary variant: a saved v1 flag is turned into enabledVariants:
-  // ["collab"] by the open path (see legacyCollabEnabled below, and
-  // App.tsx's openProject), and dropped from the config here. The laurel's
+  // ["collab"] by the open path (see legacyCollabEnabled above, and
+  // useOpenLabel.ts's openProject), and dropped from the config here. The laurel's
   // stack nudge used to be gated on that flag and is applied unconditionally
   // now (logoNudge), so a file that saved a nudge with collab OFF has to be
   // zeroed or it would suddenly render nudged.

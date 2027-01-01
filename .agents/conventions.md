@@ -18,13 +18,13 @@ when changing it; historical plans describe their own implementation date.
 ## Files and errors
 
 - Desktop file pickers use native dialogs before browser fallbacks so Save can
-  retain a filesystem path (`src/files.ts`, `src/App.tsx`, `src/TabsShell.tsx`).
+  retain a filesystem path (`src/files.ts`, `src/useOpenLabel.ts`, `src/TabsShell.tsx`).
 - Input validation returns readable results (`src/upc.ts`, `src/model/fields.ts`);
   invalid document structures throw at parsing boundaries (`src/model/labelfile.ts`,
   `src/model/layers.ts`). Preserve the previous document when opening fails.
 - User-facing errors and confirmations use React state and themed alerts/dialogs,
-  never browser alert/confirm/prompt (`src/App.tsx`, `src/components/MasterSaveReview.tsx`,
-  `src/components/DesktopUpdater.tsx`).
+  never browser alert/confirm/prompt (`src/components/MasterDialogs.tsx`,
+  `src/components/MasterSaveReview.tsx`, `src/components/DesktopUpdater.tsx`).
 
 ## App copy
 

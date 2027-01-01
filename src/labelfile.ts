@@ -38,7 +38,7 @@ export type LabelAssets = {
    *  until they became ordinary image FIELDS on the Collab variant; their
    *  bytes now ride in `customImages` under a minted asset id like any other
    *  per-id image. Unpack still reads these two so a file saved before that
-   *  change opens with its art (App.tsx mints an id for each on open); pack
+   *  change opens with its art (useOpenLabel.ts mints an id for each); pack
    *  skips them even when set (WRITTEN_ROLES). */
   collabLeft?: LabelAsset;
   collabCenter?: LabelAsset;
