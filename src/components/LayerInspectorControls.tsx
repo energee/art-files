@@ -395,8 +395,8 @@ const CONTENT = ["lines", "value", "format"];
 const PLACEMENT = ["x", "y", "anchor", "vAnchor", "guideX", "guideY", "binding"];
 
 /** A memo comparator for a section: same props, by value, apart from `ignored`
- *  keys of the layer. By value because App re-resolves every layer on every
- *  edit, so `layer` is a new object even when none of it changed (#715).
+ *  keys of the layer. By value because useLayerSelection re-resolves every
+ *  layer on every edit, so `layer` is a new object even when none of it changed (#715).
  *  Functions compare by identity, so LayerInspector hands the sections stable
  *  ones; a Set or Map would always compare equal, so none is passed. A section
  *  must never read a key it ignores, handlers included: it would keep the value

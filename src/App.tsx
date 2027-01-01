@@ -33,9 +33,9 @@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Redo2, Undo2 } from "lucide-react";
-import { DialogLoadFailed, DialogLoading, loadFailedMessage } from "@/components/LazyDialog";
+import { DialogLoadFailed, DialogLoading } from "@/components/LazyDialog";
 import { SettingsNav } from "@/components/SettingsNav";
-import { Suspense, lazy, memo, type ComponentPropsWithRef, type ComponentType, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
+import { Suspense, lazy, memo, type ComponentPropsWithRef, type ComponentType, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { t as translate, useCachedT } from "@/i18n";
 import { commitFieldDraft, dialogOpen, isTypingTarget, keyOwner, shortcutLabel } from "@/keys";
 import { useTheme } from "@/theme";
@@ -46,17 +46,13 @@ import { machineName } from "@/qr";
 import { LABEL_EXT, readArchiveFile, type LabelAsset } from "@/labelfile";
 import { masterFilter, masterTypes, isAbort } from "@/filePickers";
 import { confirmOverwrite, openThrough, readNativeFile, saveThrough } from "@/files";
-import { useHistory, type Coalesce } from "@/history";
-import type {
-  AddLayerKind, LabelFile, Layer, LayerValue, Master,
-} from "@/model/layers";
+import type { AddLayerKind, LabelFile, Layer, Master } from "@/model/layers";
 import { bindingOf, validateLayer } from "@/model/layers";
 import { applyDiff, exportBase as exportBaseOf, foldLabelScale, titleOf, withStoredValue } from "@/model/resolveLayers";
 import { getPath, type DeepPartial } from "@/model/merge";
 import { formatPatch, isPage, sharedPatch, sharesPath, type Peer } from "@/model/multiEdit";
 import {
-  addLabelLayer, addLayer, addVariant, adoptMaster, masterAssetIds, masterFontIds, referencedFontIds, bindingPatch, unbindPatch, clearLabelOverride, clearOverride, isLabelOnly,
-  applyPromotions, pinPromoted, checkLabelBindings, masterChanges, masterDiff, type MasterChange, removeVariantIn, renameVariant, showVersion, moveLayersIn, duplicateLayerIn, overrideBadges, overriddenPaths, patchLayers, removeLayerIn, setContentIn, learnValueIn, setValue, structureOnlyMaster,
+  addLabelLayer, addLayer, addVariant, adoptMaster, masterAssetIds, masterFontIds, referencedFontIds, bindingPatch, unbindPatch, clearLabelOverride, clearOverride, isLabelOnly, applyPromotions, pinPromoted, masterChanges, masterDiff, type MasterChange, removeVariantIn, renameVariant, showVersion, moveLayersIn, duplicateLayerIn, overrideBadges, overriddenPaths, removeLayerIn, setContentIn, learnValueIn, setValue, structureOnlyMaster,
 } from "@/model/edit";
 import { layerRows, rowDraws } from "@/model/rows";
 import { convertConfigV1, convertLabelV2, guideLines } from "@/model/convert";
@@ -101,13 +97,11 @@ import { LayerList } from "@/components/LayerList";
 import { createLayerHover } from "@/components/layerHover";
 import { useStableCallback } from "@/useStableCallback";
 import { LayerContent } from "@/components/LayerContent";
-import { LayerInspector, type InspectorSection } from "@/components/LayerInspector";
+import { LayerInspector } from "@/components/LayerInspector";
 import { MasterPicker, type LibraryEntry } from "@/components/MasterPicker";
 import { AssetDropOverlay } from "@/components/AssetDropOverlay";
 import { setCmykPdf, type RenderSettings } from "@/settings";
-import {
-  EMPTY_SELECTION, gestureIds, resolveSelect, type Selection, type SelectMods,
-} from "@/selection";
+import { gestureIds, resolveSelect, type Selection, type SelectMods } from "@/selection";
 import { CommandMenu, type Command } from "@/components/CommandMenu";
 import { AppMenu } from "@/components/AppMenu";
 import { openGuide } from "@/guide";
@@ -124,10 +118,17 @@ import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { baseName, cn, errMsg } from "@/lib/utils";
 import { notify } from "@/notify";
-import { COARSE, useMedia, usePhoneLayout } from "@/usePhoneLayout";
+import { COARSE, useMedia } from "@/usePhoneLayout";
 import { importedFamilies, importedFontBundle, loadLabelFaces, registerImportedFonts } from "@/fonts";
 import { fontFamilyOf, usedFontFamilies, type FontFamilyId } from "@/fontCatalog";
 import { strokeSpec } from "@/plan";
+import { SettingsPage } from "@/components/SettingsPage";
+import type { Doc } from "@/model/edit";
+import { newLabel, useDocumentEdits } from "@/useDocumentEdits";
+import { useEditorPanels } from "@/useEditorPanels";
+import { useEditorToasts } from "@/useEditorToasts";
+import { useLabelProblems } from "@/useLabelProblems";
+import { useLayerSelection } from "@/useLayerSelection";
 
 // Resolve the chunk directly: a Suspense retry can leave the pane empty
 // for several frames after the module has arrived.
@@ -182,17 +183,10 @@ function useCanView(active: boolean, mode: CanViewProps["mode"], ready: boolean,
   return { CanView: View, intent, prepare, cancel };
 }
 
-// The Settings page and the Save Master review are opened rarely, so their modules
-// (and the checkbox only the review uses) load on first open, not with the
-// editor (#410). The ⌘K palette does the same inside CommandMenu. Like
-// CanView, a chunk that fails to load says so where the surface would have
-// opened instead of unmounting the editor and its unsaved edits; while one
-// loads, DialogLoading keeps the keys off the tab (LazyDialog.tsx).
-const RenderSettingsFields = lazy<typeof import("@/components/RenderSettings").RenderSettings>(() => import("@/components/RenderSettings").then(
-  (m) => ({ default: m.RenderSettings }),
-  (err: unknown) => ({
-    default: () => <p className="text-xs text-destructive-text">{loadFailedMessage(translate("Settings"), err)}</p>,
-  })));
+// The Save Master review is opened rarely, so its module (and the checkbox
+// only it uses) loads on first open, not with the editor (#410). While it
+// loads, DialogLoading keeps the keys off the tab; one that fails to load says
+// so (LazyDialog.tsx).
 type MasterSaveReviewProps = Parameters<typeof import("@/components/MasterSaveReview").MasterSaveReview>[0];
 const MasterSaveReview = lazy<ComponentType<MasterSaveReviewProps>>(() => import("@/components/MasterSaveReview").then(
   (m) => ({ default: m.MasterSaveReview }),
@@ -203,53 +197,15 @@ const MasterSaveReview = lazy<ComponentType<MasterSaveReviewProps>>(() => import
     ),
   })));
 
-/** The document: the master being authored and the label filling it. One
- *  history entry holds both, so a master edit and a value edit undo alike. */
-type Doc = { master: Master; label: LabelFile };
-
 /** Shift + an arrow key moves the selection this many points instead of one —
  *  the coarse step, as in every design tool. */
 const NUDGE_SHIFT_PT = 10;
-
-/** A fresh label on `master`: nothing filled, no variant on. */
-const newLabel = (master: Master): LabelFile =>
-  ({ formatVersion: 3, masterId: master.id, enabledVariants: [], values: {} });
 
 /** The "N value(s) benched" notes a rebind reports for what didn't fit. */
 const benchedNotes = (dropped: { values: string[]; variants: string[] }): string[] => [
   ...(dropped.values.length ? [translate("{{count}} value benched: {{names}}", { count: dropped.values.length, names: dropped.values.join(", ") })] : []),
   ...(dropped.variants.length ? [translate("{{count}} variant benched: {{names}}", { count: dropped.variants.length, names: dropped.variants.join(", ") })] : []),
 ];
-
-/** The toast sources (toastId) that report on an editor's own content and go
- *  with its tab: its warnings, and the Switched notice whose Undo acts on it. */
-const TAB_TOASTS = ["label-warning", "restore-warning", "image-warning", "switched"] as const;
-
-/** Focuses a layer's value field in the inspector (`<id>-content`, see
- *  LayerContent), or clicks it when it is the inspector's T button, which opens
- *  the on-label editor. The inspector mounts a frame or two after a selection, so this
- *  waits for the field. A focused toast control is blurred first: leaving the
- *  toast region any other way lets Sonner hand focus back to whatever held it
- *  before the toast, which would undo this. `stillActive` is read each frame:
- *  the field is found by layer id, which every tab of a master shares, so once
- *  the operator has left the tab the wait must end rather than focus the field
- *  of the tab now in front. */
-function focusContentField(layerId: string, stillActive: () => boolean) {
-  let framesLeft = 30;
-  const focusWhenMounted = () => {
-    if (!stillActive()) return;
-    const field = document.getElementById(`${layerId}-content`);
-    if (!field) {
-      if (framesLeft-- > 0) requestAnimationFrame(focusWhenMounted);
-      return;
-    }
-    const held = document.activeElement;
-    if (held instanceof HTMLElement && held.closest("[data-sonner-toaster]")) held.blur();
-    if (field instanceof HTMLButtonElement) field.click();
-    else field.focus();
-  };
-  requestAnimationFrame(focusWhenMounted);
-}
 
 /** What every open path hands to openProject. Each entry point converts
  *  to this shape itself (fileSource for picked Files), so the shared
@@ -260,11 +216,6 @@ function focusContentField(layerId: string, stillActive: () => boolean) {
 type LabelSource = { name: string; bytes: Uint8Array; path?: string; master?: RecoveredMaster };
 const fileSource = async (f: File): Promise<LabelSource> =>
   ({ name: f.name, bytes: await readArchiveFile(f) });
-
-/** Focus once when the lazy settings fields mount, not on each settings edit. */
-function focusSettings(el: HTMLDivElement | null): void {
-  el?.querySelector<HTMLElement>("button, input, [tabindex]")?.focus();
-}
 
 /** A file the shell wants this editor to open. seq is monotonic — a new
  *  value triggers the open, so a re-render can never re-open. Exactly one
@@ -345,14 +296,14 @@ export const DocumentEditor = memo(function DocumentEditor({
   recoveryKey,
 }: DocumentEditorProps) {
   const t = useCachedT();
-  // The document lives in a history stack, not plain useState — every edit
-  // that goes through `edit` (all of them) is undoable, master and label
-  // alike. Swapped wholesale on Open through resetDocument.
-  const { value: doc, past, future, set: setDoc, reset: resetDoc, undo, redo, ownsStep, canUndo, canRedo } =
-    useHistory<Doc>(() => { const m = starterMaster(); return { master: m, label: newLabel(m) }; });
+  const { toastId, reportLoadError } = useEditorToasts();
+  const edits = useDocumentEdits({ exportStale: () => exportStale(), toastId });
+  const {
+    doc, docRef, version, past, future, setDoc, resetDoc, undo, redo, ownsStep, canUndo, canRedo,
+    dirty, setDirty, edited, setEdited, editedRef, restoringRef, markDirty, mutating,
+    edit, editMaster, editLabel, patch, patchMany, setContent,
+  } = edits;
   const { master, label } = doc;
-  const docRef = useRef(doc);
-  docRef.current = doc;
   const fileToOpenRef = useRef(fileToOpen);
   fileToOpenRef.current = fileToOpen;
   /** Shared by boot-restore and File/OS open so they cannot interleave
@@ -371,14 +322,6 @@ export const DocumentEditor = memo(function DocumentEditor({
   const pristineMaster = useRef(doc.master);
   // Bumped by every save/open so the memo below re-reads the ref.
   const [savedTick, repaintMasterDirty] = useState(0);
-  // THE WORKING VERSION: the variant the canvas is drawing, which is also the
-  // one a promotion lands in (docs/plans/label-first-editing.md, Task 12).
-  // It is READ OFF THE LABEL rather than held beside it: the master Select
-  // names one version and switching moves `enabledVariants` (showVersion), so
-  // the label already records the answer — and undo restores the version along
-  // with the variant that created it. Last enabled wins, the same rule
-  // resolveLayers and the row badges use.
-  const version = label.enabledVariants.at(-1) ?? null;
   /** Which save the review dialog is standing in front of, or null. */
   const [pendingSave, setPendingSave] = useState<{ as: boolean } | null>(null);
   /** The close prompt's Save waiting on a master save (masterSaveSlot):
@@ -419,27 +362,18 @@ export const DocumentEditor = memo(function DocumentEditor({
     [master, savedTick]);
   const masterDirty = templateMoved || Object.keys(label.overrides ?? {}).length > 0;
 
-  // Which layers the inspector shows — Figma's model: an ordered selection
-  // plus an anchor a shift-range extends from, driven by the Layers list or
-  // PreviewCompare's click-to-select (selection.ts).
-  const [selection, setSelection] = useState<Selection>(EMPTY_SELECTION);
-  const selected = selection.ids;
-  // The Layers list's rows: every resolved layer (values applied, disabled
-  // kept) in draw order, plus the layers an off variant would add. One
-  // resolve per master/label change; the inspector reads the same rows.
-  const { rows, errors, warnings: resolveWarnings } = useMemo(() => layerRows(master, label), [master, label]);
-  const rowById = useMemo(() => new Map(rows.map((r) => [r.layer.id, r])), [rows]);
-  const { phone, narrow } = usePhoneLayout();
+  // Which instance the window/document-level key listeners below belong to.
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const {
+    phone, narrow, sidebarOpen, setSidebarOpen, layersToggle, covered, closeLayers, settingsOpen, setSettingsOpen,
+  } = useEditorPanels(active);
+  const layerSelection = useLayerSelection({ doc, activeRef, phone });
+  const {
+    rows, rowById, errors, selection, setSelection, selected, removable, clearSelection, listOrder, pick,
+    inspected, inspectorSection, setInspectorSection, editContent, tabToLayer, shownLayer, renameSelected,
+  } = layerSelection;
   const coarse = useMedia(COARSE);
-  /** Controlled so View → Layers and the palette can toggle and check it;
-   *  ⌘B stays the provider's guarded listener. Starts closed on a phone,
-   *  where it covers the preview; later size changes leave it as it is. */
-  const [sidebarOpen, setSidebarOpen] = useState(!phone);
-  const layersToggle = useRef<HTMLButtonElement>(null);
-  const renameSelected = useRef<(() => void) | null>(null);
-  /** At least one selected id is a layer that exists (undoing an add leaves
-   *  its id selected). */
-  const removable = selected.some((id) => rowById.has(id));
   /** Selection mode (LayerList): row taps toggle. It holds the selection the
    *  list last made in the mode, so anything else that sets the selection (a
    *  canvas pick, Add layer, Remove) ends it; so do no live layer selected
@@ -447,75 +381,9 @@ export const DocumentEditor = memo(function DocumentEditor({
   const [modeSelection, setModeSelection] = useState<Selection | null>(null);
   const selecting = modeSelection === selection && removable && sidebarOpen;
   if (modeSelection && !selecting) setModeSelection(null);
-  /** Layers is open over the editor on a phone: what it covers leaves the
-   *  Tab order and the screen reader (`inert`). The Layers toggle and the
-   *  panel stay reachable, so Escape, the toggle and the backdrop still close it. */
-  const covered = phone && sidebarOpen;
-  /** Close Layers: every close runs this (Escape, a row tap, Add layer, and
-   *  through the provider's onOpenChange the backdrop, the toggle and ⌘B).
-   *  Focus inside the panel moves to the Layers toggle: the panel goes inert
-   *  as it closes, and focus would fall to the page. (The Add layer menu
-   *  hands focus to the toggle itself, LayerList's addFocus.) */
-  const closeLayers = useStableCallback(() => {
-    if (document.activeElement?.closest('[data-slot="sidebar-container"]')) layersToggle.current?.focus();
-    setSidebarOpen(false);
-  });
-  // Escape closes the Layers overlay. Heard on <html> as it bubbles: after
-  // React's handlers, so Escape a field, the list's drag or anything else
-  // already handled (defaultPrevented) stays theirs; and before the inspector
-  // Sheet's listener on the document, which keeps the layer selected for an
-  // Escape marked handled (see its onOpenChange). An open menu or list and a
-  // modal dialog keep their own Escape too.
-  useEffect(() => {
-    if (!active || !phone || !sidebarOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || isTypingTarget(e.target) || dialogOpen()) return;
-      if (e.target instanceof Element && e.target.closest('[role="menu"], [role="listbox"]')) return;
-      e.preventDefault();
-      closeLayers();
-    };
-    const html = document.documentElement;
-    html.addEventListener("keydown", onKey);
-    return () => html.removeEventListener("keydown", onKey);
-  }, [active, phone, sidebarOpen, closeLayers]);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  // Leaving the Settings page from the keyboard, wherever focus is: ⌘, again
-  // (the command itself is blocked while the page is up, see the page), or
-  // Escape unless a field or an open list is using it.
-  useEffect(() => {
-    if (!settingsOpen || !active) return;
-    const onKey = (e: KeyboardEvent) => {
-      const comma = e.key === "," && (e.metaKey || e.ctrlKey);
-      const target = e.target instanceof Element ? e.target : null;
-      const claimed = e.defaultPrevented || isTypingTarget(e.target) || !!target?.closest('[role="listbox"]');
-      if (!comma && (e.key !== "Escape" || claimed)) return;
-      e.preventDefault();
-      setSettingsOpen(false);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [settingsOpen, active]);
   const guides = useMemo(
     () => guideLines({ physical: master.physical, guides: master.guides }),
     [master.physical, master.guides]);
-  /** A row or canvas click, resolved against the anchor and the list's row
-   *  order (front to back). A background click (null) clears everything. */
-  const clearSelection = () => setSelection(EMPTY_SELECTION);
-  const listOrder = () => rows.map((r) => r.layer.id).reverse();
-  const pick = (id: string | null, mods: { shift?: boolean; toggle?: boolean }) => {
-    if (id === null) { clearSelection(); return; }
-    const order = listOrder();
-    setSelection((s) => resolveSelect(s, id, mods, order));
-  };
-  // The layer the inspector shows: the most recently picked one, passing
-  // over page art while another layer is selected. Page art has no Position
-  // or Style, so a range ending on Background would otherwise leave the sheet
-  // with nothing the selection shares.
-  const picked = [...selected].reverse().flatMap((id) => rowById.get(id) ?? []);
-  const inspected = picked.find((row) => !isPage(row.layer)) ?? picked[0];
-  // Keep the current task open when switching layers. Deselect to start fresh.
-  const [inspectorSection, setInspectorSection] = useState<InspectorSection | null>(null);
-  if (!inspected && inspectorSection) setInspectorSection(null);
   // The layer being edited in place on the preview, if any.
   const [editSession, setEditSession] = useState<string | null>(null);
   const editingLayer = editSession ? rowById.get(editSession)?.layer : undefined;
@@ -532,35 +400,14 @@ export const DocumentEditor = memo(function DocumentEditor({
   };
   const [layerHover] = useState(createLayerHover);
   const [transforming, setTransforming] = useState(false);
-  // The header carries no messages; everything reported here is a toast
-  // (notify.ts). One that stays true until fixed belongs to the source that
-  // raised it (useOwnedToast): its clear() dismisses only its own, so one
-  // source's success never wipes another's error (#473, #511), and it shows
-  // only while this tab is in front. renderError is the renderers' message
-  // (every good frame clears it).
-  const [renderError, setRenderError] = useState("");
-  // Each one-off error, and each open, save or load message that stays until
-  // closed, owns one toast id in this editor, so a repeat replaces it instead of
-  // stacking another (notify.ts). A Saved toast fades on its own and needs no
-  // id; a Switched toast has one so a second switch replaces the first.
-  const toastBase = useId();
-  const toastId = (source: string) => `${toastBase}:${source}`;
-  // A warning about this editor's own content (the label or master it opened,
-  // the master it saved) goes with the tab, and so does the Switched notice, as
-  // its Undo would act on a closed editor. Load and save failures stay up: no
-  // other part of the editor reports them.
-  useEffect(() => () => {
-    for (const source of TAB_TOASTS) notify.dismiss(`${toastBase}:${source}`);
-  }, [toastBase]);
   // The document the Switched toast's Undo applies to (commitRebind). Once the
   // document is any other, that Undo could only do nothing, so the toast goes.
   const switchedDoc = useRef<Doc | null>(null);
   useEffect(() => {
     if (!switchedDoc.current || doc === switchedDoc.current) return;
     switchedDoc.current = null;
-    notify.dismiss(`${toastBase}:switched`);
-  }, [doc, toastBase]);
-  const reportLoadError = (text: string) => { notify.error(text, { id: toastId("load-error") }); };
+    notify.dismiss(toastId("switched"));
+  }, [doc, toastId]);
   // A failed label Save has a toast of its own, so the next Save that works can
   // dismiss it without touching an open or load failure.
   const reportSaveError = (text: string) => { notify.error(text, { id: toastId("save-error") }); };
@@ -631,63 +478,6 @@ export const DocumentEditor = memo(function DocumentEditor({
   // Rulers locks the master's margin inset behind an unlock.
   const marginPt = master.guides.top ?? DEFAULT_MARGIN_PT;
 
-  /** Whether the document differs from the last saved/opened project —
-   *  File → Save Label disables while clean. Clear it ONLY after a completed open
-   *  or save: the shell reads false as "holds a file" (tabs.ts isPristine). */
-  const [dirty, setDirty] = useState(true);
-  /** Whether the user has actually touched this document — the shell
-   *  prompts about closing a tab only when edited AND unsaved (tabs.ts). */
-  const [edited, setEdited] = useState(false);
-  const editedRef = useRef(edited);
-  editedRef.current = edited;
-  /** Boot-restore's resetDocument goes through clearArt, which markDirty.
-   *  While this is set they must not flip `edited` — an untitled tab has to
-   *  stay pristine so an OS-open can reuse it, and a keystroke during the
-   *  await must not be cleared afterwards. */
-  const restoringRef = useRef(false);
-  const markDirty = () => { setDirty(true); exportStale(); if (!restoringRef.current) setEdited(true); };
-
-  /** THE write path. Every document edit is a pure Doc → Doc transition
-   *  (model/edit.ts), recorded as one history entry; `coalesce` folds a
-   *  gesture's many updates (a drag, an in-place text session) into one undo
-   *  step, and an inspector field passes its id so its typing is one step of
-   *  its own — see history.ts's `Coalesce`. Computed against the doc THIS render
-   *  sees so a no-op can return before marking the tab dirty. Returns whether
-   *  the edit was recorded (false for a no-op or a rejected edit). */
-  const edit = (fn: (d: Doc) => Doc, coalesce?: Coalesce): boolean => {
-    // Binding check on every result, both applications below — see checkLabelBindings (#93).
-    const checked = (d: Doc) => { const n = fn(d); return n === d ? n : checkLabelBindings(n, d); };
-    let next: Doc;
-    try {
-      next = checked(doc);
-    } catch (err) {
-      // parseMaster / checkLabelBindings refusals
-      notify.error(errMsg(err), { id: toastId("edit-refused") });
-      return false;
-    }
-    if (next === doc || (next.master === doc.master && next.label === doc.label)) return false;
-    // Always mark edited: boot-restore's restoringRef only suppresses
-    // clearArt/onTexture, not a keystroke while assets are still loading.
-    setDirty(true);
-    setEdited(true);
-    exportStale();
-    setDoc((d) => (d === doc ? next : checked(d)), coalesce);
-    return true;
-  };
-  const editMaster = (fn: (m: Master) => Master, coalesce?: boolean) =>
-    edit((d) => ({ ...d, master: fn(d.master) }), coalesce);
-  const editLabel = (fn: (l: LabelFile) => LabelFile, coalesce?: boolean) =>
-    edit((d) => ({ ...d, label: fn(d.label) }), coalesce);
-  /** A DESIGN edit on one layer — position, style, policy, geometry: lands in
-   *  the LABEL as an override, never in the master. The master is the template
-   *  and changes only through the reviewed Save Master (see edit.ts's
-   *  patchLayers for the rule). */
-  const patch = (id: string, p: DeepPartial<Layer>, coalesce?: Coalesce) =>
-    patchMany([[id, p]], coalesce);
-  /** patch for several layers in ONE doc edit (one clone, one undo entry) —
-   *  a group drag patches every selected layer per pointermove. */
-  const patchMany = (entries: [string, DeepPartial<Layer>][], coalesce?: Coalesce) =>
-    edit((d) => patchLayers(d, entries), coalesce);
   /** An image layer holding raster art (PNG/JPEG), which has no plate toggle. */
   const isRaster = (l: Layer) =>
     l.kind === "image" && (customImages[l.asset]?.image.kind ?? "svg") !== "svg";
@@ -703,12 +493,6 @@ export const DocumentEditor = memo(function DocumentEditor({
    *  (multiEdit.ts's sharedPatch), as one undo step. */
   const shared = (layer: Layer, p: DeepPartial<Layer>) => sharedPatch(layer, peersOf(layer.id), p);
   const patchShared = (layer: Layer, p: DeepPartial<Layer>) => patchMany(shared(layer, p));
-  /** A layer's CONTENT: always a fill value into the label, for any layer. */
-  const setContent = (layer: Layer, value: LayerValue, coalesce?: Coalesce) =>
-    edit((d) => setContentIn(d, layer.id, value), coalesce);
-  /** Wrap a mutation that bypasses `edit` (undo/redo) so it still marks
-   *  the document dirty. */
-  const mutating = (fn: () => void) => () => { markDirty(); fn(); };
 
   /** Add layer: a default layer of `kind` on top, selected. An image layer
    *  starts empty; its inspector well loads the art. On the base version it
@@ -869,10 +653,6 @@ export const DocumentEditor = memo(function DocumentEditor({
     return () => { cancelled = true; };
   }, [family, fontOverrides, assetError]);
 
-  // Which instance the window/document-level key listeners below belong to.
-  const activeRef = useRef(active);
-  activeRef.current = active;
-
   // ⌘Z / ⇧⌘Z (and ⌘Y) for the history, marking the document dirty like the
   // menu commands do. Inert while a text field has focus — there the
   // browser's own per-field undo is the one the user means — or a modal
@@ -932,12 +712,6 @@ export const DocumentEditor = memo(function DocumentEditor({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
-
-  // Position hides the content field, but an explicit edit must still reach it.
-  function editContent(id: string) {
-    if (!phone && inspectorSection === "position") setInspectorSection(null);
-    focusContentField(id, () => activeRef.current);
-  }
 
   // Enter edits the current value from the canvas. Focused controls (including
   // a Layers row's own Enter action) always keep their native activation.
@@ -1009,75 +783,9 @@ export const DocumentEditor = memo(function DocumentEditor({
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  // Invalid filled values (such as a bad UPC) block exports. An export command
-  // on a blocked label builds nothing and shows the "Can't export yet" toast
-  // (guardExport), whose Show layer selects the first of them and focuses its
-  // value field; the Layers list marks each with a dot.
-  const errorList = Object.entries(errors).map(([id, e]) => `${rowById.get(id)?.layer.name ?? id}: ${e}`);
-  const blocked = errorList.length > 0;
-  const selectInvalidLayer = (id = Object.keys(errors)[0]) => {
-    if (!id) return;
-    setSelection({ ids: [id], anchor: id });
-    editContent(id);
-  };
-  /** Tab in a layer's text, barcode or QR field: selects the next layer down
-   *  the Layers list that draws and has one of those fields, and focuses it.
-   *  False when there is none, so the key keeps its normal focus order. */
-  const tabToLayer = (from: string) => {
-    const order = listOrder();
-    for (let i = order.indexOf(from) + 1; i < order.length; i++) {
-      const row = rowById.get(order[i]);
-      if (!row || !rowDraws(row) || row.layer.kind === "image") continue;
-      setSelection({ ids: [row.layer.id], anchor: row.layer.id });
-      editContent(row.layer.id);
-      return true;
-    }
-    return false;
-  };
-  // Read by the toast's action, which outlives the render that showed it: the
-  // first invalid layer may have changed by the time it is clicked.
-  const selectInvalidRef = useRef(selectInvalidLayer);
-  selectInvalidRef.current = selectInvalidLayer;
-  const blockedWhy = errorList.join(" · ");
-  // The blocked label's toast: owned by this tab, shown only while it is in
-  // front, and gone once the label stops being blocked. A repeat attempt
-  // replaces it rather than stacking another. The screen-reader status region
-  // in the header announces the label becoming blocked.
-  const blockedToast = useOwnedToast(active);
-  // A glyph error comes from measuring these rows, not the resolver. Drop
-  // its Show layer action on the next edit, even if a code is now invalid.
-  const glyphBlock = useRef(false);
-  useEffect(() => {
-    if (glyphBlock.current) {
-      glyphBlock.current = false;
-      blockedToast.clear();
-    }
-  }, [rows, blockedToast]);
-  useEffect(() => { if (!blocked) blockedToast.clear(); }, [blocked, blockedToast]);
-  // The renderers' message and the resolver's warnings (a label overriding a
-  // layer the master lacks, an unknown variant, a reference to a missing layer)
-  // each own a toast of this tab. It is set when the text appears or changes and
-  // cleared when the text goes; a toast the user closed stays closed until then.
-  const renderErrorToast = useOwnedToast(active);
-  useEffect(() => {
-    if (renderError) renderErrorToast.set(renderError); else renderErrorToast.clear();
-  }, [renderError, renderErrorToast]);
-  const warningToast = useOwnedToast(active);
-  const warningText = resolveWarnings.join(" · ");
-  useEffect(() => {
-    if (warningText) warningToast.set(warningText, "warning"); else warningToast.clear();
-  }, [warningText, warningToast]);
-  function showExportBlock(description: string, layerId?: string) {
-    glyphBlock.current = layerId !== undefined;
-    blockedToast.set(t("Can't export yet"), "error", {
-      description,
-      action: { label: t("Show layer"), onClick: () => { setSidebarOpen(true); selectInvalidRef.current(layerId); } },
-    });
-  }
-  const guardExport = (run: () => void) => () => {
-    if (blocked) showExportBlock(blockedWhy);
-    else run();
-  };
+  const {
+    renderError, setRenderError, blocked, blockedWhy, guardExport, onMissingGlyph,
+  } = useLabelProblems({ active, layerSelection, setSidebarOpen });
   const invalidLayers = useMemo(() => new Map(Object.entries(errors)), [errors]);
 
   // The texture, the mask and the image store, and what follows from them
@@ -1099,10 +807,7 @@ export const DocumentEditor = memo(function DocumentEditor({
     buildFull, exportPdfPlate, exportPsd, exportAi,
   } = useExport({
     drawLayers, family, liveImages, planAssets: planAssetsOf, pageArt, title: contentTitle, exportBase,
-    onMissingGlyph: (id, characters) => {
-      const reason = t("This font cannot print {{characters}}. Replace them or choose another font.", { characters });
-      showExportBlock(`${rowById.get(id)?.layer.name ?? id}: ${reason}`, id);
-    },
+    onMissingGlyph,
     // A cancelled pair's warning offers Export again. It runs the menu's own
     // Export … As… command, so the label as it is now applies, and so does the
     // gate: no second export while one runs, and a blocked label shows the
@@ -2143,17 +1848,6 @@ export const DocumentEditor = memo(function DocumentEditor({
     if (cmd && !cmd.disabled) cmd.run();
   };
 
-  /** The layer a fill field shows: a value the resolver rejected (errors[id])
-   *  is shown as STORED, not as the master fallback the resolved layer
-   *  carries — the field and its error must name the same value. Both
-   *  fill fields use it: the inspector's (#128/#129) and the on-canvas
-   *  editor's (#171). */
-  function shownLayer(resolved: Layer): Layer {
-    const stored = label.values[resolved.id];
-    return errors[resolved.id] && stored !== undefined
-      ? withStoredValue(resolved, stored) : resolved;
-  }
-
   // Stable identities for the memoized panels, so a keystroke re-renders only
   // the inspector and the canvas (#605).
   // In selection mode the list's own picks keep the mode on (modeSelection).
@@ -2354,25 +2048,7 @@ export const DocumentEditor = memo(function DocumentEditor({
           label, its view and its canvases are as they were on Back.
           Invisible, because the rulers and guides stack above the page. */}
       <div className="relative flex min-h-0 flex-1" inert={covered}>
-      {settingsOpen && (
-        // The dialog-content marker is what dialogOpen() looks for: while the
-        // page is up, the ⌘ commands, bare keys and arrow nudge leave the
-        // label behind it alone, as they did behind the Settings dialog.
-        // That also blocks ⌘, itself, so the effect beside settingsOpen
-        // closes the page on Escape and ⌘,.
-        <section data-settings-page data-slot="dialog-content" aria-label={t("Settings")} hidden={!active}
-          className="absolute inset-0 z-10 overflow-y-auto border-l border-sidebar-border bg-background">
-          <Suspense fallback={null}>
-            {/* Inside the Suspense so it mounts with the fields: the page
-                opens focused on its first field. */}
-            <div className="mx-auto flex w-full max-w-md flex-col gap-6 p-6"
-              ref={focusSettings}>
-              <h1 className="text-sm font-medium">{t("Settings")}</h1>
-              <RenderSettingsFields value={render} onChange={onRenderChange} />
-            </div>
-          </Suspense>
-        </section>
-      )}
+      {settingsOpen && <SettingsPage active={active} render={render} onRenderChange={onRenderChange} />}
       <div className={cn("flex min-h-0 flex-1", settingsOpen && "invisible")} inert={settingsOpen}>
         {/* Under 768px wide the inspector rises from the bottom: the section
             (preview pane and toolbar) keeps the sheet's height clear, so the

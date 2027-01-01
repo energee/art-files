@@ -170,8 +170,8 @@ function dropRedundant(master: Master, label: LabelFile, id: string): LabelFile 
 /** Returns `doc` unchanged, or THROWS when its label's resolved layers break
  *  a binding — an enabled layer bound to a disabled or missing one, or a
  *  cycle. The label-side twin of parseMaster's check (the same
- *  validateBindings), run by App's `edit` on every edit — the label can
- *  reshape the graph (a patch, an override reset, a version switch) where
+ *  validateBindings), run by useDocumentEdits' `edit` on every edit — the
+ *  label can reshape the graph (a patch, an override reset, a version switch) where
  *  parseMaster never looks. Without it placeLayers throws on preview and
  *  export (issue #93).
  *

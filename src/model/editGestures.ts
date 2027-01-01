@@ -1,7 +1,7 @@
 // src/model/editGestures.ts — the pointer-gesture patches (edit.ts's
 // "gestures" family): binding and unbinding at a measured box, snapping, the
 // drag patch (moveBy) and the resize patch (resizeBy). Each returns a minimal
-// LayerPatch for App to route; none touches a Master.
+// LayerPatch for useDocumentEdits to route; none touches a Master.
 import type { Layer, RelativeY, BindingSide } from "./layers";
 import type { Box } from "./place";
 import { bindingOf, hAnchorOf, vAnchorOf } from "./layers";

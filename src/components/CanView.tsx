@@ -252,7 +252,7 @@ export const CanView = forwardRef<CanViewHandle, {
     }
     const timer = setTimeout(build, started.current ? 150 : 0);
     return () => { clearTimeout(timer); cancelDetail(); setLoading(false); };
-    // onRenderError is a useState setter in App — identity-stable.
+    // onRenderError is a useState setter (useLabelProblems.ts) — identity-stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running, visible, source, layers, bleedIn, opening, onFirstFrame, interactive]);
 

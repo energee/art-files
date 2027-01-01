@@ -4,8 +4,8 @@
 // back on), in draw order, plus the layers a switched-OFF variant would add
 // — shown raw from that variant's diff (plus any value this label already
 // holds for them), badged and dimmed — so a filler can
-// see what turning the variant on brings. Pure; App memoizes it per
-// master/label change and hands it to LayerList and the inspector.
+// see what turning the variant on brings. Pure; useLayerSelection.ts
+// memoizes it per master/label change for LayerList and the inspector.
 import type { LabelFile, Layer, Master } from "./layers";
 import { isLabelOnly } from "./editLayers";
 import { resolveLayers, withStoredValue } from "./resolveLayers";
@@ -50,7 +50,7 @@ export function rowDraws(row: LayerRow): boolean {
 }
 
 /** The list's rows in draw order (back to front). Also the resolver's
- *  warnings/errors, so App resolves once per change. */
+ *  warnings/errors, so useLayerSelection resolves once per change. */
 export function layerRows(master: Master, label: LabelFile): {
   rows: LayerRow[]; warnings: string[]; errors: Record<string, string>;
 } {
