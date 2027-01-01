@@ -465,8 +465,8 @@ export function layerBoxes(layers: Layer[], m: MeasureFace, assets: PlanAssets):
  *  export block. Not the safe area: the shipped designs' own boxes cross it
  *  by a few points (an ascender above the top guide, the rotated Store Cold
  *  column in the right margin). `g` is in guide space and the boxes in page
- *  space, so BLEED_SHIFT re-bases each box first (App's snapTargets does the
- *  same). A zero box (page art, an empty code) has no edges to cross. */
+ *  space, so BLEED_SHIFT re-bases each box first (useLayerGestures' snapTargets
+ *  does the same). A zero box (page art, an empty code) has no edges to cross. */
 export function outsideGuides(boxes: ReadonlyMap<string, Box>, g: GuideLines): Set<string> {
   const out = new Set<string>();
   for (const [id, b] of boxes) {
