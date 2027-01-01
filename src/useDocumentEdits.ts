@@ -104,3 +104,4 @@ export function useDocumentEdits({ exportStale, toastId }: {
     edit, editMaster, editLabel, patch, patchMany, setContent,
   };
 }
+export type DocumentEdits = ReturnType<typeof useDocumentEdits>;

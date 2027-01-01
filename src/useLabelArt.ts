@@ -309,3 +309,4 @@ export function useLabelArt({
     adoptMasterAssets, clearArt, installArt,
   };
 }
+export type LabelArt = ReturnType<typeof useLabelArt>;

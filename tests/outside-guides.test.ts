@@ -1,5 +1,5 @@
 // outside-guides.test.ts — outsideGuides, the "runs off the label" warning
-// (#607): App passes the die, and a layer whose drawn box crosses it gets the
+// (#607): usePreviewLayers passes the die, and a layer whose drawn box crosses it gets the
 // Layers dot and an inspector line, without blocking export. Measured with
 // pdf-lib's embedded Poppins widths, the metrics export plans with.
 import { describe, expect, it } from "vitest";

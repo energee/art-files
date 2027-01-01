@@ -438,7 +438,7 @@ function prepare(l: Layer, m: MeasureFace, assets: PlanAssets): Prepared | null 
   }
 }
 
-/** The last pass, by identity of its inputs: App's past-the-die check and the
+/** The last pass, by identity of its inputs: the past-the-die check and the
  *  preview's plan ask for the same draw list in one render, so the second one
  *  measures nothing (#730). Callers only read what comes back. */
 let lastLayout: {
@@ -460,8 +460,8 @@ export function layerBoxes(layers: Layer[], m: MeasureFace, assets: PlanAssets):
   return layout(layers, m, assets).boxes;
 }
 
-/** Ids of the layers whose drawn box crosses the lines `g` — App passes the
- *  die, to flag a layer that runs off the label (#607): a warning, never an
+/** Ids of the layers whose drawn box crosses the lines `g` (usePreviewLayers:
+ *  the die), to flag a layer that runs off the label (#607): a warning, never an
  *  export block. Not the safe area: the shipped designs' own boxes cross it
  *  by a few points (an ascender above the top guide, the rotated Store Cold
  *  column in the right margin). `g` is in guide space and the boxes in page

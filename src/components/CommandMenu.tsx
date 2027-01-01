@@ -8,7 +8,7 @@ import { DialogLoadFailed, DialogLoading } from "@/components/LazyDialog";
 import type { CheckedState } from "@/components/AppMenu";
 
 // A palette chunk that fails to load says so in a dialog ⌘K or Escape closes,
-// instead of unmounting the editor (see App's CanView).
+// instead of unmounting the editor (see CanView in useCanScene.ts).
 type CommandPaletteProps = Parameters<typeof import("@/components/CommandPalette").CommandPalette>[0];
 const CommandPalette = lazy<ComponentType<CommandPaletteProps>>(() => import("@/components/CommandPalette").then(
   (m) => ({ default: m.CommandPalette }),

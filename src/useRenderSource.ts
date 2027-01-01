@@ -204,3 +204,4 @@ export function useRenderSource(p: {
 
   return { canvasAssets, canvasSource, previewReady: !!canvasAssets, assetsFailed };
 }
+export type RenderSource = ReturnType<typeof useRenderSource>;

@@ -96,7 +96,7 @@ export const PREVIEW_MAX_W = 900;
  *  states the same rule in CSS; canScene frames its label to it. */
 export const fitSheetWidth = (paneW: number, paneH: number): number =>
   Math.min(paneW, PREVIEW_MAX_W, paneH * PAGE.w / PAGE.h);
-/** The zoom ceiling every view shares: App clamps the 2D zoom to it and
+/** The zoom ceiling every view shares: useZoomPan clamps the 2D zoom to it and
  *  canScene derives its closest orbit from it, so a view handoff is never
  *  silently clipped. (Raster density is previewRasterScale's job.) */
 export const PREVIEW_OVERSAMPLE = 2.5;

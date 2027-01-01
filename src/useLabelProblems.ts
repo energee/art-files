@@ -83,3 +83,4 @@ export function useLabelProblems({ active, layerSelection, setSidebarOpen }: {
   };
   return { renderError, setRenderError, blocked, blockedWhy, guardExport, onMissingGlyph };
 }
+export type LabelProblems = ReturnType<typeof useLabelProblems>;
