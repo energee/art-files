@@ -99,7 +99,7 @@ type ExportInputs = {
   /** The document title the PDFs carry, and the base of every file name. */
   title: string;
   exportBase: string;
-  /** What a warning's Export again does: App runs its own "Export … As…" pair
+  /** What a warning's Export again does: run the menu's own "Export … As…" pair
    *  command for `format`, so the export gate and the label's current state
    *  are the menu's, not this hook's. */
   exportAgain: (format: "pdf" | "psd") => void;
@@ -503,3 +503,4 @@ export function useExport({
     buildFull, exportPdfPlate, exportPsd, exportAi,
   };
 }
+export type LabelExport = ReturnType<typeof useExport>;

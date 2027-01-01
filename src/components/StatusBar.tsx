@@ -60,7 +60,7 @@ export function StatusBar({
   shownZoomPct: number;
   /** Outside 2D this is the view mode itself, so it also says which knobs show. */
   view: ReturnType<typeof viewState>;
-  /** App's command table by id: a view button's label, shortcut and action. */
+  /** The command table by id: a view button's label, shortcut and action. */
   byId: (id: string) => Command;
   /** The scene the Can view opens with from 2D: one can or the four-pack. */
   canSceneMode: CanSceneMode;

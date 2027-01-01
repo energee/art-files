@@ -35,12 +35,11 @@ import { Redo2, Undo2 } from "lucide-react";
 import { SettingsNav } from "@/components/SettingsNav";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useCachedT } from "@/i18n";
-import { commitFieldDraft, dialogOpen, isTypingTarget, keyOwner, shortcutLabel } from "@/keys";
-import { useTheme } from "@/theme";
+import { isTypingTarget, shortcutLabel } from "@/keys";
 import { readArchiveFile } from "@/labelfile";
 import type { AddLayerKind } from "@/model/layers";
 import { exportBase as exportBaseOf, titleOf } from "@/model/resolveLayers";
-import { formatPatch, isPage } from "@/model/multiEdit";
+import { formatPatch } from "@/model/multiEdit";
 import {
   bindingPatch, clearLabelOverride, isLabelOnly, moveLayersIn, setContentIn, learnValueIn,
 } from "@/model/edit";
@@ -54,7 +53,6 @@ import { useViewPrefs } from "@/useViewPrefs";
 import { useGuideAnchors } from "@/useGuideAnchors";
 import { useLabelArt } from "@/useLabelArt";
 import { useLayerGestures } from "@/useLayerGestures";
-import { ZOOM_FACTOR } from "@/useZoomPan";
 import { useRenderSource } from "@/useRenderSource";
 import { useSoftProof } from "@/useSoftProof";
 import { useSettledQr } from "@/useSettledQr";
@@ -73,9 +71,8 @@ import { MasterPicker } from "@/components/MasterPicker";
 import { AssetDropOverlay } from "@/components/AssetDropOverlay";
 import { setCmykPdf, type RenderSettings } from "@/settings";
 import { gestureIds, resolveSelect, type Selection, type SelectMods } from "@/selection";
-import { CommandMenu, type Command } from "@/components/CommandMenu";
+import { CommandMenu } from "@/components/CommandMenu";
 import { AppMenu } from "@/components/AppMenu";
-import { openGuide } from "@/guide";
 import { PreviewCompare } from "@/components/PreviewCompare";
 import { Rulers } from "@/components/Rulers";
 import {
@@ -93,6 +90,8 @@ import { MasterDialogs } from "@/components/MasterDialogs";
 import { SettingsPage } from "@/components/SettingsPage";
 import { useCanScene } from "@/useCanScene";
 import { useDocumentEdits } from "@/useDocumentEdits";
+import { useEditorCommands } from "@/useEditorCommands";
+import { useEditorKeys } from "@/useEditorKeys";
 import { useEditorPanels } from "@/useEditorPanels";
 import { useEditorToasts } from "@/useEditorToasts";
 import { useLabelFonts } from "@/useLabelFonts";
@@ -106,10 +105,6 @@ import { useMasterSave } from "@/useMasterSave";
 import { type FileToOpen, useOpenLabel } from "@/useOpenLabel";
 import { usePreviewLayers } from "@/usePreviewLayers";
 import { usePreviewView } from "@/usePreviewView";
-
-/** Shift + an arrow key moves the selection this many points instead of one —
- *  the coarse step, as in every design tool. */
-const NUDGE_SHIFT_PT = 10;
 
 export type { FileToOpen } from "@/useOpenLabel";
 /** What the tab strip shows for this document (src/tabs.ts TabMeta — one
@@ -173,17 +168,18 @@ export const DocumentEditor = memo(function DocumentEditor({
   const { toastId, reportLoadError } = toasts;
   const edits = useDocumentEdits({ exportStale: () => exportStale(), toastId });
   const {
-    doc, version, past, future, undo, redo, ownsStep, canUndo, canRedo, dirty, edited, markDirty, mutating,
+    doc, version, past, future, undo, ownsStep, dirty, edited, markDirty, mutating,
     edit, editMaster, editLabel, patch, patchMany, setContent,
   } = edits;
   const { master } = doc;
 
-  // Which instance the window/document-level key listeners below belong to.
+  // Which instance the window/document-level key listeners (useEditorKeys.ts) belong to.
   const activeRef = useRef(active);
   activeRef.current = active;
+  const panels = useEditorPanels(active);
   const {
     phone, narrow, sidebarOpen, setSidebarOpen, layersToggle, covered, closeLayers, settingsOpen, setSettingsOpen,
-  } = useEditorPanels(active);
+  } = panels;
   const layerSelection = useLayerSelection({ doc, activeRef, phone });
   const {
     rows, rowById, errors, selection, setSelection, selected, removable, clearSelection, listOrder, pick,
@@ -209,12 +205,12 @@ export const DocumentEditor = memo(function DocumentEditor({
   };
   const preview = usePreviewView(active, rowById);
   const {
-    setSplit, viewMode, setViewMode, twoD, view, show2d, cans, setCans, canSceneMode, surfaceMode, surface, domInk,
+    setSplit, viewMode, twoD, view, show2d, cans, setCans, canSceneMode, surfaceMode, surface, domInk,
     previewPane, canView, previewRef,
     zoom, shownZoomPct, liveView, zoomLayer, zoomField, carried, onCameraChange,
-    zoomDraft, setZoomDraft, zoomTo, applyTypedZoom, panning, onPanStart, onPanMove, onPanEnd,
+    zoomDraft, setZoomDraft, applyTypedZoom, panning, onPanStart, onPanMove, onPanEnd,
     onPanePointerDownCapture, onPaneClickCapture,
-    editSession, setEditSession, editSessionRef, editingLayer, layerHover, transforming, setTransforming,
+    editSession, setEditSession, editingLayer, layerHover, transforming, setTransforming,
   } = preview;
   // The Rendered view's bend, % of the can's curvature. A subtle default.
   // ponytail: per-tab and unsaved; move to Settings if it should persist.
@@ -230,149 +226,18 @@ export const DocumentEditor = memo(function DocumentEditor({
 
   // Visibility and units are view preferences. A guide used for positioning
   // belongs to the layer, even when guides are hidden.
+  const prefs = useViewPrefs(active);
   const {
-    showRulers, setShowRulers, unit, setUnit, showGuides, setShowGuides, lightDeg, setLightDeg,
+    showRulers, unit, setUnit, showGuides, lightDeg, setLightDeg,
     moreTypography, setMoreTypography, morePosition, setMorePosition,
-  } = useViewPrefs(active);
-  const [theme, setTheme] = useTheme();
+  } = prefs;
   // Rulers locks the master's margin inset behind an unlock.
   const marginPt = master.guides.top ?? DEFAULT_MARGIN_PT;
 
   const { family, fontOverrides, assetError } = useLabelFonts(active, master, rows);
 
-  // ⌘Z / ⇧⌘Z (and ⌘Y) for the history, marking the document dirty like the
-  // menu commands do. Inert while a text field has focus — there the
-  // browser's own per-field undo is the one the user means — or a modal
-  // dialog is open, which must not change the canvas behind it (#225, #244).
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!activeRef.current) return; // a hidden tab owns no shortcuts
-      const key = e.key.toLowerCase();
-      if (key !== "z" && key !== "y") return;
-      if (!e.metaKey && !e.ctrlKey) return;
-      if (isTypingTarget(e.target) || dialogOpen()) return;
-      e.preventDefault();
-      // History moves bypass `edit`; without mutating, ⌘Z after a save left the tab clean (#76).
-      // Nothing to step over is a no-op, as the disabled menu item is.
-      const redoing = key === "y" || e.shiftKey;
-      if (redoing ? canRedo : canUndo) mutating(redoing ? redo : undo)();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mutating only calls state setters and reads a ref; a stale copy is equivalent
-  }, [undo, redo, canUndo, canRedo]);
-
-  // Figma-style bare keys plus the ⌘-modified file and export commands.
-  // Registered once — reads the table through a ref.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!activeRef.current) return;
-      if (e.altKey) return;
-      const mods = e.metaKey || e.ctrlKey ? (e.shiftKey ? "⇧⌘" : "⌘") : undefined;
-      if (!mods && e.shiftKey) return;
-      // The BARE keys (1/2/3/r/g) stand aside where they are someone else's
-      // input: a text field, a dialog, or a popup — a menu, a Select's
-      // typeahead, the inspector. The ⌘ shortcuts stay live in fields and
-      // popups — ⌘S saves from inside a field.
-      if (!mods) {
-        const owner = keyOwner(e.target);
-        if (owner && owner !== "widget") return;
-      }
-      // ⌘+ is Zoom In as well as ⌘=: "+" is Shift+= on a US keyboard (so it
-      // arrives as ⇧⌘) and a key of its own on many others.
-      const lookup = () => e.key === "+" && mods
-        ? commandsRef.current.find((c) => c.id === "zoom-in")
-        : commandsRef.current.find((c) => c.key === e.key.toLowerCase() && c.mods === mods);
-      if (!lookup()) return;
-      // The key is the app's even while its command is disabled: ⌘S on a
-      // clean document must not fall through to the browser's Save Page.
-      e.preventDefault();
-      // Nor does a modal dialog let ⌘W, ⌘S… reach the tab behind it (#244).
-      if (dialogOpen()) return;
-      // Looked up again after the commit: a draft can dirty the document and
-      // enable the command, and it must run against the committed doc. (The
-      // phone header's Undo and Redo do the same, through runAfterDraft.)
-      commitFieldDraft();
-      const cmd = lookup();
-      if (cmd && !cmd.disabled) cmd.run();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, []);
-
-  // Enter edits the current value from the canvas. Focused controls (including
-  // a Layers row's own Enter action) always keep their native activation.
-  const editSelected = useStableCallback((e: KeyboardEvent) => {
-    if (!activeRef.current || e.key !== "Enter" || e.repeat || e.defaultPrevented
-      || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.isComposing
-      || (e.target !== document.body && e.target !== previewRef.current?.getPageElement())
-      || dialogOpen() || selected.length !== 1
-      || !inspected || inspected.layer.kind === "image" || editSession) return;
-    e.preventDefault();
-    editContent(inspected.layer.id);
-  });
-  useEffect(() => {
-    document.addEventListener("keydown", editSelected);
-    return () => document.removeEventListener("keydown", editSelected);
-  }, [editSelected]);
-
-  // Arrow-key nudge for the selection: 1pt a press, 10pt with shift. Inert
-  // while typing, like undo and the bare-key commands; registered once and
-  // reading the live move through a ref, like the command table above.
-  const nudgeRef = useRef<(dx: number, dy: number, held: boolean) => void>(() => {});
-  useEffect(() => {
-    const steps: Record<string, [number, number]> = {
-      ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (!activeRef.current) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return; // ⌘← is "go back", not a nudge
-      const step = steps[e.key];
-      if (!step) return;
-      // A field, popup, the inspector or a roving-focus widget owns the arrow
-      // keys while it holds focus: nudging the canvas behind an open Select
-      // (and eating the key the list needs) is never what the arrow meant.
-      // A modal dialog blocks the canvas wherever focus is (#244), and an
-      // in-place session keeps its layer still.
-      if (keyOwner(e.target) || dialogOpen() || editSessionRef.current) return;
-      // Already handled on the way up — the 3D can's OrbitControls pan and
-      // rotate on the arrows and preventDefault them.
-      if (e.defaultPrevented) return;
-      e.preventDefault();
-      const by = e.shiftKey ? NUDGE_SHIFT_PT : 1;
-      nudgeRef.current(step[0] * by, step[1] * by, e.repeat);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [editSessionRef]);
-
-  // Delete / Backspace removes the selected layers (the Remove Layer
-  // command) when focus is on the canvas or the page and no in-place
-  // session is open. Gated like the nudge:
-  // a field, popup, the inspector or a widget owns the key, and so does a
-  // focused Layers row, which removes with its own focus hand-off. So does
-  // any other focused button (a toolbar control) and anything inside the
-  // toast region (its buttons, and the toasts and list focus lands on). Sonner
-  // removes a toast after its action runs, which drops focus onto the page, so
-  // an action that selects a layer must move focus itself (focusContentField).
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!activeRef.current || (e.key !== "Delete" && e.key !== "Backspace")) return;
-      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
-      if (keyOwner(e.target) || dialogOpen() || editSessionRef.current) return;
-      if ((e.target as Element | null)?.closest?.("[data-layer-id], button, [data-sonner-toaster]")) return;
-      const cmd = commandsRef.current.find((c) => c.id === "layer-remove");
-      if (!cmd || cmd.disabled) return;
-      e.preventDefault();
-      cmd.run();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [editSessionRef]);
-
-  const {
-    renderError, setRenderError, blocked, blockedWhy, guardExport, onMissingGlyph,
-  } = useLabelProblems({ active, layerSelection, setSidebarOpen });
+  const problems = useLabelProblems({ active, layerSelection, setSidebarOpen });
+  const { renderError, setRenderError, blocked, blockedWhy, onMissingGlyph } = problems;
 
   const art = useLabelArt({ active, rows, doc, past, future, guides, markDirty, setContent });
   const {
@@ -383,28 +248,13 @@ export const DocumentEditor = memo(function DocumentEditor({
   // Export metadata comes from the artwork, not the local filename.
   const contentTitle = titleOf(drawLayers) || t("Untitled");
   const exportBase = exportBaseOf(drawLayers);
-  // The PDF/PSD/AI exports and the export-in-flight state (useExport.ts). Its
-  // exportStale runs from markDirty and edit above, which only fire from
-  // handlers, after this render has declared it.
-  const {
-    exporting, exportStale, forgetExportPaths,
-    buildFull, exportPdfPlate, exportPsd, exportAi,
-  } = useExport({
+  // exportStale and commandTable.exportAgain are called from handlers only,
+  // after this render has declared both hooks.
+  const exporter = useExport({
     drawLayers, family, liveImages, planAssets: planAssetsOf, pageArt, title: contentTitle, exportBase,
-    onMissingGlyph,
-    // A cancelled pair's warning offers Export again. It runs the menu's own
-    // Export … As… command, so the label as it is now applies, and so does the
-    // gate: no second export while one runs, and a blocked label shows the
-    // "Can't export yet" toast (guardExport) instead of building. If two-file
-    // export has been switched off since the warning, the pair command is gone
-    // and the format's single-file As… command stands in.
-    exportAgain: (format) => {
-      const ids = format === "pdf" ? ["export-both-as", "export-pdf-as"] : ["export-psds-as", "export-psd-as"];
-      const command = ids.map((id) => commandsRef.current.find((c) => c.id === id)).find(Boolean);
-      if (command && !command.disabled) command.run();
-    },
+    onMissingGlyph, exportAgain: (format) => commandTable.exportAgain(format),
   });
-  const exportBusy = exporting !== null;
+  const { exporting, exportStale, forgetExportPaths } = exporter;
 
   // The render source for BOTH views, assembled off the asset inputs alone
   // (useRenderSource.ts): what the preview draws with, and the font metrics
@@ -452,7 +302,6 @@ export const DocumentEditor = memo(function DocumentEditor({
   const { onDrag, onResize, cancelGesture, snapGuidePoint, nudge } = useLayerGestures({
     selected, drawLayers, drawBoxes, guides, anchors, patchMany, ownsStep, undo: mutating(undo),
   });
-  nudgeRef.current = nudge;
 
   const masterFile = useMasterFile(doc);
   const { templateMoved, masterDirty } = masterFile;
@@ -484,16 +333,19 @@ export const DocumentEditor = memo(function DocumentEditor({
   });
 
   const preparationReady = bootReady && previewReady && !!proof.canvasSource
-    && !fileToOpen && !blocked && !assetsFailed && !renderError && !exportBusy
+    && !fileToOpen && !blocked && !assetsFailed && !renderError && !exporting
     && !editSession && !transforming && !panning && !settingsOpen && !covered
     && !missingMaster && !pendingSave;
   const { CanView, intent, opening, prepareView, cancelPreparation } = useCanScene({
     active, ready: preparationReady, doc, preview, setRenderError, canvasSource: proof.canvasSource, drawLayers, render,
   });
 
-  /** Every command the app exposes, once. The palette and AppMenu read this
-   *  list, while the key listener dispatches off `key`. A ⌘ key here fires
-   *  even inside a text field, so never bind one a field needs (A/C/V/X/Z). */
+  const commandTable = useEditorCommands({
+    onNewTab, onCloseTab, onOpenProject, render, onRenderChange, activeRef, edits, layerSelection, layerEdits, panels, preview,
+    prefs, guardExport: problems.guardExport, exporter, masterDirty, openMasterPicker, masterSave, persistence,
+  });
+  const { commands, checked, commandsRef, byId, runAfterDraft } = commandTable;
+  useEditorKeys({ activeRef, edits, layerSelection, preview, commandsRef, nudge });
   // The on-label toolbar or suggestions take the floating inspector's place.
   const inlineTools = editingLayer?.kind === "text" && (!editingLayer.input || !!surface);
   const inspectorHidden = !!picker || (!phone && (transforming || panning || inlineTools));
@@ -505,145 +357,6 @@ export const DocumentEditor = memo(function DocumentEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phone, drawBoxes, selected, inspectorHidden, previewLayers, render.bleedIn]);
   const inspectorPage = useStableCallback(() => previewRef.current?.getPageElement() ?? null);
-  const commands: Command[] = [
-    { id: "tab-new", label: t("New Tab"), key: "n", mods: "⌘", run: onNewTab },
-    { id: "tab-close", label: t("Close Tab"), key: "w", mods: "⌘", run: onCloseTab },
-    { id: "project-open", label: t("Open Label…"), key: "o", mods: "⌘", run: onOpenProject },
-    { id: "project-save", label: t("Save Label"), key: "s", mods: "⌘",
-      disabled: !dirty, run: () => void saveProject() },
-    { id: "project-save-as", label: t("Save Label As…"), key: "s", mods: "⇧⌘",
-      run: () => void saveProject(true) },
-    { id: "master-open", label: t("Open Master…"), run: () => void openMasterPicker() },
-    // Names the version it writes into, like the picker's button (saveLabel).
-    { id: "master-save", label: saveLabel, disabled: !masterDirty,
-      run: () => requestMasterSave(false) },
-    { id: "master-save-as", label: t("Save Master As…"), run: () => requestMasterSave(true) },
-    // The first export in a tab asks where (beside its .label); later ones
-    // rewrite those files silently, and the As… commands ask again.
-    // They don't wait for the preview: the builds load their own fonts and art.
-    // They grey out only while an export runs; on a blocked label they stay
-    // enabled and guardExport explains why nothing was built.
-    // Settings → Export as (Art + mask) decides what ⌘E / ⇧⌘E save: one PDF / PSD
-    // with White Ink inside, or the art + mask pairs.
-    ...(render.twoFilePdfExport ? [
-      { id: "export-both", label: t("Export PDFs"), key: "e", mods: "⌘" as const,
-        disabled: exportBusy, run: guardExport(() => void buildFull({ labelPath: filePath }, "pair")) },
-      { id: "export-both-as", label: t("Export PDFs As…"),
-        disabled: exportBusy, run: guardExport(() => void buildFull({ labelPath: filePath, ask: true }, "pair")) },
-      { id: "export-art", label: t("Export Label PDF"),
-        disabled: exportBusy, run: guardExport(() => void exportPdfPlate("art", { labelPath: filePath })) },
-      { id: "export-mask", label: t("Export Mask PDF"),
-        disabled: exportBusy, run: guardExport(() => void exportPdfPlate("mask", { labelPath: filePath })) },
-      { id: "export-psds", label: t("Export PSDs"), key: "e", mods: "⇧⌘" as const,
-        disabled: exportBusy, run: guardExport(() => void exportPsd({ labelPath: filePath }, "pair")) },
-      { id: "export-psds-as", label: t("Export PSDs As…"),
-        disabled: exportBusy, run: guardExport(() => void exportPsd({ labelPath: filePath, ask: true }, "pair")) },
-    ] : [
-      { id: "export-pdf", label: t("Export PDF"), key: "e", mods: "⌘" as const,
-        disabled: exportBusy, run: guardExport(() => void buildFull({ labelPath: filePath })) },
-      { id: "export-pdf-as", label: t("Export PDF As…"),
-        disabled: exportBusy, run: guardExport(() => void buildFull({ labelPath: filePath, ask: true })) },
-      { id: "export-psd", label: t("Export PSD"), key: "e", mods: "⇧⌘" as const,
-        disabled: exportBusy, run: guardExport(() => void exportPsd({ labelPath: filePath })) },
-      { id: "export-psd-as", label: t("Export PSD As…"),
-        disabled: exportBusy, run: guardExport(() => void exportPsd({ labelPath: filePath, ask: true })) },
-    ]),
-    { id: "export-ai", label: t("Export Illustrator (.ai)"),
-      disabled: exportBusy, run: guardExport(() => void exportAi({ labelPath: filePath })) },
-    { id: "export-ai-as", label: t("Export Illustrator (.ai) As…"),
-      disabled: exportBusy, run: guardExport(() => void exportAi({ labelPath: filePath, ask: true })) },
-    { id: "pdf-cmyk", label: t("Use CMYK for PDFs"),
-      run: () => onRenderChange({ ...render, cmykPdf: !render.cmykPdf }) },
-    { id: "undo", label: t("Undo"), shortcut: "⌘Z", disabled: !canUndo, run: mutating(undo) },
-    { id: "redo", label: t("Redo"), shortcut: "⇧⌘Z", disabled: !canRedo, run: mutating(redo) },
-    { id: "variant-new", label: t("New Variant"), run: onNewVariant },
-    { id: "layer-add-text", label: t("Add Text Layer"), run: () => onAddLayer("text") },
-    { id: "layer-add-image", label: t("Add Image Layer"), run: () => onAddLayer("image") },
-    { id: "layer-add-mask", label: t("Add Mask Layer"), run: () => onAddLayer("mask") },
-    { id: "layer-add-barcode", label: t("Add Barcode Layer"), run: () => onAddLayer("barcode") },
-    { id: "layer-add-qr", label: t("Add QR Layer"), run: () => onAddLayer("qr") },
-    { id: "layer-rename", label: t("Rename"), key: "r", mods: "⌘",
-      disabled: settingsOpen || selected.length !== 1 || !inspected,
-      run: () => {
-        setSidebarOpen(true);
-        // Let the menu or palette restore focus before opening the name field.
-        requestAnimationFrame(() => { if (activeRef.current) renameSelected.current?.(); });
-      } },
-    { id: "layer-duplicate", label: t("Duplicate Layer"), key: "d", mods: "⌘",
-      disabled: selected.length !== 1 || !inspected || isPage(inspected.layer),
-      run: () => duplicateLayer(selected[0]) },
-    { id: "layer-visibility", label: inspected && !rowDraws(inspected) ? t("Show") : t("Hide"),
-      key: "h", mods: "⇧⌘", disabled: settingsOpen || !inspected,
-      run: () => { if (inspected) patchShared(inspected.layer, { enabled: !rowDraws(inspected) }); } },
-    { id: "layer-lock", label: inspected?.layer.locked ? t("Unlock") : t("Lock"),
-      key: "l", mods: "⇧⌘", disabled: settingsOpen || !inspected || isPage(inspected.layer),
-      run: () => { if (inspected) patchShared(inspected.layer, { locked: !inspected.layer.locked }); } },
-    // Delete/Backspace reach this through their own listener (see above),
-    // which stands aside in text fields; the shortcut here is display-only.
-    { id: "layer-remove", label: t("Remove Layer"), shortcut: "⌫", disabled: !removable,
-      run: () => onRemoveLayer(selected[selected.length - 1]) },
-    { id: "settings", label: t("Settings…"), key: ",", mods: "⌘", run: () => setSettingsOpen((open) => !open) },
-    { id: "view-label", label: t("Label"), key: "1", run: () => show2d("art") },
-    { id: "view-mask", label: t("Mask"), key: "2", run: () => show2d("mask") },
-    { id: "view-rendered", label: t("Rendered"), key: "3", run: () => setViewMode("rendered") },
-    { id: "view-can", label: t("Can"), key: "4", run: () => setViewMode("can") },
-    { id: "view-one-can", label: t("One Can"), disabled: viewMode !== "can", run: () => setCans(1) },
-    { id: "view-four-pack", label: t("Four-Pack"), disabled: viewMode !== "can", run: () => setCans(4) },
-    // ⌘B is display-only: SidebarProvider's own listener handles the key.
-    { id: "layers", label: t("Layers"), shortcut: "⌘B", run: () => setSidebarOpen((open) => !open) },
-    { id: "rulers", label: t("Rulers"), key: "r",
-      disabled: !twoD, run: () => setShowRulers((shown) => !shown) },
-    { id: "guides", label: t("Guides"), key: "g",
-      run: () => setShowGuides((shown) => !shown) },
-    // Zoom about the pane centre (the 3D views dolly their camera).
-    { id: "zoom-in", label: t("Zoom In"), key: "=", mods: "⌘", run: () => zoomTo((z) => z * ZOOM_FACTOR) },
-    { id: "zoom-out", label: t("Zoom Out"), key: "-", mods: "⌘", run: () => zoomTo((z) => z / ZOOM_FACTOR) },
-    { id: "zoom-fit", label: t("Zoom to Fit"), key: "0", mods: "⌘", run: () => zoomTo(() => 1) },
-    { id: "unit-in", label: t("Inches"), run: () => setUnit("in") },
-    { id: "unit-mm", label: t("Millimetres"), run: () => setUnit("mm") },
-    { id: "unit-pt", label: t("Points"), run: () => setUnit("pt") },
-    { id: "unit-px", label: t("Pixels"), run: () => setUnit("px") },
-    { id: "theme-system", label: t("System"), run: () => setTheme("system") },
-    { id: "theme-light", label: t("Light"), run: () => setTheme("light") },
-    { id: "theme-dark", label: t("Dark"), run: () => setTheme("dark") },
-    { id: "help-guide", label: t("Captiva Guide"), run: () => void openGuide() },
-  ];
-  /** The check rows' state, for the menus and the palette alike. */
-  const checked = {
-    "pdf-cmyk": render.cmykPdf,
-    "view-label": view === "label",
-    "view-mask": view === "mask",
-    "view-can": view === "can",
-    "view-rendered": view === "rendered",
-    "view-one-can": cans === 1,
-    "view-four-pack": cans === 4,
-    layers: sidebarOpen,
-    rulers: showRulers,
-    guides: showGuides,
-    "unit-in": unit === "in",
-    "unit-mm": unit === "mm",
-    "unit-pt": unit === "pt",
-    "unit-px": unit === "px",
-    "theme-system": theme === "system",
-    "theme-light": theme === "light",
-    "theme-dark": theme === "dark",
-  };
-  const index = Object.fromEntries(commands.map((c) => [c.id, c])) as Record<string, Command>;
-  const byId = (id: string): Command => {
-    const c = index[id];
-    if (!c) throw new Error(`Unknown command: ${id}`);
-    return c;
-  };
-  const commandsRef = useRef(commands);
-  commandsRef.current = commands;
-  /** Run command `id` the way its ⌘ key does: commit the focused field's
-   *  held typing, then look the command up again, since the commit can
-   *  change what it acts on and whether it is enabled. */
-  const runAfterDraft = (id: string) => {
-    commitFieldDraft();
-    const cmd = commandsRef.current.find((c) => c.id === id);
-    if (cmd && !cmd.disabled) cmd.run();
-  };
 
   // Stable identities for the memoized panels, so a keystroke re-renders only
   // the inspector and the canvas (#605).

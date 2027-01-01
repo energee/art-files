@@ -1,6 +1,6 @@
 // useLayerGestures.ts — moving and resizing layers on the label: the drag and
-// resize handlers PreviewCompare calls, the arrow-key nudge (App.tsx listens
-// for the keys), and what a drag, a resize or a ruler guide snaps to. Each
+// resize handlers PreviewCompare calls, the arrow-key nudge (useEditorKeys.ts
+// listens for the keys), and what a drag, a resize or a ruler guide snaps to. Each
 // drag or resize is one undo step, which Escape takes back. The patch math is
 // model/editGestures.ts.
 import { useRef } from "react";
@@ -261,3 +261,4 @@ export function useLayerGestures({
 
   return { onDrag, onResize, cancelGesture, snapGuidePoint, nudge };
 }
+export type LayerGestures = ReturnType<typeof useLayerGestures>;
