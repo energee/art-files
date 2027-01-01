@@ -117,7 +117,7 @@ it("keeps a value typed into a label-only legacy layer", () => {
   expect(rebindLabel(l, lolevMaster(), other()).label.values["custom-abc"]).toEqual(line("TYPED"));
 });
 
-// Its image stays reachable too: App's liveImages (and so the saved
+// Its image stays reachable too: useLabelArt's liveImages (and so the saved
 // archive) keeps only assets referencedAssetIds still finds.
 it("keeps a label-only image layer's asset referenced across a rebind", () => {
   const logo = lolevMaster().layers.find((l) => l.id === "logo") as Extract<Master["layers"][number], { kind: "image" }>;
