@@ -256,6 +256,9 @@ export function drawPlate(
   // unkerned to match (fonts.ts), so the preview must paint unkerned too, or
   // a kern-table family shows tighter on screen than it prints (#86).
   c.fontKerning = "none";
+  // Match the unhinted print metrics used for planning, rather than snapping
+  // glyph advances to the host's screen-pixel grid before this plate scales.
+  c.textRendering = "geometricPrecision";
 
   // Plate background — mirrors buildArtPdf / buildMaskPdf.
   c.fillStyle = L.WHITE_HEX;

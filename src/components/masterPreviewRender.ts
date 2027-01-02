@@ -235,6 +235,7 @@ export async function renderMasterSnapshot({ master, label, assets }: MasterSnap
     const ctx = measureCanvas.getContext("2d");
     if (!ctx) throw new Error("Could not create the preview measurement canvas");
     ctx.fontKerning = "none";
+    ctx.textRendering = "geometricPrecision";
     const measure: MeasureFace = (text, size, face, id = family) => {
       ctx.font = `${catalog.FACE_WEIGHT[face]} ${size}px ${catalog.labelFontCss(id)}`;
       return ctx.measureText(text).width;

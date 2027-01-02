@@ -4,7 +4,7 @@ import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -65,7 +65,7 @@ async function stop() {
   browser = undefined;
 }
 
-async function start() {
+async function start({ recovering = false } = {}) {
   app = spawn(executable, [], { env: environment, windowsHide: false, stdio: 'ignore' });
   await new Promise((resolve, reject) => { app.once('spawn', resolve); app.once('error', reject); });
   await writeFile(join(root, 'app-pid.txt'), String(app.pid));
@@ -81,15 +81,13 @@ async function start() {
   page.setDefaultTimeout(20_000);
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-  await page.getByRole('combobox', { name: 'Master', exact: true }).waitFor();
+  if (!recovering) await page.getByRole('combobox', { name: 'Master', exact: true }).waitFor();
 }
 
 async function command(label) {
   await page.keyboard.press('Control+k');
   await page.getByPlaceholder('Type a command…').fill(label);
-  const item = page.locator(`[data-slot="command-item"][data-value$=${JSON.stringify(` ${label}`)}]`);
-  await item.waitFor();
-  assert.notEqual(await item.getAttribute('data-disabled'), 'true', `Disabled command: ${label}`);
+  const item = page.locator(`[data-slot="command-item"][data-value$=${JSON.stringify(` ${label}`)}]:not([data-disabled="true"])`);
   await item.click();
   await page.getByPlaceholder('Type a command…').waitFor({ state: 'hidden' });
 }
@@ -102,6 +100,11 @@ async function nativeFile(mode, file, action) {
   { timeout: 30_000, windowsHide: true, signal: controller.signal });
   try {
     await Promise.all([dialog, action()]);
+    // Closing the picker only starts the read. The old tab can still show
+    // editable layers until the opened document replaces it.
+    if (mode === 'Open' && file.endsWith('.label')) {
+      await page.getByRole('tab', { selected: true, name: basename(file, '.label'), exact: true }).waitFor();
+    }
   } finally {
     controller.abort();
     await dialog.catch(() => {});
@@ -246,7 +249,7 @@ async function exerciseCleanInstall() {
 
   await command('Save Master As…');
   let review = page.getByRole('dialog', { name: 'Save Master As', exact: true });
-  await review.getByRole('checkbox', { name: 'Promote all label changes', exact: true }).click();
+  await review.getByRole('checkbox', { name: 'Select all label changes', exact: true }).click();
   await nativeFile('Save', master, () => review.getByRole('button', { name: 'Save Master As', exact: true }).click());
   await review.waitFor({ state: 'hidden' });
   const originalMaster = await inspect(master, 'master', document => document.layers.some(layer => layer.id === 'name' && valueText(layer.lines) === 'WINDOWS SAVED EDIT'));
@@ -265,6 +268,7 @@ async function exerciseCleanInstall() {
   await inspect(label, 'label', document => document.masterId === updatedMaster.id);
   await command('Close Tab');
   await nativeFile('Open', master, () => command('Open Master…'));
+  await page.getByRole('combobox', { name: 'Master', exact: true }).filter({ hasText: updatedMaster.name }).waitFor();
   await expectValue('name', 'WINDOWS MASTER UPDATE');
   // Persist this separate master-open tab before closing it, so it cannot
   // leave an unrelated draft in the crash-recovery case.
@@ -293,7 +297,7 @@ async function exerciseCleanInstall() {
   await page.screenshot({ path: join(output, 'before-crash.png') });
   // Force-kill the native process tree: no beforeunload, orderly quit or save.
   await stop();
-  await start();
+  await start({ recovering: true });
   const recovery = page.getByRole('dialog', { name: 'Restore unsaved changes?', exact: true });
   await recovery.getByRole('button', { name: /^Restore(?: All)?$/ }).click();
   await recovery.waitFor({ state: 'hidden' });

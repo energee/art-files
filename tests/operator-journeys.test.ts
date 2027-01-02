@@ -213,10 +213,10 @@ it("rejects mixed wrong and incomplete files without replacing an unsaved label 
           page.waitForEvent("filechooser"), command(page, "Open portable project…"),
         ]);
         await chooser.setFiles(path);
+        await page.getByText(item.error, { exact: false }).waitFor();
       } else {
-        await openFile(page, "Open Label…", path);
+        await openFile(page, "Open Label…", path, item.error);
       }
-      await page.getByText(item.error, { exact: false }).waitFor();
       await expectLayer(page, "name", "UNSAVED SURVIVOR");
       await expectLayer(page, "abv", "7.9");
       // Rejected provisional tabs must roll back, not strand the draft behind

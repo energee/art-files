@@ -106,6 +106,9 @@ function unkernedContext(): CanvasRenderingContext2D {
   const ctx = document.createElement("canvas").getContext("2d");
   if (!ctx) throw new Error(t("Could not create the font measurement canvas."));
   ctx.fontKerning = "none";
+  // Print geometry must not inherit a platform's small-screen font hinting:
+  // Linux otherwise rounds glyph advances before the plate scales them.
+  ctx.textRendering = "geometricPrecision";
   return ctx;
 }
 

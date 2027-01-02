@@ -1,6 +1,6 @@
 import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { build, preview, type PreviewServer } from "vite";
@@ -108,14 +108,31 @@ export async function command(page: Page, label: string) {
   // The shortcut is a separate child of the item, not part of its value.
   const item = page.locator(`[data-slot="command-item"][data-value$=${JSON.stringify(` ${label}`)}]`);
   await item.waitFor({ state: "visible" });
-  expect(await item.getAttribute("data-disabled")).not.toBe("true");
+  // Commands can stay disabled while an opened document finishes loading.
+  // Observe availability, without reissuing the command or bypassing its guard.
+  await expect.poll(() => item.getAttribute("aria-disabled"), {
+    timeout: 15_000, message: `${label} must become available in the command palette`,
+  }).toBe("false");
   await item.click();
   await page.getByPlaceholder("Type a command…").waitFor({ state: "hidden" });
 }
 
-export async function openFile(page: Page, label: "Open Label…" | "Open Master…", path: string) {
+export async function openFile(page: Page, label: "Open Label…" | "Open Master…", path: string, expectedError?: string) {
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), command(page, label)]);
   await chooser.setFiles(path);
+  if (expectedError) {
+    await page.getByText(expectedError, { exact: false }).waitFor();
+  } else if (label === "Open Label…") {
+    // Setting the input only starts the read. The selected file-stem tab is
+    // published after document/asset adoption, unlike the provisional layer
+    // list, which can still belong to the startup master.
+    await page.getByRole("tab", {
+      selected: true, name: basename(path).replace(/\.label$/i, ""), exact: true,
+    }).waitFor();
+    await page.getByRole("status").filter({
+      hasText: "Loading file… Wait before saving or exporting.",
+    }).waitFor({ state: "hidden" });
+  }
 }
 
 async function editLayer(page: Page, id: string) {

@@ -26,6 +26,7 @@ that section to the new version (see .agents/release-steward.md).
 ### Editing and preview
 - Align layers to each other or to the trim and undo the alignment in one step. Nudge by 0.1 pt, hold Shift to constrain movement or resizing, and use Alt or Option to bypass snapping. Pinching on a resize handle no longer changes the artwork.
 - Set the first text baseline or line spacing, widen a box to fit, and separate crowded lines. Halfway values round away from zero when typing, dragging or resizing. Barcode module widths retain four decimal places in points.
+- Small and rotated text in Linux previews now follows the approved label and White Ink layout more closely, instead of stretching as character widths round to whole pixels.
 - Revisit earlier edits through **Edit history**. Undo and Redo restore artwork, label edits and the save destination when switching masters.
 - Navigate tabs with the keyboard, search commands by shortcut and turn off single-key shortcuts in **Settings → Keyboard**. The preview status bar keeps its familiar controls, with clearer focus and shortcut hints that follow your settings.
 - Tab selection, artwork slots, checkboxes and field errors are easier to see in both themes. Dialog controls fit smaller screens, respect reduced motion and keep keyboard focus with the task.
