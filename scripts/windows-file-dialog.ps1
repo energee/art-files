@@ -57,8 +57,9 @@ public static class CaptivaPicker {
             string type = ClassOf(hwnd);
             int id = GetDlgCtrlID(hwnd);
             if (type == "Edit" || type == "Button") controls.Add(type + ":" + id);
-            // Filename in the common dialog's combo, never Search or Address.
-            if (type == "Edit" && id == 1001 && IsWindowEnabled(hwnd)) edit = hwnd;
+            // The shell exposes File name as a standalone edit (Open) or
+            // the edit inside a combo (Save As). Never type into Search.
+            if (type == "Edit" && (id == 1148 || id == 1001) && IsWindowEnabled(hwnd)) edit = hwnd;
             if (type == "Button" && id == 1) button = hwnd;
             return true;
         }, IntPtr.Zero);
