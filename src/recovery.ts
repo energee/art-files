@@ -33,7 +33,8 @@ export type RecoveredMaster = { edited: Uint8Array; base: Uint8Array };
  *  but never enough to authorize reconnecting a file.
  *  `master`: set while the master has unsaved edits; absent, and on snapshots
  *  from before it, the master reopens from disk.
- *  `splitArt`: `bytes` is label.json alone, its art in the record at artKey. */
+ *  `splitArt`: `bytes` is a ZIP containing only label.json, with the art
+ *  in a separate archive at artKey. */
 export type RecoverySnapshot = {
   name: string; bytes: Uint8Array; savedAt: number; filePath?: string; fileModifiedAt?: number; fileVersion?: FileVersion;
   master?: RecoveredMaster; splitArt?: boolean;

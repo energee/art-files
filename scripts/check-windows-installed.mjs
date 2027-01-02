@@ -153,8 +153,8 @@ async function inspect(file, kind, predicate) {
 }
 
 function snapshotDocument(record) {
-  const bytes = Uint8Array.from(record.bytes);
-  return record.splitArt ? JSON.parse(new TextDecoder().decode(bytes)) : archiveDocument(bytes, 'label');
+  // Splitting out the artwork leaves a ZIP containing label.json.
+  return archiveDocument(Uint8Array.from(record.bytes), 'label');
 }
 
 // Read committed recovery data only. Never seed storage or call application IPC.
@@ -171,7 +171,7 @@ async function committedRecovery() {
         tx.oncomplete = () => {
           db.close();
           resolve(records.result.filter(record => record?.bytes).map(record => ({
-            bytes: Array.from(record.bytes), splitArt: !!record.splitArt, filePath: record.filePath,
+            bytes: Array.from(record.bytes), filePath: record.filePath,
           })));
         };
         tx.onerror = () => { db.close(); reject(tx.error); };
