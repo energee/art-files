@@ -182,7 +182,7 @@ async function committedRecovery() {
 
 async function exerciseUpgrade(installer) {
   const label = join(files, 'Café before upgrade.label');
-  const oldBinary = await readFile(executable);
+  const before = createHash('sha256').update(await readFile(executable)).digest('hex');
   await start();
   await command('Dark');
   await page.locator('html[data-theme="dark"]').waitFor();
@@ -199,11 +199,10 @@ async function exerciseUpgrade(installer) {
   // NSIS consumes /D as its final argument, unquoted even for paths with spaces.
   await runFile(installer, ['/S', `/D=${dirname(executable)}`],
     { timeout: 120_000, windowsHide: true, windowsVerbatimArguments: true });
-  const installed = await readFile(executable);
-  assert(!oldBinary.equals(installed), 'Upgrade did not replace the old executable');
-  assert(installed.equals(await readFile('src-tauri/target/release/label-lab.exe')), 'Wrong upgrade candidate');
-  evidence.upgrade = { before: createHash('sha256').update(oldBinary).digest('hex'),
-    after: createHash('sha256').update(installed).digest('hex') };
+  const after = createHash('sha256').update(await readFile(executable)).digest('hex');
+  assert.notEqual(after, before, 'Upgrade did not replace the old executable');
+  assert.equal(after, process.env.CAPTIVA_NSIS_SHA256, 'Wrong upgrade candidate');
+  evidence.upgrade = { before, after };
   await start();
   await page.locator('html[data-theme="dark"]').waitFor();
   await nativeFile('Open', label, () => command('Open Label…'));

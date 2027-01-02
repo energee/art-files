@@ -95,6 +95,20 @@ jobs:
           npm ci
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run desktop:build -- --bundles nsis -- --locked
+      - name: Identify the executable shipped inside the Windows installer
+        if: runner.os == 'Windows'
+        run: |
+          $installers = @(Get-Item .\src-tauri\target\release\bundle\nsis\Captiva_*-setup.exe)
+          if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)" }
+          $setup = $installers[0].FullName
+          # Tauri patches the bundled executable with the NSIS updater marker,
+          # then restores the unpatched Cargo output. Only the payload should match.
+          $payload = Join-Path $env:RUNNER_TEMP 'captiva-payload'
+          7z e $setup label-lab.exe "-o$payload" -y
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $digest = (Get-FileHash -LiteralPath "$payload\label-lab.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "CAPTIVA_NSIS_INSTALLER=$setup" >> $env:GITHUB_ENV
+          "CAPTIVA_NSIS_SHA256=$digest" >> $env:GITHUB_ENV
       - name: Upgrade an installed release with saved files and preferences
         if: runner.os == 'Windows'
         timeout-minutes: 8
@@ -111,9 +125,7 @@ jobs:
           Remove-Item Env:GH_TOKEN
           $install = Start-Process $setup -ArgumentList "/S /D=$env:RUNNER_TEMP\Captiva" -Wait -PassThru
           if ($install.ExitCode) { throw "Previous installer exited with $($install.ExitCode)" }
-          $installers = @(Get-Item .\src-tauri\target\release\bundle\nsis\Captiva_*-setup.exe)
-          if ($installers.Count -ne 1) { throw 'Expected a single upgrade candidate' }
-          $env:CAPTIVA_UPGRADE_INSTALLER = $installers[0].FullName
+          $env:CAPTIVA_UPGRADE_INSTALLER = $env:CAPTIVA_NSIS_INSTALLER
           ./scripts/run-windows-installed.ps1 -Executable "$env:RUNNER_TEMP\Captiva\label-lab.exe"
           $uninstall = Start-Process "$env:RUNNER_TEMP\Captiva\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($uninstall.ExitCode -or (Test-Path "$env:RUNNER_TEMP\Captiva\label-lab.exe")) { throw 'Could not remove upgrade fixture' }
@@ -123,9 +135,7 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 5
         run: |
-          $installers = @(Get-Item .\src-tauri\target\release\bundle\nsis\Captiva_*-setup.exe)
-          if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)" }
-          $setup = $installers[0]
+          $setup = Get-Item -LiteralPath $env:CAPTIVA_NSIS_INSTALLER
           $install = Start-Process $setup.FullName -ArgumentList "/S /D=$env:RUNNER_TEMP\Captiva" -Wait -PassThru
           if ($install.ExitCode) { throw "NSIS exited with $($install.ExitCode)" }
           $binary = Get-Item "$env:RUNNER_TEMP\Captiva\label-lab.exe"
@@ -133,9 +143,8 @@ jobs:
           $info = $binary.VersionInfo
           $actual = "$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart)"
           if ($actual -ne $version) { throw "Installed version $actual differs from $version" }
-          $built = Get-FileHash -Algorithm SHA256 .\src-tauri\target\release\label-lab.exe
           $installed = Get-FileHash -Algorithm SHA256 $binary.FullName
-          if ($built.Hash -ne $installed.Hash) { throw 'NSIS installed different executable bytes' }
+          if ($env:CAPTIVA_NSIS_SHA256 -ne $installed.Hash) { throw 'NSIS installed different executable bytes' }
           New-Item -ItemType Directory -Force out/webview2 | Out-Null
           $packages = foreach ($item in @($setup, $binary)) {
             $trust = (Get-AuthenticodeSignature -LiteralPath $item.FullName).Status.ToString()
