@@ -31,7 +31,7 @@ Esc or a click away finishes the edit and **keeps what you typed**, as in Figma 
 
 Select part of a line and hit Bold or White ink underlay to wrap just that span. Type `**bold**` or `_white ink_` and it becomes a run. The markers vanish. A run can span several words (`**GOVERNMENT WARNING:**`) and keeps its style when the line wraps or justifies. There is no escape hatch for a literal pair.
 
-In **Rendered** and **Can**, or when the text isn't visible on the sheet, use the inspector's text field. `⇧Tab` from that field reaches its toolbar.
+If the text isn't visible on the sheet or the can, use the inspector's text field. `⇧Tab` from that field reaches its toolbar.
 
 For **Style**, double-click the text or click **T**. Type to filter suggestions, then click a match or use the arrow keys and Enter. To keep your own wording, type it and press Enter without selecting a suggestion. A new value joins the master's list only when you finish editing, never letter by letter.
 
@@ -49,11 +49,14 @@ With a finger, a layer moves once you have dragged a little further, and a touch
 
 While you drag or resize:
 
-- Layers **snap** to other layers' edges and middles, and to page guides (including ones you pulled off the rulers)
-- **Fuchsia** lines are another layer. **Blue** lines are a page guide
+- Layers **snap** within 6 screen pixels of another layer's edge or middle, or a page guide, at any zoom. Hold **Alt** (Option on Mac) to bypass snapping temporarily.
+- Hold **Shift** when dragging to move along one axis. Hold **Shift** while resizing to keep proportions.
+- **Fuchsia** lines are another layer. **Blue** lines are a page guide. The X and Y indicators describe the alignment.
 - A badge reads how far you travelled, or the width and height while resizing, in the unit the rulers use (View → Units)
 
-Arrow keys nudge **1 point**. Shift makes it **10**. They stay out of the way while you're typing or a menu is open.
+Arrow keys nudge **1 point**. Shift makes it **10**. Alt (Option on Mac) makes it **0.1** on the canvas. They stay out of the way while you're typing or a menu is open.
+
+In the flat preview, expand **Position controls** to toggle snapping, choose a step, nudge the selection or centre it on the trim. Moving several layers keeps their spacing. Select a single layer to adjust its size.
 
 Locked layers don't move on the canvas. Powered-off layers don't draw and you can't click them.
 
@@ -65,4 +68,4 @@ Loaded texture and mask **files** are not on that stack. Stepping back never re-
 
 ## What you're actually changing
 
-Moving a name, restyling gold, typing this beer: that's the **label**. Promote those overrides in Save Master when they should become the template. Adding a layer or a variant is already a master edit. It will be on the review.
+Moving a name, restyling gold, typing this beer: that's the **label**. Promote those overrides in Save Master when they should become the template. **Add layer** saves the layer with this label unless you're editing a variant. In that case the new layer belongs to the variant. Adding a variant changes the master.

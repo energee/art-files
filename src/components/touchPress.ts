@@ -16,11 +16,11 @@ const DRAG_THRESHOLD_PX = 3;
 
 /** Two finger taps on the same layer this close (ms) open it in place, like
  *  a double-click. */
-export const DOUBLE_TAP_MS = 300;
+const DOUBLE_TAP_MS = 300;
 
 /** How far (px) a finger may drift between landing and lifting and still
  *  count as a tap: a real fingertip rolls a few px. */
-export const TAP_SLOP_PX = 10;
+const TAP_SLOP_PX = 10;
 
 /** A pointer position in client px. */
 export type Point = { x: number; y: number };

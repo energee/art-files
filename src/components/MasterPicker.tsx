@@ -1,67 +1,23 @@
-// MasterPicker.tsx — the head of the sidebar, above the Layers list: a Select
-// listing known masters (the library index — masters.ts), and nothing else.
-// Picking another library master switches at once, with no confirm card: the
-// rebind (model/rebindLayers.ts) is one undoable step, and App's toast names
-// what it set aside and offers Undo (⌘Z) — as Delete Variant does.
-//
-// The file verbs stay in the File menu — Open Master…, and forking the
-// template with File → Save Master As…, which mints a new master id, rebinds
-// this document onto it and actually writes the file (the old "Duplicate as
-// new master…" did all of that except the writing). The ONE exception is
-// "Save Master…/Save Variant…" button at the end of the Select's row (not a
-// row of its own, which pushed the Layers list down), shown only while there
-// is something to save: a save writes into whichever version this Select
-// names, so the picker is where you can see the target while choosing to
-// write it.
-// It runs the File menu's own Save Master (App's requestMasterSave) — the
-// same direct write or review, same dirty gate, no second path.
-//
-// The menu answers one question — WHICH VERSION AM I EDITING — in three
-// registers (docs/plans/label-first-editing.md, Task 12):
-//   * the current master's variants, listed under it as versions of it.
-//     Picking one switches to it, which is what makes a promotion land in
-//     `variants.<id>.layers` instead of the base master. The same selection
-//     shows that version on this label.
-//   * the other masters in the library, which are a REBIND: picking one
-//     switches this label onto it at once. A remembered one carries an X at the right of its
-//     row that takes it off the library without picking it. The removal is
-//     said in plain view under the Select — the file stays where it is — with
-//     an Undo, since re-adding it would otherwise mean browsing to the file.
-//   * actions at the foot: New Variant, plus Rename Variant… and Delete
-//     Variant while a variant is the version (they were permanent buttons
-//     under the Select; a red Delete always in reach was the wrong default).
-// The current master heads the menu with no heading of its own; the others
-// sit under an "Other masters" heading, and
-// every master row carries a second line — its file name and the day it was
-// last opened, saved or picked here (the index's lastSeen) — because two
-// masters can share a name (a fork keeps it until renamed).
-// Deleting a variant (Delete Variant in the menu) is one undoable edit, so it
-// asks no confirm; the same status line says so, naming ⌘Z, while the master
-// is still the one the delete left — not after an undo, another edit to the
-// master, or an Open — and until the menu is used again (#426).
-// Only the middle one resolves a file, so the sentinels are intercepted in
-// onValueChange before any rebind is considered.
-import { CornerDownRight, X } from "lucide-react";
+// The picker switches the working master or variant. File and variant edits
+// live in a separate menu: navigating a list of versions cannot delete one.
+// Library switches and variant deletions are undoable. Library management,
+// including removal and its Undo, stays in Master Library.
+import { CornerDownRight, Ellipsis, FilePlus, FolderOpen, Library, Pencil, Plus, Save, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
-import { useTranslation } from "@/i18n";
+import { t, useTranslation } from "@/i18n";
 import { Button } from "@/components/ui/button";
-import { t } from "@/i18n";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
+  DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { shortcutLabel } from "@/keys";
-import type { MasterAssets } from "@/model/files";
 import type { Master } from "@/model/layers";
-import type { MasterIndexEntry } from "@/masters";
+import type { MasterIndexEntry, ResolvedMaster } from "@/masters";
 import {
   Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { errMsg, shortDate } from "@/lib/utils";
 import { recentTitles } from "@/recent";
-const stop = (e: React.SyntheticEvent) => e.stopPropagation();
-
-/** The menu's non-library rows (see the header note). No master id can
- *  collide with either — a minted one is always `master-…`. */
-const NEW_VARIANT = "__new-variant";
-const RENAME_VARIANT = "__rename-variant";
-const DELETE_VARIANT = "__delete-variant";
 const VERSION = "__version:";
 
 /** One dropdown row — just enough to render and pick. The full Master is
@@ -120,17 +76,15 @@ export function MasterPicker(props: {
    *  argument, which exists for a DIFFERENT caller — openProject, resolving
    *  a `.label`'s masterHint, the exact file that label was saved against,
    *  before the index's path for that id (#405). */
-  resolve: (id: string) => Promise<{ master: Master; assets: MasterAssets } | null>;
-  /** Commits a rebind onto `target`, as soon as it is picked and resolved.
-   *  The caller rebinds its own live document (App.tsx's commitRebind) and
-   *  reports what was set aside. The resolved template assets ride along so
-   *  the caller adopts them without a second file read. */
-  onMaster: (target: Master, assets: MasterAssets) => void | Promise<void>;
+  resolve: (id: string) => Promise<ResolvedMaster | null>;
+  /** Propose a switch against the live label. The editor owns displacement
+   * review, undo and adoption of the assets resolved here. */
+  onMaster: (target: ResolvedMaster) => void | Promise<void>;
   /** The variant being edited, or null for the base master. */
   version: string | null;
   /** Switch the working version. Null is the base master. */
   onVersion: (id: string | null) => void;
-  /** Edit → New Variant: adds an empty variant to this master, switches it
+  /** New Variant adds an empty variant to this master, switches it
    *  on for this label, and returns its id so the inline name field can open
    *  on it — the one moment a fresh variant is worth naming. */
   onNewVariant: () => string;
@@ -138,10 +92,15 @@ export function MasterPicker(props: {
   onRenameVersion: (id: string, name: string) => void;
   /** Deletes a variant from the master. Undoable, so no confirm. */
   onRemoveVersion: (id: string) => void;
-  /** File → Save Master…, the button beside the Select while `templateMoved`:
-   *  writes into whichever version the Select names, through the review
-   *  when the label has something to promote. */
+  /** Run the existing File commands, including draft commit and save review. */
+  onOpenMaster: () => void;
+  onEditMaster: () => void;
+  canEdit: boolean;
+  onLibrary: () => void;
   onSaveMaster: () => void;
+  onSaveMasterAs: () => void;
+  canSave: boolean;
+  canSaveAs: boolean;
   /** The save button's text — File → Save Master…'s own title ("Save
    *  Master…", or "Save Variant…" on a variant), so the two always match. */
   saveLabel: string;
@@ -149,9 +108,6 @@ export function MasterPicker(props: {
    *  overrides alone don't show the button: they are this beer's, ⌘S saves
    *  them, and File → Save Master… still offers to promote them. */
   templateMoved: boolean;
-  /** Drop a remembered master from this computer's library. The file stays.
-   *  Resolves to an undo that puts it back (masters.ts's removeFromLibrary). */
-  onForget: (id: string) => Promise<() => Promise<void>>;
 }): React.JSX.Element {
   const { t: translate } = useTranslation();
   const [resolvingId, setResolvingId] = useState<string | null>(null);
@@ -159,10 +115,7 @@ export function MasterPicker(props: {
   const [unopenedMaster, setUnopenedMaster] = useState<string | null>(null);
   /** onMaster is running (index write, asset decode): a second pick in that
    *  window would rebind the label twice, so the Select is disabled. */
-  const [committing, setCommitting] = useState(false);
-  /** The last library removal, shown with its Undo until the next one or
-   *  until the menu is used again. */
-  const [removed, setRemoved] = useState<{ name: string; undo: () => Promise<void> } | null>(null);
+  const busy = resolvingId !== null;
   /** The last variant deleted here, named in the status line with its ⌘Z
    *  until the menu is used again. `after` is the master the delete produced
    *  (the first one seen without the variant); the note shows only while that
@@ -176,63 +129,44 @@ export function MasterPicker(props: {
   /** The variant whose name is being edited inline, or null. */
   const [naming, setNaming] = useState<string | null>(null);
 
-  const closeAll = () => {
-    setResolvingId(null);
+  // Clear feedback when the operator opens a menu, not on value change.
+  // Removing the selected variant can make Select report its fallback value
+  // while reconciling its items. That's not another user action.
+  const onMenuOpen = (open: boolean) => {
+    if (!open) return;
     setError("");
     setUnopenedMaster(null);
-    setRemoved(null);
     setDeleted(null);
   };
 
-  /** The ids whose removal is running. A ref, not state: two presses in one
-   *  tick would both read stale state, and the second removal's empty undo
-   *  would replace the real one. A set, so one finishing removal does not
-   *  clear another's guard. */
-  const forgetting = useRef(new Set<string>());
   /** This picker's trigger. Not getElementById: every open tab keeps its
    *  editor mounted, so the page holds one #master-picker per tab. */
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  const forget = async (id: string) => {
-    if (forgetting.current.has(id)) return;
-    forgetting.current.add(id);
-    const name = props.library[id]?.name ?? id;
-    try {
-      const undo = await props.onForget(id);
-      setDeleted(null);
-      setRemoved({ name, undo });
-    } finally {
-      forgetting.current.delete(id);
-    }
-  };
-
-  /** Resolve the selected master and switch to it. ⌘Z undoes the switch
-   *  like any other edit, so there is nothing to confirm. */
+  /** Carry the actual source path through review, not a second index lookup. */
   const pickEntry = async (id: string) => {
     if (id === props.master.id) return;
-    setError("");
-    setUnopenedMaster(null);
     setResolvingId(id);
-    const r = await props.resolve(id);
-    setResolvingId(null);
-    if (!r) { setUnopenedMaster(props.library[id]?.name ?? id); return; }
-    setCommitting(true);
     try {
-      await props.onMaster(r.master, r.assets);
-      closeAll();
+      const r = await props.resolve(id);
+      if (!r) { setUnopenedMaster(props.library[id]?.name ?? id); return; }
+      await props.onMaster(r);
     } catch (err) {
       setError(errMsg(err));
     } finally {
-      setCommitting(false);
+      setResolvingId(null);
     }
   };
 
   /** The working version, narrowed once so the variant verbs below need no
    *  non-null assertion in their handlers. */
   const version = props.version;
+  const selectedId = version === null ? props.master.id : VERSION + version;
   /** "Brewery" on the base version, "Brewery / Collab" while editing one. */
   const versionName = props.master.variants.find((v) => v.id === version)?.name;
   const editing = versionName ? `${props.master.name} / ${versionName}` : props.master.name;
+  // Don't let the closing menu take focus away from the inline name field.
+  const nameField = useRef<HTMLInputElement>(null);
   /** Every OTHER master in the library — this one already heads the menu. */
   const others = Object.entries(props.library).filter(([id]) => id !== props.master.id);
   const details = entryDetails([
@@ -255,33 +189,28 @@ export function MasterPicker(props: {
     <div className="px-2 py-2 titlebar:pt-1">
       <div className="flex items-center gap-1.5">
       <Select
-        value={props.version === null ? props.master.id : VERSION + props.version}
-        // Also while a switch commits: a second pick would rebind twice.
-        disabled={resolvingId !== null || committing}
+        value={selectedId}
+        disabled={busy}
+        onOpenChange={onMenuOpen}
         onValueChange={(id) => {
-          if (!id) return;
-          closeAll();
-          if (id === NEW_VARIANT) { setNaming(props.onNewVariant()); return; }
-          // Shown only on a variant; never fall through to a rebind.
-          if (id === RENAME_VARIANT) { if (version !== null) setNaming(version); return; }
-          if (id === DELETE_VARIANT) {
-            if (version !== null) {
-              setDeleted({ id: version, name: versionName ?? version });
-              props.onRemoveVersion(version);
-            }
-            return;
-          }
+          if (!id || id === selectedId) return;
           if (id.startsWith(VERSION)) { props.onVersion(id.slice(VERSION.length)); return; }
           // The current master's own row means "the base version", not a
           // rebind onto itself.
           if (id === props.master.id) { props.onVersion(null); return; }
           void pickEntry(id);
         }}>
-        <SelectTrigger ref={triggerRef} id="master-picker" aria-label={translate("Master")} size="sm" className="min-w-0 flex-1">
-          <span className="text-muted-foreground">{translate("Master:")}</span>
-          <SelectValue>{editing}</SelectValue>
+        <SelectTrigger ref={triggerRef} id="master-picker" aria-label={translate("Master")} title={editing} size="sm" className="min-w-0 flex-1">
+          {!versionName && <span className="text-muted-foreground">{translate("Master:")}</span>}
+          <SelectValue className="min-w-0">
+            <span className="truncate">{props.master.name}</span>
+            {versionName && <>
+              <span className="text-muted-foreground">/</span>
+              <span className="max-w-[65%] shrink-0 truncate font-medium">{versionName}</span>
+            </>}
+          </SelectValue>
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent align="start" alignItemWithTrigger={false} className="min-w-[min(17rem,calc(100vw-1rem))]">
           <SelectGroup>
             <SelectItem value={props.master.id} label={props.master.name}>
               <MasterRow name={props.master.name} detail={details[props.master.id]} />
@@ -299,50 +228,64 @@ export function MasterPicker(props: {
             <SelectGroup>
               <SelectLabel>{translate("Other masters")}</SelectLabel>
               {others.map(([id, entry]) => (
-                <SelectItem key={id} value={id} label={entry.name}
-                  // The ✕ isn't focusable inside the listbox; Delete on the
-                  // highlighted row is its keyboard path. A held key is ignored so
-                  // it can't sweep through the rows below.
-                  aria-keyshortcuts={entry.inLibrary ? "Delete" : undefined}
-                  onKeyDown={entry.inLibrary ? (e) => {
-                    if (e.key !== "Delete" || e.repeat) return;
-                    e.preventDefault(); stop(e); void forget(id);
-                  } : undefined}
-                  // Remove is the row's own action, not a pick: every event it
-                  // fires stops here so the Select never sees a selection.
-                  // 44px on touch.
-                  action={entry.inLibrary && (
-                    <button type="button" aria-label={translate("Remove {{name}} from the library", { name: entry.name })}
-                      title={translate("Remove from the library (Delete). The file stays where it is.")}
-                      className="pointer-events-auto rounded-sm p-0.5 text-muted-foreground hover:text-destructive-text touch:grid touch:size-tap touch:place-items-center"
-                      onPointerDown={stop} onPointerUp={stop} onMouseUp={stop}
-                      onClick={(e) => { stop(e); void forget(id); }}>
-                      <X className="size-3.5" aria-hidden />
-                    </button>
-                  )}>
+                <SelectItem key={id} value={id} label={entry.name}>
                   <MasterRow name={entry.name} detail={details[id]} />
                 </SelectItem>
               ))}
             </SelectGroup>
           </>)}
-          <SelectSeparator />
-          <SelectItem value={NEW_VARIANT} className="text-attention-text">{translate("New Variant")}</SelectItem>
-          {version !== null && (<>
-            <SelectItem value={RENAME_VARIANT}>{translate("Rename Variant…")}</SelectItem>
-            <SelectItem value={DELETE_VARIANT} className="text-destructive-text">{translate("Delete Variant")}</SelectItem>
-          </>)}
         </SelectContent>
       </Select>
       {naming === null && props.templateMoved && (
-        <Button type="button" id="variant-save" size="xs" variant="attention"
-          className="shrink-0" onClick={props.onSaveMaster}>
-          {props.saveLabel}
+        <Button type="button" id="variant-save" size="icon-sm" variant="attention"
+          disabled={busy || !props.canSave} title={props.saveLabel} onClick={props.onSaveMaster}>
+          <Save aria-hidden /><span className="sr-only">{props.saveLabel}</span>
         </Button>
       )}
+      <DropdownMenu onOpenChange={onMenuOpen}>
+        <DropdownMenuTrigger disabled={busy} render={
+          <Button variant="ghost" size="icon-sm" aria-label={translate("Master actions")} title={translate("Master actions")} />
+        }>
+          <Ellipsis aria-hidden />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-max min-w-52 max-w-[calc(100vw-1rem)]"
+          finalFocus={() => nameField.current ?? true}>
+          <DropdownMenuGroup>
+            <DropdownMenuLabel className="max-w-64 truncate" title={editing}>{editing}</DropdownMenuLabel>
+            <DropdownMenuItem onClick={props.onOpenMaster}><FolderOpen />{translate("Open Master…")}</DropdownMenuItem>
+            <DropdownMenuItem onClick={props.onEditMaster} disabled={!props.canEdit}><Pencil />{translate("Edit Master…")}</DropdownMenuItem>
+            <DropdownMenuItem onClick={props.onLibrary}><Library />{translate("Master Library…")}</DropdownMenuItem>
+            <DropdownMenuItem variant="attention" disabled={!props.canSave} onClick={props.onSaveMaster}>
+              <Save />{props.saveLabel}
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!props.canSaveAs} onClick={props.onSaveMasterAs}><FilePlus />{translate("Save Master As…")}</DropdownMenuItem>
+          </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuLabel className="max-w-64 whitespace-normal">{translate("Variants belong to the shared master, not just this label.")}</DropdownMenuLabel>
+            <DropdownMenuItem onClick={() => setNaming(props.onNewVariant())}>
+              <Plus />{translate("New Variant")}
+            </DropdownMenuItem>
+            {version !== null && <>
+              <DropdownMenuItem onClick={() => setNaming(version)}>
+                <Pencil />{translate("Rename Variant…")}
+              </DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onClick={() => {
+                setDeleted({ id: version, name: versionName ?? version });
+                props.onRemoveVersion(version);
+              }}>
+                <Trash2 />{translate("Delete Variant")}
+              </DropdownMenuItem>
+            </>}
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
       </div>
       {naming !== null && (
         <input
+          ref={nameField}
           autoFocus
+          onFocus={(e) => e.currentTarget.select()}
           data-draft=""
           aria-label={translate("Variant name")}
           className="mt-1 w-full rounded-sm border border-sidebar-border bg-transparent px-2 py-1 text-xs"
@@ -352,8 +295,17 @@ export function MasterPicker(props: {
             // Keystrokes here are the field's alone — the sidebar's own
             // shortcuts must not see them.
             e.stopPropagation();
-            if (e.key === "Enter") commitName(naming, e.currentTarget.value);
-            if (e.key === "Escape") setNaming(null);
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter") {
+              e.preventDefault();
+              e.currentTarget.blur();
+              triggerRef.current?.focus();
+            }
+            if (e.key === "Escape") {
+              e.currentTarget.value = e.currentTarget.defaultValue;
+              setNaming(null);
+              triggerRef.current?.focus();
+            }
           }}
         />
       )}
@@ -361,19 +313,6 @@ export function MasterPicker(props: {
       {/* Always mounted: screen readers announce a change inside a live
           region that already exists, not one inserted with its text. */}
       <div role="status">
-        {removed && (
-          <p id="master-picker-removed" className="mt-1 px-1 text-[11px] text-muted-foreground">
-            {translate("Removed “{{name}}” from the library. The file stays where it is.", { name: removed.name })}{" "}
-            <Button type="button" size="xs" variant="link" className="h-auto p-0 text-[11px]"
-              onClick={() => {
-                // This button goes with the note: hand focus back to the picker.
-                triggerRef.current?.focus();
-                setRemoved(null); void removed.undo();
-              }}>
-              {translate("Undo")}
-            </Button>
-          </p>
-        )}
         {deleted?.after === props.master && (
           <p id="master-picker-deleted" className="mt-1 px-1 text-[11px] text-muted-foreground">
             {translate("Deleted “{{name}}”. {{shortcut}} brings it back.", { name: deleted.name, shortcut: shortcutLabel("⌘Z") })}

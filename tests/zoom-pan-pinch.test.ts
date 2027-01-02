@@ -47,5 +47,6 @@ it("fingers closing onto one spot zoom to the fitted view", () => {
 
 it("treats fingers that start on one spot as a pan, never NaN", () => {
   const v = { z: 2, x: -400, y: -300 };
-  expect(pinchView(R, v, P(400, 300), P(400, 300), P(390, 300), P(410, 300))).toEqual(v);
+  expect(pinchView(R, v, P(400, 300), P(400, 300), P(410, 310), P(430, 310)))
+    .toEqual({ z: 2, x: -380, y: -290 });
 });

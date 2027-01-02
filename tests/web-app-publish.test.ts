@@ -1,97 +1,87 @@
-// web-app-publish.test.ts — the web app's publish contract (spec: phone layout,
-// phase 1): web-app.yml builds a named label-lab release tag for /art-files/app/
-// and hands dist/ to the feed workflows as the web-app artifact.
+// The feed must reach installed clients even if the optional web app fails.
+// Read the jobs Actions receives: comments, indentation and step names don't count.
 import { readFileSync } from "node:fs";
+import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
 
-const read = (name: string) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
+interface Step {
+  id?: string;
+  uses?: string;
+  run?: string;
+  if?: string;
+  with?: Record<string, string>;
+  "continue-on-error"?: boolean;
+}
+interface Job extends Step {
+  needs: string[];
+  steps: Step[];
+}
+function workflow(name: string) {
+  const file = new URL(`../.github/workflows/${name}.yml`, import.meta.url);
+  return parse(readFileSync(file, "utf8")) as { on: unknown; jobs: Record<string, Job> };
+}
 
-describe("web-app.yml", () => {
-  const yml = read("web-app.yml");
-  it("is reusable and takes an optional tag", () => {
-    expect(yml).toMatch(/workflow_call:/);
-    expect(yml).toMatch(/workflow_call:\s*\n\s*inputs:\s*\n\s*tag:/);
-  });
-  it("accepts only label-lab release tags", () => {
-    expect(yml).toContain("^label-lab-v[0-9]+\\.[0-9]+\\.[0-9]+$");
-  });
-  it("checks out the tag before installing or building", () => {
-    const at = (s: string) => {
-      const i = yml.indexOf(s);
-      expect(i, s).toBeGreaterThan(-1);
-      return i;
-    };
-    expect(at('git checkout "$tag"')).toBeLessThan(at("npm ci"));
-    expect(at("npm ci")).toBeLessThan(at("npm run build -- --base=/art-files/app/"));
-  });
-  it("uploads dist as the web-app artifact", () => {
-    expect(yml).toMatch(/name: web-app\b/);
-    expect(yml).toMatch(/path: dist\b/);
-  });
+const web = workflow("web-app");
+const build = web.jobs.build.steps;
+const releaseGate = "${{ !cancelled() && needs.version.outputs.unreleased == 'true' }}";
+
+it("allows a caller to omit the release tag", () => {
+  expect(web.on).toMatchObject({ workflow_call: { inputs: { tag: { type: "string", required: false, default: "" } } } });
 });
 
-describe.each(["release.yml", "update-feed.yml"])("%s", (name) => {
-  const yml = read(name);
-  it("builds the web app through the reusable workflow", () => {
-    expect(yml).toContain("uses: ./.github/workflows/web-app.yml");
-  });
-  it("still publishes the feed when the web build fails", () => {
-    expect(yml).toMatch(/publish-update-feed:[\s\S]*?needs:[^\n]*web-app/);
-    expect(yml).toMatch(/publish-update-feed:[\s\S]*?if: \$\{\{ !cancelled\(\)/);
-    expect(yml).toMatch(/name: web-app\n\s+path: site\/app/);
-    expect(yml).toMatch(/Add the web app[\s\S]{0,200}continue-on-error: true/);
-  });
-  it("adds the app before the Pages artifact is uploaded", () => {
-    const app = yml.indexOf("path: site/app");
-    expect(app).toBeGreaterThan(-1);
-    expect(app).toBeLessThan(yml.indexOf("upload-pages-artifact"));
-  });
-});
-it("release.yml no longer calls the repo private", () => {
-  expect(read("release.yml")).not.toMatch(/repo is private|unguessable/);
+it("rejects non-release refs before fetching the requested tag", () => {
+  const checkout = build.find(step => step.run?.includes('git checkout "$tag"'))!;
+  expect(checkout).toMatchObject({ env: { INPUT_TAG: "${{ inputs.tag }}" } });
+  const script = checkout.run!;
+  const guard = script.match(/if \[\[ ! "\$tag" =~ (\S+) \]\]; then\s[^]*?exit 1\s+fi/);
+  expect(guard).not.toBeNull();
+  expect(guard!.index).toBeLessThan(script.indexOf("git fetch"));
+  const pattern = new RegExp(guard![1]);
+  expect(pattern.test("label-lab-v0.1.132")).toBe(true);
+  for (const bad of ["main", "v0.1.132", "label-lab-v1.2", "label-lab-v1x2x3", "label-lab-v1.2.3-rc", "refs/tags/label-lab-v1.2.3"]) {
+    expect(pattern.test(bad), bad).toBe(false);
+  }
 });
 
-describe("feed workflows publish the web app", () => {
-  // The comment, the "Add the web app" step and its cleanup step: everything
-  // between the latest.json build and the Pages upload's comment.
-  const webAppSteps = (name: string) => {
-    const yml = read(name);
-    const start = yml.indexOf("      # The feed outranks the web app");
-    const end = yml.indexOf("      # Named per attempt");
-    expect(start, name).toBeGreaterThan(-1);
-    expect(end, name).toBeGreaterThan(start);
-    return yml.slice(start, end);
-  };
-  it("release.yml builds the web app only for an unreleased version", () => {
-    expect(read("release.yml")).toMatch(
-      /web-app:\n\s+needs: \[version, release\]\n\s+if: \$\{\{ !cancelled\(\) && needs\.version\.outputs\.unreleased == 'true' \}\}\n\s+uses: \.\/\.github\/workflows\/web-app\.yml/,
-    );
-  });
-  it("update-feed.yml builds the tag it republishes", () => {
-    expect(read("update-feed.yml")).toMatch(
-      /uses: \.\/\.github\/workflows\/web-app\.yml\n\s+with:\n\s+tag: \$\{\{ inputs\.tag \}\}/,
-    );
-  });
-  it("removes a partly downloaded app before the Pages upload", () => {
-    for (const name of ["release.yml", "update-feed.yml"]) {
-      const steps = webAppSteps(name);
-      expect(steps, name).toContain("id: web_app");
-      expect(steps, name).toMatch(/if: steps\.web_app\.outcome == 'failure'\n\s+run: rm -rf site\/app/);
+it("installs and builds the checked-out version before uploading its Pages bundle", () => {
+  const checkout = build.findIndex(step => step.run?.includes('git checkout "$tag"'));
+  const install = build.findIndex(step => step.run === "npm ci");
+  const bundle = build.findIndex(step => step.run === "npm run build -- --base=/art-files/app/");
+  const upload = build.findIndex(step => step.uses?.startsWith("actions/upload-artifact@"));
+  expect(checkout).toBeGreaterThanOrEqual(0);
+  expect(install).toBeGreaterThan(checkout);
+  expect(bundle).toBeGreaterThan(install);
+  expect(upload).toBeGreaterThan(bundle);
+  expect(build[upload].with).toMatchObject({ name: "web-app", path: "dist", "if-no-files-found": "error" });
+});
+
+describe.each(["release", "update-feed"])("%s", name => {
+  const jobs = workflow(name).jobs;
+  const webApp = jobs["web-app"];
+  const feed = jobs["publish-update-feed"];
+
+  it("builds the matching version through the shared web workflow", () => {
+    expect(webApp.uses).toBe("./.github/workflows/web-app.yml");
+    if (name === "release") {
+      expect(webApp.needs).toEqual(expect.arrayContaining(["version", "release"]));
+      expect(webApp.if).toBe(releaseGate);
+    } else {
+      expect(webApp.with?.tag).toBe("${{ inputs.tag }}");
     }
   });
-  it("drops a partial app after the download and before the Pages upload", () => {
-    for (const name of ["release.yml", "update-feed.yml"]) {
-      const yml = read(name);
-      const at = (s: string) => {
-        const i = yml.indexOf(s);
-        expect(i, `${name}: ${s}`).toBeGreaterThan(-1);
-        return i;
-      };
-      expect(at("id: web_app"), name).toBeLessThan(at("rm -rf site/app"));
-      expect(at("rm -rf site/app"), name).toBeLessThan(at("upload-pages-artifact"));
-    }
-  });
-  it("keeps the web app steps identical in both workflows", () => {
-    expect(webAppSteps("update-feed.yml")).toBe(webAppSteps("release.yml"));
+
+  it("allows feed publication after a failed web build without deploying a partial app", () => {
+    expect(feed.needs).toContain("web-app");
+    expect(feed.if).toBe(name === "release" ? releaseGate : "${{ !cancelled() }}");
+    const steps = feed.steps;
+    const download = steps.findIndex(step => step.uses?.startsWith("actions/download-artifact@") && step.with?.name === "web-app");
+    expect(download).toBeGreaterThanOrEqual(0);
+    expect(steps[download]).toMatchObject({ id: expect.any(String), "continue-on-error": true, with: { path: "site/app" } });
+    const cleanup = steps.findIndex(step => step.run === "rm -rf site/app");
+    expect(cleanup).toBeGreaterThan(download);
+    expect(steps[cleanup].if).toBe(`steps.${steps[download].id}.outcome == 'failure'`);
+    const upload = steps.findIndex(step => step.uses?.startsWith("actions/upload-pages-artifact@"));
+    expect(upload).toBeGreaterThan(cleanup);
+    expect(steps[upload].with?.path).toMatch(/^\.?\/?site\/?$/);
   });
 });

@@ -39,6 +39,8 @@ export function NumberRoot(props: {
   /** Whether blank is a value (BlankableField's "none"); otherwise a blank
    *  field reverts on blur, like any other text that isn't a number. */
   blankable?: boolean;
+  /** Unit conversion must run before rounding to the model's point grid. */
+  convertToPoints?: boolean;
   /** Greyed out and ignores typing, arrows and scrubbing. */
   disabled?: boolean;
   onChange: (v: number | null) => void;
@@ -56,7 +58,7 @@ export function NumberRoot(props: {
       id={props.id} min={props.min} max={props.max} disabled={props.disabled}
       step={inc} smallStep={Math.max(inc / 10, props.step)} largeStep={inc * 10}
       locale="en-US"
-      format={{ useGrouping: false, maximumFractionDigits: decimalsOf(props.step) }}
+      format={{ useGrouping: false, maximumFractionDigits: props.convertToPoints ? 20 : decimalsOf(props.step) }}
       value={props.value}
       // Typing already applied the value (reason "input-change"). The blur
       // commit only re-sends a stale or re-rounded copy — merely focusing an
@@ -65,7 +67,9 @@ export function NumberRoot(props: {
       onBlur={(e) => {
         const text = (e.target as HTMLInputElement).value.trim();
         const ok = text === "" ? props.blankable : PARSEABLE.test(text);
-        if (!ok) setEpoch((n) => n + 1);
+        // A converted draft may be more precise than the stored point value.
+        // Restore the canonical unit reading without writing a second edit.
+        if (!ok || (props.convertToPoints && text !== "" && Number(text) !== props.value)) setEpoch((n) => n + 1);
       }}
       className={props.className}
     >
@@ -136,6 +140,7 @@ export function ScrubField(props: {
   max: number;
   /** Typed precision: the decimals shown, and what values round to. */
   step: number;
+  convertToPoints?: boolean;
   /** Scrub and arrow-key granularity, when a finger-friendly increment is
    *  coarser than the typed precision — tracking types in hundredths but
    *  scrubs in tenths, since 0.01 per pixel would make its full range

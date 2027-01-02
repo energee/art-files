@@ -86,17 +86,18 @@ it.each([true, false])("converts formats and exposes four percentage inputs in c
   if (compact) await open();
   await select("CMYK");
   expect(field.value()).toMatch(/^cmyk\(/);
-  expect(cssFill(field.value())).toBe("#336699");
-  expect(channel("cyan").value).not.toBe("");
-  expect(channel("magenta").value).not.toBe("");
+  // Independent RGB-to-CMYK reference: K=40%, C=2/3, M=1/3, Y=0.
+  // Checking only cssFill would let paired conversion mistakes cancel out.
+  expect(Number(channel("cyan").value)).toBeCloseTo(200 / 3);
+  expect(Number(channel("magenta").value)).toBeCloseTo(100 / 3);
   expect(channel("yellow").value).toBe("0");
   expect(channel("black").value).toBe("40");
   type(channel("black"), "25.125");
   expect(parseFill(field.value()).cmyk?.[3]).toBe(25.125);
-  const hex = cssFill(field.value());
   await select("HEX");
-  expect(field.value()).toBe(hex);
-  expect((byLabel("Fill color") as HTMLInputElement).value).toBe(hex);
+  // With K=25.125%, RGB is round(255 * .74875 * [1/3, 2/3, 1]).
+  expect(field.value()).toBe("#407fbf");
+  expect((byLabel("Fill color") as HTMLInputElement).value).toBe("#407fbf");
 });
 
 it.each([

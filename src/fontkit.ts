@@ -4,6 +4,9 @@
 // because the headless harness builds PSDs too. pdf-lib's own embedding
 // registers fontkit separately (pdf/build.ts) and never comes through here.
 import fontkit, { type Font } from "@pdf-lib/fontkit";
+import type { FontFamily } from "./fontCatalog";
+import type { ImportedFont } from "./labelfile";
+import type { Face } from "./plan";
 
 // @pdf-lib/fontkit's `.d.ts` types `Glyph.path` as the builder-method-only
 // `Path` interface and omits the `commands` array those methods record to.
@@ -19,5 +22,24 @@ declare module "@pdf-lib/fontkit" {
   }
 }
 
-/** Parse font bytes into a fontkit Font. */
-export const openFont = (bytes: Uint8Array): Font => fontkit.create(bytes);
+// Font bytes are immutable document assets. Share their parsed tables and
+// glyphs between metadata, inspector checks and export; replaced bytes have a
+// new identity. Weak keys do not retain a closed document's fonts.
+const parsedFonts = new WeakMap<Uint8Array, Font>();
+
+/** Parse each byte asset once. Callers treat the returned font as read-only. */
+export function openFont(bytes: Uint8Array): Font {
+  let font = parsedFonts.get(bytes);
+  if (!font) {
+    font = fontkit.create(bytes);
+    parsedFonts.set(bytes, font);
+  }
+  return font;
+}
+
+/** Each face's PostScript name comes from its own file. The CLI needs these
+ * synchronously; the editor loads this module only for an imported family. */
+export function importedFamily(font: ImportedFont): FontFamily {
+  const ps = (face: Face) => openFont(font.faces[face].bytes).postscriptName ?? font.family;
+  return { label: font.family, ps: { regular: ps("regular"), semibold: ps("semibold"), bold: ps("bold") } };
+}

@@ -47,7 +47,7 @@ describe("registerImportedFont", () => {
 
   // A real SHA-256 collision can't be built, so the hash is stubbed to give
   // two different fonts one id: the second must still be refused.
-  it("refuses a font whose hash collides with a registered font's", async () => {
+  it("refuses a font whose hash collides, including concurrent registration", async () => {
     vi.resetModules();
     vi.doMock("../src/fontImport", async (real) => ({
       ...await real<typeof import("../src/fontImport")>(),
@@ -56,14 +56,31 @@ describe("registerImportedFont", () => {
     try {
       const fonts = await import("../src/fonts");
       const id = "imported:0123456789abcdef0123456789abcdef";
-      await fonts.registerImportedFont(id, (await svn()).font);
+      const first = (await svn()).font;
       const regular = await readImportedFont([fixture("SVN-Poppins-Regular.ttf")]);
+      const results = await Promise.allSettled([
+        fonts.registerImportedFont(id, first),
+        fonts.registerImportedFont(id, regular.font),
+      ]);
+      expect(results[0].status).toBe("fulfilled");
+      expect(results[1]).toMatchObject({ status: "rejected", reason: expect.objectContaining({ message: expect.stringContaining("is damaged") }) });
+      expect(fonts.importedFontBundle([id])).toEqual({ [id]: first });
       await expect(fonts.registerImportedFont(id, regular.font)).rejects.toThrow("is damaged");
       await expect(fonts.registerImportedFont(id, (await svn()).font)).resolves.toBeUndefined();
     } finally {
       vi.doUnmock("../src/fontImport");
       vi.resetModules();
     }
+  });
+
+  it("does not retain a font whose metadata cannot be parsed", async () => {
+    const face = { name: "damaged.ttf", bytes: new Uint8Array([0, 1, 0, 0]) };
+    const font = { family: "Damaged", faces: { regular: face, semibold: face, bold: face } };
+    const id = await importedFontId(font);
+    await expect(registerImportedFont(id, font)).rejects.toThrow();
+    expect(importedFamilies().has(id)).toBe(false);
+    expect(importedFontBundle([id])).toBeUndefined();
+    await expect(registerImportedFont(id, font)).rejects.toThrow();
   });
 
   it("registers a font whose bytes match, and bundles it back for a save", async () => {
@@ -118,7 +135,11 @@ describe("editing a master with imported fonts", () => {
     const m = lolevMaster();
     const named = { ...m, layers: m.layers.map((l) => l.id === "name" ? { ...l, fontFamily: id } as TextLayer : l) };
     const choiceLayer = named.layers.find((l) => l.kind === "text" && l.choices)!;
-    expect(() => learnChoice(named, choiceLayer.id, "Hazy")).not.toThrow();
-    expect(() => patchLayer(named, "name", { placeholder: "Beer" })).not.toThrow();
+    const learned = learnChoice(named, choiceLayer.id, "New audited style");
+    expect(learned.layers.find((l) => l.id === choiceLayer.id)?.choices)
+      .toEqual([...choiceLayer.choices!, { value: "New audited style" }]);
+    expect((learned.layers.find((l) => l.id === "name") as TextLayer).fontFamily).toBe(id);
+    const patched = patchLayer(named, "name", { placeholder: "Beer" });
+    expect(patched.layers.find((l) => l.id === "name")).toMatchObject({ fontFamily: id, placeholder: "Beer" });
   });
 });

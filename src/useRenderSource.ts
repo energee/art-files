@@ -1,7 +1,7 @@
 // useRenderSource.ts — the render source for BOTH preview views: fonts plus
 // decoded bitmaps for drawPlate, assembled off the asset inputs alone
-// (debounced 150ms, or at once for a tab coming to the front; not at all for
-// a kept tab coming back with the inputs it last assembled from).
+// (debounced 150ms for edits, at once on mount or a tab coming to the front;
+// not at all for a kept tab coming back with its last assembled inputs).
 //
 // Layer edits, a raster's tint included, deliberately DON'T re-run the
 // assembly: the layers flow into the views as a prop and repaint with these
@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CustomFile, LoadedRaster } from "@/assets/io";
 import { createBitmapCache } from "@/canvas/bitmapCache";
-import { releasePageLayers, type CanvasAssets, type CanvasRenderSource } from "@/canvas/draw";
+import { releasePreviewLayers, type CanvasAssets, type CanvasRenderSource } from "@/canvas/draw";
 import { previewIdentities } from "@/canvas/previewIdentity";
 import type { FontFamilyId } from "@/fontCatalog";
 import { loadLabelFaces, labelFontCss } from "@/fonts";
@@ -22,6 +22,8 @@ import type { MeasureFace, PlanAssets } from "@/plan";
 import { useStableCallback } from "@/useStableCallback";
 
 const BACKGROUND_GRACE_MS = 30_000;
+// After quick switches, keep at most 8 MiB of decoded RGBA in a parked tab.
+const PARKED_PIXELS = 8 * 1024 * 1024 / 4;
 
 export function useRenderSource(p: {
   /** Only the front tab assembles; a background tab drops its decoded
@@ -56,6 +58,7 @@ export function useRenderSource(p: {
     m: MeasureFace; planAssets: PlanAssets; drawAssets: CanvasAssets; fontCss: string;
     /** The bytes this generation draws from. */
     sources: Uint8Array[];
+    pixels: number;
   } | null>(null);
   // Hides only the "rendering label…" spinner while assembly is failing.
   const [assetsFailed, setAssetsFailed] = useState(false);
@@ -79,8 +82,9 @@ export function useRenderSource(p: {
     setGeneration((n) => n + 1);
   });
   const release = useStableCallback(() => {
-    if (decodedAssets) releasePageLayers(decodedAssets.drawAssets);
+    if (decodedAssets) releasePreviewLayers(decodedAssets.drawAssets);
   });
+  const settle = useStableCallback(() => bitmaps.prune(decodedAssets?.sources ?? []));
 
   // WebKit can restart its GPU process without notifying every canvas.
   // Keep brief app switches cheap, but rebuild from bytes after a long
@@ -128,28 +132,34 @@ export function useRenderSource(p: {
     const assemble = () => {
       (async () => {
         const m = await loadLabelFaces(p.family, p.fontOverrides);
+        if (cancelled) return;
         // The cache owns every bitmap: a throw or a cancelled run leaves its
         // decodes there for the next committed generation (or unmount) to
         // keep or close. A cancelled run asks for nothing more, so it can't
         // add bitmaps after that settling already ran (#413).
         const sources: Uint8Array[] = [];
         const imageBytes = new Map<CanvasImageSource, Uint8Array>();
+        let pixels = 0;
         const bitmap = async (bytes: Uint8Array | undefined) => {
           if (!bytes || cancelled) return null;
           sources.push(bytes);
           const image = await bitmaps.get(bytes);
+          if (!imageBytes.has(image)) pixels += image.width * image.height;
           imageBytes.set(image, bytes);
           return image;
         };
         const art = p.pageArt(true);
         // Raster bytes become a bitmap for the canvas to draw; an SVG
         // source stays undecoded (it plans as paths) and is absent here.
-        const [customBitmaps, textureBmp, maskBmp] = await Promise.all([
-          Promise.all(Object.entries(p.liveImages).map(async ([id, { image: img }]) =>
-            [id, img.kind === "svg" ? null : await bitmap(img.bytes)] as const))
-            .then((entries): Record<string, ImageBitmap | null> => Object.fromEntries(entries)),
-          bitmap(art.texture?.bytes), bitmap(art.maskPng),
-        ]);
+        // Bound native decoder scratch space across a label's images. A
+        // superseded assembly stops before starting another expensive decode.
+        const customBitmaps: Record<string, ImageBitmap | null> = {};
+        for (const [id, { image: img }] of Object.entries(p.liveImages)) {
+          customBitmaps[id] = img.kind === "svg" ? null : await bitmap(img.bytes);
+          if (cancelled) return;
+        }
+        const textureBmp = await bitmap(art.texture?.bytes);
+        const maskBmp = await bitmap(art.maskPng);
         // The page art rides under its PAGE_ART_ID keys too, so a backend
         // that draws the `page` items by asset id finds the same bitmaps.
         if (textureBmp) customBitmaps[PAGE_ART_ID.background] = textureBmp;
@@ -159,22 +169,24 @@ export function useRenderSource(p: {
         const drawAssets: CanvasAssets = { images: customBitmaps, onPageLost: recover };
         previewIdentities.set(drawAssets, { family: p.family, images: imageBytes });
         setDecodedAssets({
-          m, planAssets: p.planAssets(), drawAssets, fontCss: labelFontCss(p.family), sources,
+          m, planAssets: p.planAssets(), drawAssets, fontCss: labelFontCss(p.family), sources, pixels,
         });
         assembledFrom.current = inputs;
         assetError.clear();
         setAssetsFailed(false);
       })().catch((err) => {
         if (cancelled) return;
+        settle();
         assetError.set(errMsg(err));
         setAssetsFailed(true);
       });
     };
-    // The debounce is for bursts of edits; a tab switch is one event, and
-    // waiting it out is what kept the spinner up on an empty tab (#724).
-    const timer = cameForward ? undefined : setTimeout(assemble, 150);
-    if (cameForward) assemble();
-    return () => { cancelled = true; clearTimeout(timer); };
+    // Only edits need debouncing. Mount and tab activation each need their
+    // first source immediately, without an artificial wait (#724).
+    const immediate = cameForward || !held;
+    const timer = immediate ? undefined : setTimeout(assemble, 150);
+    if (immediate) assemble();
+    return () => { cancelled = true; clearTimeout(timer); settle(); };
     // Asset inputs only — the layers reach this effect through the two
     // page-art switches (see the file header); fontOverrides is the set of
     // layer font families, so picking a new one reloads its faces.
@@ -197,10 +209,19 @@ export function useRenderSource(p: {
   );
 
   useEffect(() => {
-    if (active || keepSource) return;
-    assembledFrom.current = null;
-    setDecodedAssets(null);
-  }, [active, keepSource]);
+    if (active) return;
+    const evict = () => {
+      assembledFrom.current = null;
+      setDecodedAssets(null);
+    };
+    if (!keepSource) return evict();
+    if (!decodedAssets) return;
+    const timer = window.setTimeout(() => {
+      release();
+      if (decodedAssets.pixels > PARKED_PIXELS) evict();
+    }, BACKGROUND_GRACE_MS);
+    return () => window.clearTimeout(timer);
+  }, [active, keepSource, decodedAssets, release]);
 
   return { canvasAssets, canvasSource, previewReady: !!canvasAssets, assetsFailed };
 }

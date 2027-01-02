@@ -87,9 +87,10 @@ async function openThen(handle: FileSystemFileHandle, body: (unmount: () => Prom
   };
   try {
     await act(async () => { root.render(createElement(DocumentEditor, props)); });
-    for (let i = 0; i < 400 && !onOpenSettled.mock.calls.length; i++)
-      await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
-    expect(onOpenSettled).toHaveBeenCalled();
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(onOpenSettled).toHaveBeenCalledWith(1);
+    }, { timeout: 4000 });
     await body(unmount);
   } finally {
     await unmount();
@@ -138,23 +139,28 @@ function openMaster(assets: MasterAssets) {
   menu.actions.find((c) => c.id === "master-open")!.run();
 }
 
-/** Flush React until `cond` holds (or give up after ~4s). */
-async function until(cond: () => boolean) {
-  for (let i = 0; i < 400 && !cond(); i++)
-    await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+/** Await an observable while allowing React's updates to commit. */
+const until = (cond: () => boolean) => vi.waitFor(async () => {
+  await act(async () => {});
   expect(cond()).toBe(true);
-}
+}, { timeout: 4000 });
 
 /** Hold every SVG decode (File.text) until the returned release is called. */
 function holdSvgReads() {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
   const text = File.prototype.text;
-  const spy = vi.spyOn(File.prototype, "text").mockImplementation(async function (this: File) {
-    await gate;
-    return text.call(this);
+  const reads: Promise<string>[] = [];
+  const spy = vi.spyOn(File.prototype, "text").mockImplementation(function (this: File) {
+    const read = gate.then(() => text.call(this));
+    reads.push(read);
+    return read;
   });
-  return { held: () => spy.mock.calls.length > 0, calls: () => spy.mock.calls.length, release };
+  return {
+    held: () => spy.mock.calls.length > 0,
+    calls: () => spy.mock.calls.length,
+    release: () => act(async () => { release(); await Promise.all(reads); }),
+  };
 }
 
 it("a master image that finishes decoding after its tab closed mints no URL (#432)", async () => {
@@ -163,8 +169,7 @@ it("a master image that finishes decoding after its tab closed mints no URL (#43
     openMaster({ customImages: { late: { name: "logo.svg", bytes: SVG } } });
     await until(svg.held);
     await unmount();
-    svg.release();
-    await new Promise((r) => setTimeout(r, 20));
+    await svg.release();
     // React 19 runs a setState updater eagerly even on an unmounted
     // component, so the commit must not reach the minter at all.
     expect(created).toEqual([]);
@@ -174,15 +179,15 @@ it("a master image that finishes decoding after its tab closed mints no URL (#43
 it("a master image whose id filled in while it decoded mints no second URL (#432)", async () => {
   await openThen(labelHandle("e.label", {}), async () => {
     const svg = holdSvgReads();
-    // Open the same master twice before either decode lands: both adopts
-    // decode id "same", but only the first to commit may mint its thumbnail.
+    // Let the first switch commit and start its decode. Reopening before
+    // that decode lands must not leave a thumbnail owned by the stale load.
     const assets = { customImages: { same: { name: "logo.svg", bytes: SVG } } };
     openMaster(assets);
+    await until(svg.held);
     openMaster(assets);
     await until(() => svg.calls() >= 2);
-    svg.release();
+    await svg.release();
     await until(() => created.length > 0);
-    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     expect(created).toHaveLength(1);
     expect(leaked()).toEqual(created); // the one on screen, not an orphan
   });

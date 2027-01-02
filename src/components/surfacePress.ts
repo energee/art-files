@@ -12,5 +12,5 @@ export function pageDrag(surface: EditSurface | undefined, page: HTMLElement, cl
 
 export function surfaceControl(target: EventTarget | null, page: HTMLElement | null, session: HTMLElement | null, toolbar: HTMLElement | null): boolean {
   return target instanceof Node && (!!session?.contains(target) || !!toolbar?.contains(target) || !!page && !page.contains(target))
-    || target instanceof Element && !!target.closest('[data-surface-session], [data-slot="inline-font-list"]');
+    || target instanceof Element && !!target.closest('[data-surface-session], [data-slot="inline-font-list"], [data-canvas-controls]');
 }

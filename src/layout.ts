@@ -322,7 +322,11 @@ export function runAdvances<T extends { text: string }>(
 export function runsWidth<T extends { text: string }>(
   runs: T[], measure: (run: T) => number, tracking = 0,
 ): number {
-  return runAdvances(runs, measure, tracking).reduce((a, b) => a + b, 0) - tracking;
+  return advancesWidth(runAdvances(runs, measure, tracking), tracking);
+}
+
+export function advancesWidth(advances: readonly number[], tracking: number): number {
+  return advances.reduce((a, b) => a + b, 0) - tracking;
 }
 
 // Left column (values measured from the Labradorite reference PDF) -------

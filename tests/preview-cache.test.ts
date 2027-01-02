@@ -106,6 +106,7 @@ describe("3D preview identity", () => {
     const original = await previewKey([text], source(), 2, 1);
     loadFonts.mockResolvedValue({ regular: new Uint8Array([1]), semibold: new Uint8Array([2]), bold: new Uint8Array([9]) });
     expect(await previewKey([text], source(), 2, 1)).not.toBe(original);
+    loadFonts.mockResolvedValue({ regular: new Uint8Array([1]), semibold: new Uint8Array([2]), bold: new Uint8Array([3]) });
     expect(await previewKey([{ ...text, fontFamily: "barlow-condensed" }], source(), 2, 1)).not.toBe(original);
   });
 
@@ -191,6 +192,41 @@ describe("bounded local PNG plates", () => {
     await savePreview(key(1), canvas(), canvas());
     vi.mocked(createImageBitmap).mockRejectedValueOnce(new Error("corrupt PNG"));
     expect(await readPreview(key(1), 2, 1, true)).toBeNull();
+  });
+
+  it("does not encode a retired mask after a newer frame replaces the pair", async () => {
+    let finish!: BlobCallback;
+    const art = { width: 2, height: 1, toBlob: (done: BlobCallback) => { finish = done; } } as HTMLCanvasElement;
+    const mask = canvas();
+    const encodeMask = vi.spyOn(mask, "toBlob");
+    const pending = savePreview(key(1), art, mask);
+    mask.width = mask.height = 0;
+    finish(png());
+    await pending;
+    expect(encodeMask).not.toHaveBeenCalled();
+    expect(await rows()).toEqual([]);
+  });
+
+  it("releases a partial cache hit when the mask decoder fails", async () => {
+    await savePreview(key(1), canvas(), canvas());
+    const allocated: { width: number; height: number }[] = [];
+    vi.stubGlobal("document", { createElement: () => {
+      const result = { width: 0, height: 0, getContext: () => ({ drawImage() {} }) };
+      allocated.push(result);
+      return result;
+    } });
+    vi.mocked(createImageBitmap).mockResolvedValueOnce({ width: 2, height: 1, close: vi.fn() } as unknown as ImageBitmap)
+      .mockRejectedValueOnce(new Error("mask decode failed"));
+    expect(await readPreview(key(1), 2, 1, true)).toBeNull();
+    expect(allocated).toEqual([{ width: 0, height: 0, getContext: expect.any(Function) }]);
+  });
+
+  it("releases a canvas when drawing a decoded cache image fails", async () => {
+    await savePreview(key(1), canvas(), null);
+    const scratch = { width: 0, height: 0, getContext: () => ({ drawImage() { throw new Error("context lost"); } }) };
+    vi.stubGlobal("document", { createElement: () => scratch });
+    expect(await readPreview(key(1), 2, 1, false)).toBeNull();
+    expect(scratch).toMatchObject({ width: 0, height: 0 });
   });
 
   it("abandons a hung database open and closes a connection delivered after the deadline", async () => {

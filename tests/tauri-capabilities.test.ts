@@ -31,8 +31,9 @@ function scopedPaths(identifier: string): string[] {
 
 /** Imported fonts and printer profiles are never written back. */
 const IMPORTS = ["**/*.[tT][tT][fF]", "**/*.[oO][tT][fF]", "**/*.[iI][cC][cC]", "**/*.[iI][cC][mM]"];
+const MASKS = ["**/*-mask.[pP][dD][fF]", "**/*-mask.[pP][sS][dD]"];
 /** The .label/.master paths the app reads, and so also writes, renames and removes. */
-const documentReads = () => scopedPaths("fs:allow-read-file").filter((p) => !IMPORTS.includes(p));
+const documentReads = () => scopedPaths("fs:allow-read-file").filter((p) => !IMPORTS.includes(p) && !MASKS.includes(p));
 
 describe("desktop master-file access", () => {
   it("can re-read .master files from disk", () => {
@@ -48,15 +49,13 @@ describe("desktop master-file access", () => {
     expect(scopedPaths("fs:allow-write-file")).toEqual(expect.arrayContaining(read));
   });
 
-  // An export pair asks once: the mask is written beside the art file the
-  // dialog chose, replacing whatever is there (useExport.ts), so the pair
-  // never checks for it. Only the one-file print PDF looks for an older
-  // `-mask.pdf` beside it, to warn that it is stale; no PSD check exists.
-  it("can write an export's mask beside its art file, and check only for a stale -mask.pdf", () => {
-    const mask = ["**/*-mask.[pP][dD][fF]", "**/*-mask.[pP][sS][dD]"];
-    expect(scopedPaths("fs:allow-write-file")).toEqual(expect.arrayContaining(mask));
-    expect(scopedPaths("fs:allow-exists")).toContain("**/*-mask.[pP][dD][fF]");
-    expect(scopedPaths("fs:allow-exists")).not.toContain("**/*-mask.[pP][sS][dD]");
+  // A pair asks once. Its mask is checked before atomic replacement, while
+  // only the native lease can authorize a staged sibling of the chosen art.
+  it("can check and atomically replace only PDF/PSD mask siblings without granting every export path", () => {
+    for (const id of ["fs:allow-read-file", "fs:allow-exists", "fs:allow-stat", "fs:allow-write-file", "fs:allow-rename"])
+      expect(scopedPaths(id)).toEqual(expect.arrayContaining(MASKS));
+    for (const id of ["fs:allow-open", "fs:allow-write", "fs:allow-remove"])
+      expect(scopedPaths(id).filter(path => MASKS.includes(path))).toEqual([]);
   });
 
   it("keeps single-file exports including Illustrator scoped to the user's save dialog", () => {
@@ -68,10 +67,12 @@ describe("desktop master-file access", () => {
 
   // #390: the atomic save writes a temp .label/.master beside the target,
   // renames it over the original and removes it on failure.
-  it("can rename and remove the atomic-save temp wherever it can read", () => {
+  it("keeps export temps out of global filesystem grants while allowing atomic document and mask replacement", () => {
     const read = documentReads();
-    expect(scopedPaths("fs:allow-rename")).toEqual(read);
-    expect(scopedPaths("fs:allow-remove")).toEqual(read);
+    for (const id of ["fs:allow-open", "fs:allow-write", "fs:allow-rename", "fs:allow-remove"]) {
+      expect(scopedPaths(id)).toEqual(id === "fs:allow-rename" ? [...read, ...MASKS] : read);
+      expect(caps.permissions).not.toContain(id);
+    }
   });
 
   // File → Open Recent checks a remembered .label still exists before
@@ -94,12 +95,19 @@ describe("desktop master-file access", () => {
 
   it("can read a picked font or printer profile, and never write, rename or remove one", () => {
     expect(scopedPaths("fs:allow-read-file")).toEqual(expect.arrayContaining(IMPORTS));
-    for (const id of ["fs:allow-write-file", "fs:allow-rename", "fs:allow-remove", "fs:allow-exists", "fs:allow-stat"])
+    for (const id of ["fs:allow-open", "fs:allow-write", "fs:allow-write-file", "fs:allow-rename", "fs:allow-remove", "fs:allow-exists", "fs:allow-stat"])
       expect(scopedPaths(id).filter((p) => IMPORTS.includes(p))).toEqual([]);
   });
 
   it("can open a native file dialog", () => {
     expect(caps.permissions).toContain("dialog:allow-open");
+  });
+
+  it("limits usage directory listings and link inspection to runtime dialog scope", () => {
+    for (const permission of ["fs:allow-read-dir", "fs:allow-lstat"]) {
+      expect(caps.permissions).toContain(permission);
+      expect(scopedPaths(permission)).toEqual([]);
+    }
   });
 
   // confirmOverwrite's alert (#682).

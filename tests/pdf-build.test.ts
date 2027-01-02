@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { PDFDict, PDFDocument, PDFName } from "pdf-lib";
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { openFont } from "../src/fontkit";
 import { buildArtPdf, buildMaskPdf, pdfMeasureFace } from "../src/pdf/build";
 import { warningColumnLen, warningMeasure, wrapWarning } from "../src/warning";
@@ -14,6 +15,7 @@ import * as L from "./legacy/layout";
 import { ART, PAGE, SHIPPED_BLEED_IN, setBleed } from "../src/layout";
 import { planLayers, planText } from "../src/planLayers";
 import type { TextLayer } from "../src/model/layers";
+import type { PlacedText } from "../src/plan";
 import type { FontFamilyId } from "../src/fontCatalog";
 import { readImportedFont } from "../src/fontImport";
 import { assets, contentStreamText, fillOps, lolevLayers, lolevPlan, onePxPng, pageRectPath, planAssets } from "./fixtures";
@@ -167,10 +169,18 @@ describe("an item absent from the list", () => {
   it("drops its show-text ops from both plates", async () => {
     const all = await lolevPlan();
     const some = all.filter((r) => r.id !== "name" && r.id !== "storeCold");
-    expect(showOps(await contentStreamText(await buildArtPdf(some, assets))))
-      .toBeLessThan(showOps(await contentStreamText(await buildArtPdf(all, assets))));
-    expect(showOps(await contentStreamText(await buildMaskPdf(some, assets))))
-      .toBeLessThan(showOps(await contentStreamText(await buildMaskPdf(all, assets))));
+    for (const build of [buildArtPdf, buildMaskPdf]) {
+      const before = await build(all, assets);
+      const after = await build(some, assets);
+      const extract = (bytes: Uint8Array) => execFileSync("pdftotext", ["-", "-"], { input: bytes, encoding: "utf8" });
+      const beforeText = extract(before);
+      const afterText = extract(after);
+      expect(beforeText).toContain("NAME");
+      expect(beforeText).toMatch(/STORE\s+COLD/);
+      expect(afterText).not.toContain("NAME");
+      expect(afterText).not.toMatch(/STORE\s+COLD/);
+      expect(afterText).toContain("1 PINT");
+    }
   });
 
   it("does not embed a skipped image's raster bytes into the saved PDF", async () => {
@@ -241,8 +251,10 @@ describe("added layers", () => {
       align: "left", lines: [{ text: "HELLO", fill: "#000000", layer: "metallic" }],
       style: { fill: "#000000", layer: "metallic" },
     }] });
-    expect(showOps(await contentStreamText(await buildArtPdf(withLayer, assets))))
-      .toBeGreaterThan(showOps(await contentStreamText(await buildArtPdf(plain, assets))));
+    const pdf = await buildArtPdf(withLayer, assets);
+    expect(execFileSync("pdftotext", ["-", "-"], { input: pdf, encoding: "utf8" })).toContain("HELLO");
+    expect(showOps(await contentStreamText(pdf)))
+      .toBe(showOps(await contentStreamText(await buildArtPdf(plain, assets))) + 1);
   });
 
   it("an image layer whose bytes never loaded is a no-op on both plates", async () => {
@@ -354,7 +366,10 @@ it("plans a name with decomposed accents in Poppins (#788)", async () => {
   const m = await pdfMeasureFace({ poppins: assets.fonts }, "poppins");
   // Poppins has "\u00e9" but no combining acute: the pair must reach the PDF composed.
   const layers = lolevLayers({ values: { name: [{ text: "Cafe\u0301 Ole\u0301", fill: L.GOLD, layer: "metallic" }] } });
-  expect(() => planLayers(layers, m, planAssets)).not.toThrow();
+  const runs = planLayers(layers, m, planAssets).filter((item): item is PlacedText => item.kind === "text" && item.id === "name");
+  expect(runs.map((run) => run.text)).toEqual(["CAFÉ OLÉ"]);
+  const pdf = await buildArtPdf(runs.map((run) => ({ ...run, stroke: null })), assets);
+  expect(execFileSync("pdftotext", ["-", "-"], { input: pdf, encoding: "utf8" }).trim()).toBe("CAFÉ OLÉ");
 });
 
 it("accepts variation selectors the emoji picker appends (™️ ©️ ®️)", async () => {

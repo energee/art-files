@@ -6,7 +6,7 @@
 // text rendering mode, which has no PSD equivalent — a layer effect is the
 // parallel), and that the file declares its export DPI so it opens at the
 // label's print size (#338).
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { initializeCanvas, readPsd } from "ag-psd";
 import { readFileSync } from "node:fs";
@@ -61,9 +61,9 @@ const build = async (opts: Parameters<typeof lolevLayers>[0] = {}, mode?: "art" 
 describe("psd build", () => {
   // Built once: buildPsd embeds fonts, which is the slow part.
   let doc: ReturnType<typeof readPsd>;
+  beforeAll(async () => { doc = await build(); });
 
-  it("one group per app layer, in draw order, named after it", async () => {
-    doc = await build();
+  it("one group per app layer, in draw order, named after it", () => {
     expect(groups(doc.children as any[])).toEqual([
       "Volume", "ABV", "Description", "Brand", "Logo", "Name", "Style", "Info", "Warning",
       "Store cold", "QR", "Barcode",
@@ -169,7 +169,7 @@ describe("psd build", () => {
     // The mask outline is the art outline: same bar rects and digit beziers.
     const artBarcode = layer(doc.children as any[], "Barcode");
     const maskBarcode = layer(psd.children as any[], "Barcode");
-    expect(maskBarcode.vectorMask.paths.length).toBe(artBarcode.vectorMask.paths.length);
+    expect(maskBarcode.vectorMask.paths).toEqual(artBarcode.vectorMask.paths);
     // Every shipped stroke layer is white/non-metallic, hence mask blue.
     for (const name of ["Volume", "Name", "Logo", "QR", "Barcode"]) {
       const stroke = layer(psd.children as any[], name).effects?.stroke?.[0];
@@ -245,7 +245,27 @@ describe("psd build", () => {
 describe("PSD QR squares", () => {
   it("square style emits one closed path per dark module", () => {
     const s = qrShapes("proof", { style: "square" });
-    expect(qrBeziers(s, 100).length).toBe(s.squares!.length);
+    const paths = qrBeziers(s, 100);
+    expect(paths).toHaveLength(s.squares!.length);
+    for (const path of paths) {
+      expect(path.open).toBe(false);
+      expect(path.knots).toHaveLength(4);
+      // A square's incoming/outgoing handles coincide with each corner;
+      // curved, degenerate or nonfinite modules must not pass by count alone.
+      const corners = path.knots.map(({ points }) => {
+        expect(points.slice(0, 2)).toEqual(points.slice(2, 4));
+        expect(points.slice(4, 6)).toEqual(points.slice(2, 4));
+        return points.slice(2, 4);
+      });
+      expect(corners.flat().every(Number.isFinite)).toBe(true);
+      const xs = [...new Set(corners.map(([x]) => x))].sort((a, b) => a - b);
+      const ys = [...new Set(corners.map(([, y]) => y))].sort((a, b) => a - b);
+      expect(xs).toHaveLength(2);
+      expect(ys).toHaveLength(2);
+      expect(new Set(corners.map(([x, y]) => `${x},${y}`)).size).toBe(4);
+      expect(xs[1] - xs[0]).toBeCloseTo(ys[1] - ys[0]);
+      expect(xs[1] - xs[0]).toBeGreaterThan(0);
+    }
   });
 
   it("rounded style emits paths too", () => {

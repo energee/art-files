@@ -37,6 +37,8 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 describe("master cache bound (#406)", () => {
   it("keeps only the most recently cached masters", async () => {
+    // The operator guide promises copies of the 20 most recently used masters.
+    expect(MAX_CACHED_MASTERS).toBe(20);
     for (let i = 0; i <= MAX_CACHED_MASTERS; i++) await cacheMaster(`m${i}`, bytes(i));
     expect(await cachedMaster("m0")).toBeNull();
     expect(await cachedMaster("m1")).toEqual(bytes(1));

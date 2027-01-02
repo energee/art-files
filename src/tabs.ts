@@ -16,9 +16,8 @@ export type Tab = TabMeta & { id: number };
  *  keep their decoded preview source (useRenderSource's keepSource). */
 export type TabsState = { tabs: Tab[]; active: number; recent: number[]; nextId: number };
 
-// ponytail: a count bound, not a byte bound. Each kept tab holds its preview
-// art plus custom rasters at natural size (4876x3076 is ~60 MB decoded, #738),
-// so 2 hidden + the front tab is the ceiling; measure memory before raising it.
+// Only the two most recent tabs can keep decoded sources across switches.
+// useRenderSource also evicts large decodes after the quick-switch grace period.
 const KEPT_SOURCES = 2;
 
 /** `recent` once `next` comes forward: the outgoing front tab first, then the

@@ -1,7 +1,7 @@
 // CommandMenu.tsx — ⌘K palette exposing the app's actions. This module stays
 // small and eager (the Command type, shortcutOf, the ⌘K listener); the
 // palette itself, and cmdk with it, loads on the first ⌘K (#410).
-import { Suspense, lazy, useEffect, useState, type ComponentType } from "react";
+import { Suspense, lazy, memo, useEffect, useState, type ComponentType } from "react";
 import { useTranslation } from "@/i18n";
 import { dialogOpen, isMacOS, shortcutLabel } from "@/keys";
 import { DialogLoadFailed, DialogLoading } from "@/components/LazyDialog";
@@ -13,15 +13,15 @@ type CommandPaletteProps = Parameters<typeof import("@/components/CommandPalette
 const CommandPalette = lazy<ComponentType<CommandPaletteProps>>(() => import("@/components/CommandPalette").then(
   (m) => ({ default: m.CommandPalette }),
   (err: unknown) => ({
-    default: function PaletteLoadFailed({ open, onOpenChange }: CommandPaletteProps) {
+    default: function PaletteLoadFailed({ onOpenChange }: CommandPaletteProps) {
       const { t } = useTranslation();
-      return <DialogLoadFailed title={t("Commands")} what={t("The command palette")} err={err} open={open} onOpenChange={onOpenChange} />;
+      return <DialogLoadFailed title={t("Commands")} what={t("The command palette")} err={err} open onOpenChange={onOpenChange} />;
     },
   })));
 
 /** One entry in the app's command table (see App's `commands`). `key` is the
  *  bare key that fires it, `shortcut` the glyphs shown to the user — separate
- *  fields because ⌘Z is displayed here but handled by its own listener. */
+ *  fields because some shortcuts (like native field undo) need special handling. */
 export interface Command {
   /** Stable lookup key. A label can change with state (Save Master… reads
    *  Save Variant… on a variant), so surfaces address a command by id,
@@ -46,29 +46,36 @@ export const shortcutOf = (c: Command, mac = isMacOS()) => {
   return keys ? (mac ? keys : shortcutLabel(keys, false)) : undefined;
 };
 
-export function CommandMenu(props: { actions: Command[]; checked?: CheckedState }) {
-  // null until the first ⌘K, so the palette chunk is not fetched before it is
-  // wanted; after that it stays mounted so closing can animate out.
-  const [open, setOpen] = useState<boolean | null>(null);
+export const CommandMenu = memo(function CommandMenu(props: { actions: Command[]; checked?: CheckedState }) {
+  // Drop the search and modal immediately. An exit animation can stall
+  // indefinitely when WebKit suspends the window.
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || e.altKey || e.shiftKey) return;
+      // Before the lazy dialog mounts, Escape must still cancel opening it.
+      // Once mounted, the dialog and its nested pickers own Escape.
+      if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && document.querySelector("[data-palette-loading]")) {
+        e.preventDefault();
+        setOpen(false);
+        return;
+      }
       // Lower-cased: with Caps Lock on, Windows and Linux report "K" (#787).
       if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         // Toggle, but never open while a modal dialog is open (#237, #244);
         // with the palette itself open, ⌘K closes it. Read the DOM now, at
         // the key press — a state updater may run later, during render.
-        // A blocked first ⌘K leaves the palette unloaded (null).
         const blocked = dialogOpen();
-        setOpen((o) => (o === null && blocked ? null : !o && !blocked));
+        setOpen((wasOpen) => !wasOpen && !blocked);
       }
     };
     document.addEventListener("keydown", down);
     return () => document.removeEventListener("keydown", down);
   }, []);
-  return open === null ? null : (
-    <Suspense fallback={open ? <DialogLoading /> : null}>
-      <CommandPalette open={open} onOpenChange={setOpen} actions={props.actions} checked={props.checked} />
+  return !open ? null : (
+    <Suspense fallback={<div data-palette-loading=""><DialogLoading /></div>}>
+      <CommandPalette onOpenChange={setOpen} actions={props.actions} checked={props.checked} />
     </Suspense>
   );
-}
+});

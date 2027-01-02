@@ -29,13 +29,21 @@ let root: Root;
 let result: ProofPreview;
 function mount(source: CanvasRenderSource | null = original) {
   root = createRoot(document.createElement("div"));
+  let active = true;
+  let selected = profile.id;
   function Probe({ id }: { id: string }) {
-    result = useSoftProof(source, true, id ? { ...profile, id } : undefined);
+    result = useSoftProof(source, active, id ? { ...profile, id } : undefined);
     return null;
   }
-  const select = (id: string) => act(() => { root.render(createElement(Probe, { id })); });
+  const select = (id: string) => {
+    selected = id;
+    return act(() => { root.render(createElement(Probe, { id })); });
+  };
   select(profile.id);
-  return select;
+  return Object.assign(select, {
+    setSource(next: CanvasRenderSource | null) { source = next; select(selected); },
+    setActive(next: boolean) { active = next; select(selected); },
+  });
 }
 async function toggle() {
   await act(async () => { result.toggle(); });
@@ -114,8 +122,108 @@ it("is not pending without a render source", async () => {
   expect(result.pending).toBe(false);
 });
 
-// Review #858 useSoftProof.ts:84: returning to a tab reuses its profile and
-// converted artwork instead of reading and converting them again.
+it("retires replaced and evicted proof images without clearing shared committed canvases", async () => {
+  const shared = { width: 2, height: 1 } as ImageBitmap;
+  const replaced = { width: 2, height: 1 } as ImageBitmap;
+  const next = { width: 2, height: 1 } as ImageBitmap;
+  vi.mocked(readPrinterProfile).mockResolvedValue({ name: profile.name, bytes: new Uint8Array([1]) });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(8) }), putImageData() {},
+  } as never);
+  const select = mount({ ...original, drawAssets: { images: { shared, replaced } } });
+  await toggle();
+  const first = result.canvasSource!.drawAssets.proofImages!;
+  const sharedCanvas = first.shared as HTMLCanvasElement;
+  const replacedCanvas = first.replaced as HTMLCanvasElement;
+  select.setSource({ ...original, drawAssets: { images: { shared, replaced: next } } });
+  await act(async () => {});
+  const second = result.canvasSource!.drawAssets.proofImages!;
+  expect(second.shared).toBe(sharedCanvas);
+  expect(sharedCanvas.width).toBe(2);
+  expect(replacedCanvas.width).toBe(0);
+  const nextCanvas = second.replaced as HTMLCanvasElement;
+  expect(nextCanvas.width).toBe(2);
+  select.setSource(null);
+  expect(sharedCanvas.width).toBe(0);
+  expect(nextCanvas.width).toBe(0);
+});
+
+it("keeps brief tab switches cheap but releases idle proof backing stores and rebuilds on return", async () => {
+  const bitmap = { width: 2, height: 1 } as ImageBitmap;
+  vi.mocked(readPrinterProfile).mockResolvedValue({ name: profile.name, bytes: new Uint8Array([1]) });
+  const draw = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage: draw, getImageData: () => ({ data: new Uint8ClampedArray(8) }), putImageData() {},
+  } as never);
+  const select = mount({ ...original, drawAssets: { images: { image: bitmap } } });
+  await toggle();
+  const first = result.canvasSource!.drawAssets.proofImages!.image as HTMLCanvasElement;
+  vi.useFakeTimers();
+  try {
+    select.setActive(false);
+    await act(() => vi.advanceTimersByTimeAsync(29_999));
+    expect(first.width).toBe(2);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(first.width).toBe(0);
+    select.setActive(true);
+    await act(async () => {});
+    const second = result.canvasSource!.drawAssets.proofImages!.image as HTMLCanvasElement;
+    expect(second).not.toBe(first);
+    expect(second.width).toBe(2);
+    expect(draw).toHaveBeenCalledTimes(2);
+    expect(readPrinterProfile).toHaveBeenCalledOnce();
+  } finally { vi.useRealTimers(); }
+});
+
+it("releases an interrupted proof conversion without committing a cancelled canvas", async () => {
+  vi.mocked(readPrinterProfile).mockResolvedValue({ name: profile.name, bytes: new Uint8Array([1]) });
+  const select = mount();
+  await toggle(); // Load the transform without an image or a conversion timer.
+  await toggle();
+  const canvases: HTMLCanvasElement[] = [];
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+    canvases.push(this);
+    return { drawImage() {}, getImageData: vi.fn(), putImageData() {} } as never;
+  });
+  select.setSource({ ...original, drawAssets: { images: { image: { width: 16, height: 8192 } as ImageBitmap } } });
+  vi.useFakeTimers();
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now += 9);
+  try {
+    await act(async () => { result.toggle(); });
+    expect(canvases).toHaveLength(1);
+    expect(canvases[0].width).toBe(16);
+    await act(async () => { result.toggle(); });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(canvases[0].width * canvases[0].height).toBe(0);
+    expect(result.canvasSource!.drawAssets.proofImages).toBeUndefined();
+  } finally { vi.useRealTimers(); }
+});
+
+it("releases partial proof conversions when a later raster fails", async () => {
+  const canvases: HTMLCanvasElement[] = [];
+  vi.mocked(readPrinterProfile).mockResolvedValue({ name: profile.name, bytes: new Uint8Array([1]) });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+    canvases.push(this);
+    return {
+      drawImage() {},
+      getImageData() {
+        if (canvases.length === 2) throw new Error("Readback failed");
+        return { data: new Uint8ClampedArray(8) };
+      },
+      putImageData() {},
+    } as never;
+  });
+  mount({ ...original, drawAssets: { images: {
+    one: { width: 2, height: 1 } as ImageBitmap, two: { width: 2, height: 1 } as ImageBitmap,
+  } } });
+  await toggle();
+  expect(result.enabled).toBe(false);
+  expect(canvases).toHaveLength(2);
+  expect(canvases.map((canvas) => canvas.width * canvas.height)).toEqual([0, 0]);
+});
+
+// Returning to a tab reuses its profile and converted artwork.
 it("keeps the proof cache across a tab switch", async () => {
   vi.mocked(readPrinterProfile).mockResolvedValue({ name: profile.name, bytes: new Uint8Array([1]) });
   root = createRoot(document.createElement("div"));

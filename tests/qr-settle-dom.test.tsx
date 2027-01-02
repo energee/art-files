@@ -6,11 +6,11 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_RENDER } from "../src/settings";
 import type { Layer, QrLayer } from "../src/model/layers";
 
-const seen = vi.hoisted(() => ({ encodes: 0, layers: [] as Layer[], typing: null as null | string }));
+const seen = vi.hoisted(() => ({ encodes: 0, layers: [] as Layer[], ready: false }));
 vi.mock("qrcode-generator", async (orig) => {
   const real = (await orig<{ default: (...a: unknown[]) => unknown }>()).default;
   return { default: (...a: unknown[]) => { seen.encodes++; return real(...a); } };
@@ -22,6 +22,7 @@ vi.mock("../src/components/PreviewCompare", async () => {
     SNAP_PT: 6,
     PreviewCompare: (p: { layers: Layer[]; canvasRender: import("../src/canvas/draw").CanvasRenderSource | null }) => {
       seen.layers = p.layers;
+      seen.ready = !!p.canvasRender;
       if (p.canvasRender) planLayerScene(p.layers, p.canvasRender.m, p.canvasRender.planAssets);
       return null;
     },
@@ -38,9 +39,10 @@ vi.mock("../src/fonts", () => ({
 import { DocumentEditor } from "../src/App";
 
 const qrValue = () => (seen.layers.find((l) => l.kind === "qr") as QrLayer).value;
-const pause = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
+afterEach(() => { vi.useRealTimers(); localStorage.clear(); });
 
 it("re-encodes the QR once per typing pause, not per keystroke", async () => {
+  vi.useFakeTimers();
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -52,7 +54,10 @@ it("re-encodes the QR once per typing pause, not per keystroke", async () => {
       onCheckForUpdates: vi.fn(), tabStripHost: vi.fn(),
     }));
   });
-  await pause(400); // the render source's debounce, then the first plan
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(seen.ready).toBe(true);
+  });
   await act(async () => {
     (container.querySelector('[data-layer-id="name"] [data-slot="sidebar-menu-button"]') as HTMLButtonElement).click();
   });
@@ -68,7 +73,11 @@ it("re-encodes the QR once per typing pause, not per keystroke", async () => {
   }
   expect(seen.encodes).toBe(0);
   expect(qrValue()).toBe(before);
-  await pause(400);
+  // The QR payload settles after 300ms, not at an arbitrary "long enough" pause.
+  await act(() => vi.advanceTimersByTimeAsync(299));
+  expect(seen.encodes).toBe(0);
+  expect(qrValue()).toBe(before);
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(qrValue()).toContain("pereg");
   expect(seen.encodes).toBe(1);
   await act(async () => { root.unmount(); });

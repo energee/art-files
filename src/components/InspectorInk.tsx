@@ -68,7 +68,7 @@ export const InspectorInk = memo(function InspectorInk(props: Ctx & { layer: Lay
       step={STROKE_STEP_PT} dragStep={PX}
       onChange={(points) => setStyle({ strokeWidth: roundToStep(points / PX, 0.01) })} />
   );
-  const solidBackground = strokeOn && layer.kind === "barcode" && (
+  const solidBackground = strokeOn && isCode && (
     <SwitchRow label={t("Solid background")} checked={!!layer.solidBackground}
       badge={badge(["solidBackground"], t("Solid background"))}
       onChange={(solidBackground) => set({ solidBackground })} />

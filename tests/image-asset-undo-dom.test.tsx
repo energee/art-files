@@ -8,7 +8,9 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_RENDER } from "../src/settings";
+import { unpackLabel } from "../src/model/files";
 import { mountToaster, shown, toastTitles, unmountToaster } from "./real-timer-toaster";
+import { memoryFileHandle } from "./memory-file-handle";
 
 type DropProps = { label: string; fileName?: string; previewUrl?: string; onFile: (f: File) => unknown; onClear?: () => void };
 const wells = vi.hoisted(() => ({ image: null as null | DropProps }));
@@ -27,17 +29,6 @@ vi.mock("../src/fonts", () => ({
   loadLabelFaces: async () => (text: string, size: number) => text.length * size * 0.55,
   labelFontCss: () => "sans-serif",
 }));
-const packed = vi.hoisted(() => ({ ids: [] as string[][] }));
-vi.mock("../src/model/files", async (orig) => {
-  const real = await orig<typeof import("../src/model/files")>();
-  return {
-    ...real,
-    packLabel: (l: Parameters<typeof real.packLabel>[0], a: Parameters<typeof real.packLabel>[1]) => {
-      packed.ids.push(Object.keys(a.customImages ?? {}));
-      return real.packLabel(l, a);
-    },
-  };
-});
 import { DocumentEditor } from "../src/App";
 
 const svg = (name: string, d: string) =>
@@ -52,7 +43,6 @@ const undo = () => act(async () => {
 
 beforeEach(async () => {
   wells.image = null;
-  packed.ids = [];
   await mountToaster();
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -79,6 +69,7 @@ afterEach(async () => {
   await act(async () => { root.unmount(); });
   await unmountToaster();
   container.remove();
+  vi.unstubAllGlobals();
 });
 
 it("undo after replacing an image layer's art brings the first image back (#75)", async () => {
@@ -102,13 +93,19 @@ it("undo after clearing an image layer brings the image back (#75)", async () =>
 });
 
 it("Save packs only the image art the document still references (#84)", async () => {
+  const current = svg("b.svg", "M0 0 L10 10 L0 10 Z");
   await act(async () => { await wells.image!.onFile(svg("a.svg", "M0 0 L10 0 L10 10 Z")); });
-  await act(async () => { await wells.image!.onFile(svg("b.svg", "M0 0 L10 10 L0 10 Z")); });
-  await act(async () => { await saveSlot.current!(); });
-  // An unsaved label is packed twice — before the dialog (size check) and
-  // again for the chosen destination (#428) — and every pack holds one image.
-  expect(packed.ids.length).toBeGreaterThan(0);
-  for (const ids of packed.ids) expect(ids).toHaveLength(1);
+  await act(async () => { await wells.image!.onFile(current); });
+  const write = vi.fn();
+  vi.stubGlobal("showSaveFilePicker", async () => memoryFileHandle("art.label", { write }));
+  await act(async () => { expect(await saveSlot.current!()).toBe(true); });
+  expect(write).toHaveBeenCalledOnce();
+  const saved = unpackLabel(write.mock.calls[0][0]);
+  const assetId = saved.label!.values.collabLeft as string;
+  expect(Object.keys(saved.assets.customImages ?? {})).toEqual([assetId]);
+  expect(saved.assets.customImages![assetId]).toEqual({
+    name: "b.svg", bytes: new Uint8Array(await current.arrayBuffer()),
+  });
 });
 
 // #737: history holds 100 steps. Art no step can reach goes, thumbnail URL and

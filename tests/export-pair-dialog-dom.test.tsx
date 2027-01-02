@@ -6,17 +6,39 @@
 // rewrites both files with no dialog; Export … As… asks again. What each export
 // reports shows as a toast from the real <Toaster /> (tests/toast-harness.ts).
 import { act } from "react";
+import { PDFDocument } from "pdf-lib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { notify } from "@/notify";
 import { advance, mount, setupToastHarness, settleDismissal, show, text, toastCount } from "./toast-harness";
 
 const save = vi.fn();
 const writeFile = vi.fn(async (_path: string, _bytes: Uint8Array) => undefined);
-const exists = vi.fn(async (_path: string) => true);
+const savedFiles = new Map<string, Uint8Array>();
+const exists = vi.fn(async (path: string) => savedFiles.has(path));
+const rename = vi.fn(async (from: string, to: string) => {
+  savedFiles.set(to, savedFiles.get(from)!);
+  savedFiles.delete(from);
+});
 const revealItemInDir = vi.fn(async (_path: string) => undefined);
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save }));
-vi.mock("@tauri-apps/plugin-fs", () => ({ writeFile, exists }));
+// Atomic staging is exercised through the same filesystem adapter as the
+// native save suites, without involving native IPC or opening real dialogs.
+vi.mock("@/nativeSaveLock", () => import("./native-save-lock"));
+vi.mock("@tauri-apps/plugin-fs", () => ({
+  exists, rename,
+  readFile: async (path: string) => savedFiles.get(path),
+  stat: async () => ({ mtime: new Date(1) }),
+  remove: async (path: string) => { savedFiles.delete(path); },
+  open: async (path: string) => ({
+    write: async (bytes: Uint8Array) => {
+      await writeFile(path, bytes);
+      savedFiles.set(path, bytes);
+      return bytes.length;
+    },
+    close: async () => {},
+  }),
+}));
 vi.mock("@tauri-apps/plugin-opener", () => ({ revealItemInDir }));
 // Real Poppins: the real builders run (vitest mocks of a module imported
 // in parallel by Promise.all can resolve to the unmocked copy).
@@ -33,7 +55,7 @@ setupToastHarness();
 
 const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15";
 
-const writes = () => writeFile.mock.calls.map(([p]) => p);
+const writes = () => rename.mock.calls.map(([, path]) => path);
 const toastTitle = () => document.querySelector("[data-title]")?.textContent;
 const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === label);
 
@@ -70,14 +92,16 @@ async function mountExport() {
 
 beforeEach(() => {
   save.mockReset();
-  writeFile.mockClear();
-  exists.mockReset(); // back to the vi.fn default: every path exists
+  writeFile.mockReset().mockResolvedValue(undefined);
+  rename.mockClear();
+  savedFiles.clear();
+  exists.mockReset();
   revealItemInDir.mockClear();
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue(MAC);
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
-it("offers only Illustrator files in the browser picker and writes the outlined file to the handle", async () => {
+it("offers only Illustrator files in the browser picker and writes the PDF-based file to the handle", async () => {
   const write = vi.fn();
   const close = vi.fn();
   const pick = vi.fn(async () => ({ name: "Chosen.ai", createWritable: async () => ({ write, close }) }));
@@ -114,7 +138,6 @@ it("remembers the chosen .ai file separately, asks again for As, and never looks
   await ai(true);
   expect(save).toHaveBeenCalledTimes(3);
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ defaultPath: "/out/First.ai" }));
-  expect(exists).not.toHaveBeenCalled();
   await tab.exportPrint({ labelPath });
   await ai();
   await tab.exportPrint({ labelPath });
@@ -136,15 +159,16 @@ it("writes the mask beside the chosen art file without a second dialog", async (
   expect(revealItemInDir).toHaveBeenCalledWith("/labels/Renamed.pdf");
 }, 30000);
 
-it("never asks about the mask, even when one is already there", async () => {
+it("replaces an existing mask with a readable PDF without a second dialog", async () => {
   save.mockResolvedValue("/labels/Renamed.pdf");
+  const previous = new Uint8Array([1, 2, 3]);
+  savedFiles.set("/labels/Renamed-mask.pdf", previous);
   const tab = await mountExport();
   await tab.exportPdfs();
-  // The art dialog's confirmation covers the pair: no existence check, no
-  // second dialog, the old mask is replaced.
-  expect(exists).not.toHaveBeenCalled();
   expect(save).toHaveBeenCalledTimes(1);
-  expect(writes()).toContain("/labels/Renamed-mask.pdf");
+  const saved = savedFiles.get("/labels/Renamed-mask.pdf")!;
+  expect(saved).not.toEqual(previous);
+  expect((await PDFDocument.load(saved)).getPageCount()).toBe(1);
 }, 30000);
 
 it("opens the first export's dialog beside the tab's .label, under its name", async () => {
@@ -158,7 +182,7 @@ it("rewrites the remembered pair on a repeat export, with no dialog", async () =
   save.mockResolvedValue("/out/Renamed.pdf");
   const tab = await mountExport();
   await tab.exportPdfs({ labelPath: "/labels/Lupula.label" });
-  writeFile.mockClear();
+  rename.mockClear();
   await tab.exportPdfs({ labelPath: "/labels/Lupula.label" });
   expect(save).toHaveBeenCalledTimes(1);
   expect(writes()).toEqual(["/out/Renamed.pdf", "/out/Renamed-mask.pdf"]);
@@ -169,12 +193,12 @@ it("asks again for Export As…, opening on the remembered file, and remembers t
   save.mockResolvedValueOnce("/out/Renamed.pdf").mockResolvedValueOnce("/elsewhere/Other.pdf");
   const tab = await mountExport();
   await tab.exportPdfs();
-  writeFile.mockClear();
+  rename.mockClear();
   await tab.exportPdfs({ ask: true });
   expect(save).toHaveBeenCalledTimes(2);
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ defaultPath: "/out/Renamed.pdf" }));
   expect(writes()).toEqual(["/elsewhere/Other.pdf", "/elsewhere/Other-mask.pdf"]);
-  writeFile.mockClear();
+  rename.mockClear();
   await tab.exportPdfs();
   expect(save).toHaveBeenCalledTimes(2);
   expect(writes()).toEqual(["/elsewhere/Other.pdf", "/elsewhere/Other-mask.pdf"]);
@@ -188,7 +212,7 @@ it("keeps the remembered file when Export As… is cancelled", async () => {
   // The cancel says nothing, and the new export retired the earlier "Saved …".
   settleDismissal();
   expect(toastCount()).toBe(0);
-  writeFile.mockClear();
+  rename.mockClear();
   await tab.exportPdfs();
   expect(save).toHaveBeenCalledTimes(2);
   expect(writes()).toEqual(["/out/Renamed.pdf", "/out/Renamed-mask.pdf"]);
@@ -208,7 +232,7 @@ it("asks again once the label's own path changes (Save Label As), never rewritin
   save.mockResolvedValueOnce("/print/Lupula.pdf").mockResolvedValueOnce("/print/Haze.pdf");
   const tab = await mountExport();
   await tab.exportPdfs({ labelPath: "/labels/Lupula.label" });
-  writeFile.mockClear();
+  rename.mockClear();
   // Same tab, same document — but saved under a new name.
   await tab.exportPdfs({ labelPath: "/labels/Haze.label" });
   expect(save).toHaveBeenCalledTimes(2);
@@ -224,13 +248,17 @@ it("names the mask with the export's own extension, whatever the art file was ca
   expect(writes()).toEqual(["/labels/Renamed", "/labels/Renamed-mask.pdf"]);
 }, 30000);
 
-it("names the derived mask path when writing it fails", async () => {
+it("names the derived mask path and preserves its previous bytes when staging it fails", async () => {
   save.mockResolvedValue("/labels/Renamed.pdf");
+  const previous = new Uint8Array([1, 2, 3]);
+  savedFiles.set("/labels/Renamed-mask.pdf", previous);
   writeFile.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("disk full"));
   const tab = await mountExport();
   await tab.exportPdfs();
   expect(toastTitle()).toBe("Couldn't save Renamed-mask.pdf");
-  expect(text()).toContain("Saved Renamed.pdf. disk full");
+  expect(text()).toContain("Saved Renamed.pdf. Storage is full.");
+  expect(savedFiles.get("/labels/Renamed-mask.pdf")).toBe(previous);
+  expect((await PDFDocument.load(savedFiles.get("/labels/Renamed.pdf")!)).getPageCount()).toBe(1);
 }, 30000);
 
 it("remembers a single print file, keeps its destination on cancelled As, and separates pair memory", async () => {
@@ -245,18 +273,18 @@ it("remembers a single print file, keeps its destination on cancelled As, and se
   expect(toastTitle()).toBe("Saved Beer.pdf");
   expect(document.querySelector("[data-sonner-toast]")!.getAttribute("data-type")).toBe("success");
   expect(writes()).toEqual(["/print/Beer.pdf"]);
-  writeFile.mockClear();
+  rename.mockClear();
   await tab.exportPrint({ labelPath });
   expect(save).toHaveBeenCalledTimes(1);
   expect(writes()).toEqual(["/print/Beer.pdf"]);
   await tab.exportPrint({ labelPath, ask: true });
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ defaultPath: "/print/Beer.pdf" }));
-  writeFile.mockClear();
+  rename.mockClear();
   await tab.exportPrint({ labelPath });
   expect(writes()).toEqual(["/print/Beer.pdf"]);
   await tab.exportPdfs({ labelPath });
   expect(save).toHaveBeenCalledTimes(3);
-  writeFile.mockClear();
+  rename.mockClear();
   await tab.exportPrint({ labelPath });
   expect(writes()).toEqual(["/print/Beer.pdf"]);
   await tab.exportPrint({ labelPath: "/labels/New.label" });

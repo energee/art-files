@@ -100,6 +100,47 @@ it("falls back on worker message errors", async () => {
   expect(FakeWorker.instances[0].terminate).toHaveBeenCalledOnce();
 });
 
+it("releases both partial output canvases when the mask upload fails", async () => {
+  const canvases: { width: number; height: number }[] = [];
+  vi.stubGlobal("document", { createElement: () => {
+    const target = { width: 0, height: 0, getContext: () => ({
+      drawImage() { if (canvases.length === 2) throw new Error("mask upload failed"); },
+    }) };
+    canvases.push(target);
+    return target;
+  } });
+  const pending = paintInWorker([text], {}, FONT, 80, 50, true, new AbortController().signal);
+  await vi.advanceTimersByTimeAsync(0);
+  const art = bitmap(), mask = bitmap();
+  FakeWorker.instances[0].onmessage!({ data: { art, mask } } as MessageEvent<PlateWorkerResponse>);
+  expect(await pending).toBeNull();
+  expect(canvases.map(canvas => canvas.width * canvas.height)).toEqual([0, 0]);
+  expect(art.close).toHaveBeenCalledOnce();
+  expect(mask.close).toHaveBeenCalledOnce();
+});
+
+it("preserves aliased artwork IDs with one transferred clone and omits plates that cannot draw", async () => {
+  const original = bitmap(), unused = bitmap(), copy = bitmap();
+  vi.stubGlobal("createImageBitmap", vi.fn(async () => copy));
+  const controller = new AbortController();
+  const pending = paintInWorker([
+    image, { ...image, id: "repeat", asset: "repeat" },
+    { ...image, id: "white", asset: "white", printMask: { effect: "white", invert: false } },
+    { kind: "page", id: "mask", role: "mask", asset: "mask", x: 0, y: 0, w: 20, h: 20 },
+  ], { images: { logo: original, repeat: original, white: unused, mask: unused } },
+  FONT, 80, 50, false, controller.signal);
+  await vi.advanceTimersByTimeAsync(0);
+  const worker = FakeWorker.instances[0];
+  const [request, transfers] = worker.postMessage.mock.calls[0];
+  expect(request.images).toEqual({ logo: copy, repeat: copy });
+  expect(transfers).toEqual([copy]);
+  expect(createImageBitmap).toHaveBeenCalledExactlyOnceWith(original);
+  controller.abort();
+  expect(await pending).toBeNull();
+  expect(original.close).not.toHaveBeenCalled();
+  expect(unused.close).not.toHaveBeenCalled();
+});
+
 it("sends real face bytes and bleed, transfers only image copies and returns full-size plates", async () => {
   const original = bitmap(), copy = bitmap();
   vi.stubGlobal("createImageBitmap", vi.fn(async () => copy));

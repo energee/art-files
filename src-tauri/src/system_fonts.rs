@@ -4,6 +4,8 @@
 // file's bytes and refuses any other path (`..` and symlinks are resolved
 // before the check).
 
+use read_fonts::{tables::cmap::PlatformId, TableProvider};
+
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -75,10 +77,27 @@ pub fn listable_fonts(faces: impl IntoIterator<Item = ScannedFace>) -> Vec<Syste
  * other script (macOS ships a Noto Sans for each) can't print Latin label
  * text or show its own name, so the list leaves it out. */
 fn has_latin_letters(data: &[u8], index: u32) -> bool {
-    ttf_parser::Face::parse(data, index).is_ok_and(|face| {
-        ('A'..='Z')
-            .chain('a'..='z')
-            .all(|c| face.glyph_index(c).is_some())
+    let Ok(font) = read_fonts::FontRef::from_index(data, index) else {
+        return false;
+    };
+    let Ok(cmap) = font.cmap() else {
+        return false;
+    };
+    ('A'..='Z').chain('a'..='z').all(|c| {
+        cmap.encoding_records()
+            .iter()
+            // Symbol/Mac Roman codes are not Unicode letters.
+            .filter(|record| {
+                record.platform_id() == PlatformId::Unicode
+                    || (record.platform_id() == PlatformId::Windows
+                        && matches!(record.encoding_id(), 1 | 10))
+            })
+            .filter_map(|record| record.subtable(cmap.offset_data()).ok())
+            .any(|subtable| {
+                subtable
+                    .map_codepoint(c)
+                    .is_some_and(|glyph| glyph.to_u32() != 0)
+            })
     })
 }
 
@@ -170,6 +189,45 @@ mod tests {
         fonts.iter().map(|f| f.path.as_str()).collect()
     }
 
+    // A minimal SFNT with a format-12 cmap containing A–upper_end and a–z.
+    fn cmap_font(platform: u16, encoding: u16, upper_end: u32, lower_glyph: u32) -> Vec<u8> {
+        let mut data = vec![
+            0, 1, 0, 0, 0, 1, 0, 16, 0, 0, 0, 0, // SFNT header
+            b'c', b'm', b'a', b'p', 0, 0, 0, 0, // table tag and checksum
+            0, 0, 0, 28, 0, 0, 0, 52, // cmap offset and length
+            0, 0, 0, 1, // cmap header
+        ];
+        data.extend_from_slice(&platform.to_be_bytes());
+        data.extend_from_slice(&encoding.to_be_bytes());
+        data.extend_from_slice(&12_u32.to_be_bytes()); // subtable offset
+        for value in [0x000c0000, 40, 0, 2, 65, upper_end, 1, 97, 122, lower_glyph] {
+            data.extend_from_slice(&value.to_be_bytes());
+        }
+        data
+    }
+
+    #[test]
+    fn reads_latin_coverage_from_a_bundled_font() {
+        let data = include_bytes!("../../src/assets/fonts/Poppins-Regular.ttf");
+        assert!(has_latin_letters(data, 0));
+        assert!(!has_latin_letters(data, 1));
+        assert!(!has_latin_letters(&data[..100], 0));
+    }
+
+    #[test]
+    fn requires_every_latin_letter_and_rejects_the_missing_glyph() {
+        assert!(has_latin_letters(&cmap_font(0, 4, 90, 27), 0));
+        assert!(has_latin_letters(&cmap_font(3, 10, 90, 27), 0));
+        assert!(!has_latin_letters(&cmap_font(0, 4, 89, 27), 0));
+        assert!(!has_latin_letters(&cmap_font(0, 4, 90, 0), 0));
+    }
+
+    #[test]
+    fn rejects_symbol_and_mac_roman_maps_with_latin_character_codes() {
+        assert!(!has_latin_letters(&cmap_font(3, 0, 90, 27), 0));
+        assert!(!has_latin_letters(&cmap_font(1, 0, 90, 27), 0));
+    }
+
     #[test]
     fn keeps_only_single_font_ttf_and_otf_files() {
         let fonts = listable_fonts([
@@ -193,7 +251,7 @@ mod tests {
     #[test]
     fn matches_the_extension_case_insensitively() {
         let fonts = listable_fonts([face("A", 400, "/f/A.TTF"), face("B", 400, "/f/B.Otf")]);
-        assert_eq!(fonts.len(), 2);
+        assert_eq!(paths(&fonts), ["/f/A.TTF", "/f/B.Otf"]);
     }
 
     #[test]

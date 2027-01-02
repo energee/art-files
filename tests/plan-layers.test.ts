@@ -64,9 +64,11 @@ describe("planLayers text", () => {
     expect(run.text).toBe("Name");
   });
 
-  it("centers a center-anchored, center-aligned line on x", () => {
-    const [run] = planLayers([text({ id: "s", x: 100, y: 0, anchor: "center", align: "center", size: 8, lines: [line("IPA")] })], m, assets) as PlacedText[];
-    expect(run.x).toBeCloseTo(100 - m("IPA", 8, "regular") / 2);
+  it("centers a center-anchored, center-aligned line including letter spacing", () => {
+    const [run] = planLayers([text({ id: "s", x: 100, y: 0, anchor: "center", align: "center", size: 8,
+      style: { ...GOLD_METAL, letterSpacing: 2 }, lines: [line("IPA")] })], m, assets) as PlacedText[];
+    // Three 4pt glyphs and two 2pt gaps: a 16pt run centered at 100.
+    expect(run).toMatchObject({ x: 92, w: 16, tracking: 2 });
   });
 
   it("right-aligns inside a right-anchored box", () => {
@@ -271,11 +273,24 @@ describe("planLayers image", () => {
     expect(tinted.tint).toBe(GOLD_METAL.fill);
   });
 
-  it("an SVG asset plans as ink-tight paths", () => {
-    const custom = { art1: { aspect: 480 / 525, art: { kind: "svg" as const, svg: LOGO_SVG } } };
-    const [item] = planLayers([image({ id: "i", asset: "art1", w: 36, h: 36, x: 0, y: 0 })], m, { ...assets, custom }) as PlacedPaths[];
-    expect(item.kind).toBe("paths");
-  });
+  it.each([["left", 0], ["center", 0.5], ["right", 1]] as const)(
+    "contain-fits SVG ink inside its envelope on the %s anchor", (anchor, fraction) => {
+      const custom = { art1: { aspect: 480 / 525, art: { kind: "svg" as const, svg: LOGO_SVG } } };
+      const layer = image({ id: "i", asset: "art1", w: 36, h: 36, x: 100, y: 12, anchor });
+      const [item] = planLayers([layer], m, { ...assets, custom }) as PlacedPaths[];
+      expect(item).toMatchObject({ kind: "paths", y: 12 });
+      // A triangle filling a 480x525 viewBox is height-bound in a 36pt square.
+      const fittedW = 36 * 480 / 525;
+      const coordinates = item.paths.join(" ").match(/-?(?:\d*\.)?\d+(?:e[-+]?\d+)?/gi)!.map(Number);
+      expect(coordinates).toHaveLength(6);
+      [0, 0, fittedW, 0, fittedW / 2, 36].forEach((coordinate, i) =>
+        expect(coordinates[i]).toBeCloseTo(coordinate, 3));
+      expect(item.x + fittedW * fraction).toBeCloseTo(100);
+      const box = layerBoxes([layer], m, { ...assets, custom }).get("i")!;
+      expect(item.x).toBeGreaterThanOrEqual(box.x);
+      expect(item.x + fittedW).toBeLessThanOrEqual(box.x + box.w + 1e-9);
+    },
+  );
 
   it("an empty or unknown asset draws nothing", () => {
     expect(planLayers([image({ id: "i", asset: "", w: 10, x: 0, y: 0 })], m, assets)).toEqual([]);
@@ -347,15 +362,28 @@ describe("planLayers barcode", () => {
   it.each([
     ["upc-a", "012345678905", 0], ["ean-13", "5901234123457", 0], ["code-128", "LOLEV-42", 0],
     ["upc-a", "012345678905", 90], ["code-128", "LOLEV-42", 90],
-  ] as const)("%s %s at %s degrees: solid background fills exactly the layer box", (symbology, value, rotation) => {
+  ] as const)("%s %s at %s degrees: solid background covers bars, digits and quiet zones", (symbology, value, rotation) => {
     const layer: BarcodeLayer = { ...upright, symbology, value, moduleW: 2.5, rotation, solidBackground: true };
     const items = planLayers([layer], m, assets);
     expect(items.map((p) => p.kind)).toEqual(["paths", "barcode"]);
     const backing = items[0] as PlacedPaths;
     const box = layerBoxes([layer], m, assets).get("bc")!;
     const [, w, h] = backing.paths[0].match(/L([\d.]+) 0L[\d.]+ ([\d.]+)/)!.map(Number);
-    expect(rotation ? [r2(backing.y), r2(h)] : [r2(backing.x), r2(w)])
-      .toEqual(rotation ? [r2(box.y), r2(box.h)] : [r2(box.x), r2(box.w)]);
+    expect([backing.x, backing.y].map(r2)).toEqual([box.x, box.y].map(r2));
+    expect(r2(rotation ? h : w)).toBe(r2(rotation ? box.h : box.w));
+    const barcode = items[1] as PlacedBarcode;
+    const contains = (x: number, y: number, width: number, height: number) => {
+      expect(x).toBeGreaterThanOrEqual(backing.x - 1e-9);
+      expect(y).toBeGreaterThanOrEqual(backing.y - 1e-9);
+      expect(x + width).toBeLessThanOrEqual(backing.x + w + 1e-9);
+      expect(y + height).toBeLessThanOrEqual(backing.y + h + 1e-9);
+    };
+    for (const bar of barcode.geo.bars) contains(bar.x, bar.yTop, bar.w, bar.h);
+    // Caption em boxes include the 0.35em descender beyond the selection box.
+    for (const digit of barcode.digits) {
+      if (rotation) contains(digit.x - 1.05 * barcode.textSize, digit.y - digit.w, 1.4 * barcode.textSize, digit.w);
+      else contains(digit.x - digit.w / 2, digit.y - 1.05 * barcode.textSize, digit.w, 1.4 * barcode.textSize);
+    }
     expect(backing.fill).toBe(layer.style.stroke);
     expect(backing.layer).toBe("white");
   });
@@ -385,6 +413,7 @@ describe("planLayers barcode", () => {
       expect(b.x).toBeCloseTo(ref.geo.bars[i].x); expect(b.yTop).toBeCloseTo(ref.geo.bars[i].yTop);
       expect(b.w).toBeCloseTo(ref.geo.bars[i].w); expect(b.h).toBeCloseTo(ref.geo.bars[i].h);
     });
+    expect(item.digits).toHaveLength(ref.digits.length);
     item.digits.forEach((d, i) => {
       expect(d.text).toBe(ref.digits[i].text);
       expect(d.x).toBeCloseTo(ref.digits[i].x); expect(d.y).toBeCloseTo(ref.digits[i].y); expect(d.w).toBeCloseTo(ref.digits[i].w);

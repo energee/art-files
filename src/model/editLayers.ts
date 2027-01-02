@@ -11,7 +11,7 @@ import type { Box } from "./place";
 import { parseMaster } from "./layers";
 import { t } from "@/i18n";
 import { isImportedFontId, type ImportedFontId } from "../fontCatalog";
-import { isPlain, unsafePath, type DeepPartial } from "./merge";
+import { deepEqual, getPath, isPlain, unsafePath, type DeepPartial } from "./merge";
 import { applyDiff, mergeLayer, resolveLayers } from "./resolveLayers";
 import { CENTER_X, GOLD } from "../layout";
 import { KEYLINE } from "../defaults";
@@ -98,9 +98,8 @@ export function addLayer(
 /** Add layer while editing a label: the whole default layer goes into the
  *  label's overrides (a label-only layer, see isLabelOnly), so ⌘S saves it.
  *  addLayer would put it in the master, which ⌘S never writes — the layer
- *  then vanished on reopen with its value benched.
- *  ponytail: Save Master's review skips label-only layers (masterChanges),
- *  so this layer cannot be promoted into the template yet. */
+ *  then vanished on reopen with its value benched. Save Master offers each
+ *  whole addition as an explicit, unchecked promotion. */
 export function addLabelLayer(doc: Doc, kind: AddLayerKind): { doc: Doc; id: string } {
   const id = mintLayerId(kind, documentIds(doc));
   const label = { ...doc.label, overrides: { ...doc.label.overrides, [id]: defaultLayer(kind, id) } };
@@ -375,7 +374,13 @@ export function patchLayerIn(
   const next = setLayerIn(master, variant, id, patch);
   const entry = variantOf(next, variant).layers[id] as Record<string, unknown>;
   for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined) delete entry[key];
+    if (value !== undefined) continue;
+    // On an inherited layer, deleting an override can reveal the very
+    // property the inspector just cleared. Persist the same tombstone as
+    // Save Master's promotion path; reset-to-base still deletes the key.
+    const base = master.layers.find((layer) => layer.id === id);
+    if (base && Object.hasOwn(base, key)) entry[key] = null;
+    else delete entry[key];
   }
   return reparse(next, master, importedFonts);
 }
@@ -447,6 +452,35 @@ export function labelOverriddenPaths(label: LabelFile, id: string): Set<string> 
   return out;
 }
 
+/** Defaults before label edits or fills, in the same order as resolveLayers. */
+export function inheritedLayer(master: Master, label: LabelFile, id: string): Layer | undefined {
+  let base = master.layers.find((l) => l.id === id);
+  for (const vid of label.enabledVariants) {
+    const patch = master.variants.find((v) => v.id === vid)?.layers[id];
+    if (patch && (base || patch.kind)) base = applyDiff(base ?? ({} as Layer), patch);
+  }
+  return base;
+}
+
+/** A promoted layer keeps a complete local snapshot for draw order and
+ * rebinding. Only differences from its current template are resettable. */
+export function resettableLabelPaths(master: Master, label: LabelFile, id: string): Set<string> {
+  const own = label.overrides?.[id];
+  if (!own) return new Set();
+  if (!own.kind) {
+    const inherited = master.layers.some((l) => l.id === id)
+      || label.enabledVariants.some((key) => master.variants.find((v) => v.id === key)?.layers[id]?.kind);
+    return inherited ? labelOverriddenPaths(label, id) : new Set();
+  }
+  const base = inheritedLayer(master, label, id);
+  if (!base || base.kind !== own.kind) return new Set();
+  const paths = labelOverriddenPaths(label, id);
+  for (const path of paths) {
+    if (deepEqual(getPath(own, path) ?? undefined, getPath(base, path))) paths.delete(path);
+  }
+  return paths;
+}
+
 /** The reset badges for one inspected layer, kept APART by source: `variant`
  *  paths live in the master file and apply to every label with that variant
  *  on; `label` paths are this label's alone. Merged into one Set they made the
@@ -463,19 +497,26 @@ export interface OverrideBadges {
   variant: Set<string>;
   label: Set<string>;
   variantName?: string;
+  /** The last enabled contributor for EACH property, in resolver order. */
+  variantSources?: Record<string, { id: string; name: string }>;
 }
 
 export function overrideBadges(master: Master, label: LabelFile, id: string): OverrideBadges {
   const variant = new Set<string>();
+  const variantSources: NonNullable<OverrideBadges["variantSources"]> = {};
   let variantName: string | undefined;
   if (master.layers.some((l) => l.id === id)) {
-    for (const v of master.variants) {
-      if (!label.enabledVariants.includes(v.id)) continue;
-      for (const p of overriddenPaths(master, v.id, id)) { variant.add(p); variantName = v.name; }
+    for (const key of label.enabledVariants) {
+      const v = master.variants.find((candidate) => candidate.id === key);
+      if (!v) continue;
+      for (const p of overriddenPaths(master, v.id, id)) {
+        variant.add(p);
+        variantName = v.name;
+        variantSources[p] = { id: v.id, name: v.name };
+      }
     }
   }
-  const own = isLabelOnly(master, label, id) ? new Set<string>() : labelOverriddenPaths(label, id);
-  return { variant, label: own, variantName };
+  return { variant, label: resettableLabelPaths(master, label, id), variantName, variantSources };
 }
 
 /** Rebinds the label onto `master`, which is what adopting a saved master

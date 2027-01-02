@@ -77,9 +77,10 @@ it("a window resize moves the anchor", () => {
   expect(anchor("--toast-bottom")).toBe("148px");
 });
 
-it("stops following the pane once the editor goes inactive or unmounts", () => {
+it.each(["inactive", "removed"])("stops following an editor that is %s", (state) => {
   mount(true);
-  mount(false);
+  if (state === "inactive") mount(false);
+  else act(() => root.render(null));
   expect(observers[0].disconnected).toBe(true);
   rect = { ...rect, width: 600 };
   act(() => { window.dispatchEvent(new Event("resize")); });

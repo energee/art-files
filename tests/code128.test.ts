@@ -23,8 +23,13 @@ describe("Code 128", () => {
     expect(encodeCode128("123456").modules.length)
       .toBeLessThan(encodeCode128("12345A").modules.length);
   });
-  it("check symbol changes when the payload changes", () => {
-    expect(encodeCode128("AB").modules).not.toBe(encodeCode128("AC").modules);
+  it("encodes the weighted checksum, not just the changed data symbols", () => {
+    // ISO Code 128 / Wikipedia widths: Start B=104, A=33, B=34, C=35.
+    // AB: (104 + 33 + 2*34) mod 103 = 102, widths 411131.
+    // AC: (104 + 33 + 2*35) mod 103 = 1, widths 222122.
+    // Isolate the 11-module checksum immediately before the 13-module stop.
+    expect(encodeCode128("AB").modules.slice(-24, -13)).toBe("11110101110");
+    expect(encodeCode128("AC").modules.slice(-24, -13)).toBe("11001101100");
   });
   it("matches a published reference encoding", () => {
     // Source: Wikipedia "Code 128" article, "Check digit calculation" section,

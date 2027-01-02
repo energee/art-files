@@ -26,12 +26,12 @@ export function FloatingInspectorGrip({ anchor }: { anchor: InspectorAnchor }) {
   const instructions = useId();
   const grip = useRef<HTMLButtonElement>(null);
   const latest = useRef(anchor);
-  const controller = useRef<{ update: (manual?: Position | null) => void; position: Position } | null>(null);
+  const controller = useRef<{ update: (manual?: Position | null) => void; follow: () => void; position: Position } | null>(null);
   const drag = useRef<{ id: number; x: number; y: number; start: Position; moved: boolean } | null>(null);
 
   useLayoutEffect(() => {
     latest.current = anchor;
-    controller.current?.update();
+    controller.current?.follow();
   }, [anchor]);
 
   useLayoutEffect(() => {
@@ -54,6 +54,13 @@ export function FloatingInspectorGrip({ anchor }: { anchor: InspectorAnchor }) {
       });
     };
     const observer = new ResizeObserver(schedule);
+    // Keystrokes can resize the selection but must not move the fields under
+    // the pointer or caret. Only measure then if a ResizeObserver, camera or
+    // viewport event asks for it. Leave and focusout catch up with the box.
+    const interacting = () => hovering || sheet.contains(document.activeElement);
+    const follow = () => {
+      if (latest.current.page() !== observedPage || (!pinned && !interacting())) update();
+    };
     const update = (manual?: Position | null) => {
       const page = latest.current.page();
       if (page !== observedPage) {
@@ -72,19 +79,20 @@ export function FloatingInspectorGrip({ anchor }: { anchor: InspectorAnchor }) {
         sheet.style.setProperty("--inspector-max-width", maxWidth);
         sheet.style.maxHeight = maxHeight;
       }
+      const toolsHeight = sheet.querySelector('[data-slot="inspector-tools"]')?.getBoundingClientRect().height ?? 0;
+      sheet.style.setProperty("--inspector-body-height", `${Math.max(0, bounds.bottom - bounds.top - toolsHeight - 8)}px`);
       const { width, height } = sheet.getBoundingClientRect();
       const previous = controller.current?.position;
       if (manual !== undefined) pinned = !!manual;
       // Hold still during a scrub or edit, but reconsider the side when a panel
       // opens: the bar may fit above the selection while the full panel won't.
       const resized = paneResized || height !== previousHeight || width !== previousWidth;
-      const interacting = hovering || sheet.contains(document.activeElement);
-      const next = manual === undefined && (pinned || (!resized && interacting)) ? previous : manual;
+      const next = manual === undefined && (pinned || (!resized && interacting())) ? previous : manual;
       const position = next ? constrain(next, bounds, width, height)
         : toolbarPosition(page?.getBoundingClientRect(), latest.current.box, bounds, width, height, latest.current.surface);
       previousHeight = height;
       previousWidth = width;
-      controller.current = { update, position };
+      controller.current = { update, position, follow };
       sheet.style.left = `${position.left}px`;
       sheet.style.top = `${position.top}px`;
       // A drag must not swap the grip and the panel under the pointer.
@@ -116,7 +124,7 @@ export function FloatingInspectorGrip({ anchor }: { anchor: InspectorAnchor }) {
       window.removeEventListener("resize", schedule);
       window.visualViewport?.removeEventListener("resize", schedule);
       window.visualViewport?.removeEventListener("scroll", schedule);
-      for (const property of ["top", "left", "max-height", "max-width", "--inspector-max-width"]) {
+      for (const property of ["top", "left", "max-height", "max-width", "--inspector-max-width", "--inspector-body-height"]) {
         sheet.style.removeProperty(property);
       }
       delete sheet.dataset.placement;

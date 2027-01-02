@@ -1,6 +1,6 @@
 ---
 title: Headless generate
-description: Build PDFs and PSDs from a master and JSON on the command line.
+description: Build PDFs and PSDs from a master and JSON or spreadsheet CSV on the command line.
 ---
 
 Same resolve, plan, and build path as the app. No window. The CLI uses the master’s bleed and 600-DPI PSD output; it does not read the app’s local Settings. WebP assets must be converted to PNG/JPEG first.
@@ -23,11 +23,40 @@ Fonts imported in the app (see [Fonts](/docs/inspector#fonts)) are read from the
 
 A JSON array is a batch, one output set per job. A job can also be `{values, variants, files, overrides}`. `overrides` patches layer fields and is type-checked against the layer before anything builds. Colours there, and in styled lines, take 3- or 6-digit hex (`#fff` reads as `#ffffff`), `cmyk(c,m,y,k)` percentages, or `none`; a named colour such as `gold` is an error. A batch is validated, read, and built whole before the first file is written. A bad job anywhere leaves nothing on disk.
 
-A spreadsheet becomes a batch with any CSV-to-JSON tool. Name the columns after layer ids, export CSV, then, for example:
+### Spreadsheet CSV
+
+Export comma-separated CSV directly from your spreadsheet. The first nonempty row must contain **explicit, unique layer ids** from `--inspect`, not display names; every data record must have exactly that many columns. Headers must not have surrounding whitespace. Unknown ids are rejected; enable variants with `--variant` if their layers are used.
+
+```csv
+name,abv,description,barcode
+First,05.00,"Bright, crisp",0012345678905
+Second,6.2,"A ""quoted"" description",
+```
 
 ```bash
-npx csvtojson batch.csv > batch.json
+npm run generate -- beer.master batch.csv ./out --preset print
+npm run generate -- beer.master batch.csv --check
+# CSV from stdin (stdin otherwise defaults to JSON)
+cat batch.csv | npm run -s generate -- beer.master \
+  --values - --input-format csv --out ./out --preset print
 ```
+
+A `.csv` extension (case-insensitive) selects CSV automatically. `--input-format json|csv` overrides detection for any filename or stdin. JSON inputs and saved labels keep their existing behavior.
+
+Cells remain strings: leading zeros, spaces, blank cells and numeric-looking text are not converted or trimmed. Empty cells explicitly fill that layer with an empty string; omit the column to keep the master's default. Quote cells containing commas or line breaks; double quotes inside a quoted cell (`""`). LF, CRLF, a UTF-8 BOM and multiline quoted cells are supported. Physically empty lines are ignored. CSV columns are values only; use `--variant`, `--asset` and `--set` for shared batch settings, or JSON jobs for per-job variants/files/overrides.
+
+### Reusable export presets
+
+Use the same named preset across individual, CSV, JSON batch and saved-label runs:
+
+| `--preset` | Files per job |
+| --- | --- |
+| `print` | Combined print PDF with White Ink |
+| `print-plates` | Separate art and mask PDFs |
+| `psd` | Art and mask PSD pair |
+| `all` | Combined print PDF and PSD pair (the default without flags) |
+
+`--preset` cannot be combined with `--format` or `--two-file`, even if they would agree. Choose a preset **or** explicit format/plate flags; repeated or unknown presets are usage errors. Without a preset, existing flags and defaults are unchanged.
 
 ## Flags
 
@@ -48,17 +77,19 @@ npm run generate -- beer.master values.json ./out \
 
 - `--variant id`: enable a variant (union with variants already on a `--label`)
 - `--asset layerId=path`: attach a file to an image layer. `--asset background=` takes PNG or JPEG and `--asset mask=` takes PNG. Both need a master with that role layer. For logos you can also use SVG.
-- `--format pdf` or `psd`: emit only the print PDF or only the PSD pair. Default emits both formats
+- `--format pdf`, `psd` or `all`: emit only the print PDF, only the PSD pair, or both. Default emits both formats
+- `--preset print|print-plates|psd|all`: reusable format and plate-mode selection (see above); conflicts with explicit `--format`/`--two-file`
+- `--input-format json|csv`: select the values parser explicitly, including for stdin; cannot be used with `--label`
 - `--two-file`: emit the legacy artwork PDF and blue/white mask PDF instead of the combined print PDF. Works with master, batch and label inputs; PSD output is unchanged. A later run without `--two-file` into the same folder warns on stderr if the older `{name}-mask.pdf` is still there; it is never deleted.
 - `--set id=value`: overlay one value on every job
 - `--inspect`: JSON on stdout, exit 0. Use `npm run -s` when piping output so npm does not add its banner
 - `--check`: validate every job and print its errors and warnings, then stop. Nothing is built or written, so no output directory is needed (one given is ignored). Exit 0 when every job passes
 
-The CLI always writes the PSD pair, with black flattened previews. The app's one-file PSD with a **White Ink** channel draws the mask plate on a browser canvas, which the CLI doesn't have.
+When PSD output is selected, the CLI writes the PSD pair, with black flattened previews. The app's one-file PSD with a **White Ink** channel draws the mask plate on a browser canvas, which the CLI doesn't have.
 
 ## Checking without building
 
-`--check` catches what a full run would reject: unknown layer ids, bad values and overrides, invalid barcodes, missing image files, two jobs writing the same file, characters the layer's font has no glyph for (they would print as empty boxes, so export refuses them), and imported fonts the master or label doesn't carry. It does not decode images, so a corrupt or unsupported image file still fails only in the full run.
+`--check` catches what a full run would reject: unknown layer ids, bad values and overrides, invalid barcodes, missing image files, two jobs writing the same file, characters the layer's font has no glyph for (they would print as empty boxes, so export refuses them), and imported fonts the master or label doesn't carry. Diagnostics identify the job number, the physical starting CSV row when applicable, the offending layer/file, and a remedy. Duplicate output errors identify both jobs: use distinct name/title values and check shared `--set` overrides. Run `--inspect` to resolve unknown ids, correct values to the layer's type, and check asset paths relative to your calling directory. No output is created on validation or build failure. It does not decode images, so a corrupt or unsupported image file still fails only in the full run, with its job identified. Filesystem write failures (for example a full disk) are not transactional.
 
 ```bash
 npm run generate -- beer.master batch.json --check

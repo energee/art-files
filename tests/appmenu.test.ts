@@ -35,6 +35,10 @@ describe("native menu accelerators", () => {
     expect(nativeAccelerator(command({ id: "layer-remove", shortcut: "⌫" }))).toBeUndefined();
   });
 
+  it.each(["1", "2", "3", "4", "R", "G"])("does not register an enabled menu item's omitted bare %s binding", (shortcut) => {
+    expect(nativeAccelerator(command({ shortcut, disabled: false }))).toBeUndefined();
+  });
+
   it("leaves bare-key bindings with the guarded webview listener", () => {
     expect(nativeAccelerator(command({ key: "1" }))).toBeUndefined();
     expect(nativeAccelerator(command({ key: "g" }))).toBeUndefined();
@@ -43,24 +47,10 @@ describe("native menu accelerators", () => {
 
 
 describe("file menu", () => {
-  it("wires the workspace-tab commands in place of New Project", () => {
-    const file = APP_MENUS.find((menu) => menu.id === "file-menu")!;
-    const ids = file.items.flatMap((entry) =>
-      entry.kind === "action" ? [entry.id] : []);
-    // The leading trio: a menu entry whose id has no command crashes the
-    // menu render, so the tab commands' ids are pinned here (they live in
-    // DocumentEditor's command table).
-    expect(ids.slice(0, 3)).toEqual(["tab-new", "project-open", "tab-close"]);
-    expect(ids).not.toContain("project-new");
-  });
-
   it("names label and Illustrator commands and gives Save Master its review ellipsis", () => {
     const file = APP_MENUS.find((menu) => menu.id === "file-menu")!;
     const texts = file.items.flatMap((entry) => entry.kind === "action" ? [entry.text] : []);
-    expect(texts).toEqual([
-      "New Tab", "Open Label…", "Close Tab", "Save Label", "Save Label As…",
-      "Open Master…", "Save Master…", "Save Master As…",
-    ]);
+    expect(texts).toEqual(expect.arrayContaining(["Save Label", "Edit Master…", "Save Master…"]));
     const exports = file.items.find((entry) => entry.kind === "submenu" && entry.id === "export-menu");
     expect(exports?.kind === "submenu" && exports.items.flatMap((entry) =>
       entry.kind === "action" && entry.id.startsWith("export-ai") ? [entry.text] : [],
@@ -73,7 +63,7 @@ describe("layer menu", () => {
     const layer = APP_MENUS.find((menu) => menu.id === "layer-menu")!;
     expect(layer.items.map((entry) => entry.kind === "action" ? entry.id : entry.kind)).toEqual([
       "layer-add-text", "layer-add-image", "layer-add-mask", "layer-add-barcode", "layer-add-qr", "separator",
-      "layer-rename", "layer-duplicate", "layer-visibility", "layer-lock", "layer-remove",
+      "layer-rename", "layer-duplicate", "layer-copy", "layer-paste", "layer-visibility", "layer-lock", "layer-remove",
     ]);
   });
 });

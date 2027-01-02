@@ -12,7 +12,8 @@ import {
 describe("preview rulers", () => {
   it("round-trips page points through a zoomed and panned frame", () => {
     const screen = pointToScreen(ART.x + 144, -83, 1462.8, PAGE.w);
-    expect(screenToPoint(screen, -83, 1462.8, PAGE.w)).toBeCloseTo(ART.x + 144);
+    expect(screen).toBeCloseTo(288.4);
+    expect(screenToPoint(288.4, -83, 1462.8, PAGE.w)).toBeCloseTo(148.56);
   });
 
   it("uses the trim edge as zero and reports bleed as negative", () => {

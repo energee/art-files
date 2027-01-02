@@ -48,6 +48,15 @@ it("Ctrl+B toggles with Caps Lock on, when the key reads as an upper-case B (#78
   expect(open).toBe(false);
 });
 
+it.each([
+  { repeat: true }, { isComposing: true }, { keyCode: 229 }, { altKey: true }, { shiftKey: true },
+])("does not toggle the sidebar for composing, repeated or differently modified keys (%j)", (init) => {
+  act(() => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, bubbles: true, ...init }));
+  });
+  expect(open).toBe(true);
+});
+
 it("⌘B toggles from inside the inspector Sheet", () => {
   pressCmdB(inside('<div role="dialog"><button data-target>x</button></div>'));
   expect(open).toBe(false);

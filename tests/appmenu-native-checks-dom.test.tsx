@@ -9,7 +9,6 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { setTimeout as tick } from "node:timers/promises";
 
 const native = vi.hoisted(() => {
   class Resource {
@@ -92,17 +91,22 @@ async function mount(run: (id: string) => void, checked: Record<string, boolean>
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  const render = () => act(async () => {
-    root.render(createElement(AppMenu, {
-      actions: actionsIn(APP_MENUS).map((entry) => ({
-        id: entry.id, label: entry.text, run: () => run(entry.id),
-      })),
-      checked,
-      onNativeError: (message: string) => { throw new Error(message); },
-      onCheckForUpdates: () => undefined,
-    }));
-    await new Promise((r) => setTimeout(r, 0));
-  });
+  const render = async () => {
+    await act(async () => {
+      root.render(createElement(AppMenu, {
+        actions: actionsIn(APP_MENUS).map((entry) => ({
+          id: entry.id, label: entry.text, run: () => run(entry.id),
+        })),
+        checked,
+        onNativeError: (message: string) => { throw new Error(message); },
+        onCheckForUpdates: () => undefined,
+      }));
+    });
+    await vi.waitFor(() => {
+      expect(native.currentMenu?.closed).toBe(false);
+      for (const [id, value] of Object.entries(checked)) expect(native.items.get(id)?.checked).toBe(value);
+    });
+  };
   await render();
   return { render, unmount: () => act(async () => { root.unmount(); }) };
 }
@@ -202,10 +206,9 @@ for (const [platform, userAgent] of [
         })),
         checked: {}, onNativeError: (error) => { throw new Error(error); }, onCheckForUpdates: check,
       })); });
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-      expect(native.items.get("help-menu")!.items!.map((item) => item.key)).toEqual(
+      await vi.waitFor(() => expect(native.items.get("help-menu")?.items?.map((item) => item.key)).toEqual(
         platform === "macOS" ? ["help-guide"] : ["help-guide", "predefined", "check-for-updates"],
-      );
+      ));
       await act(async () => { native.items.get("help-guide")!.action!(); });
       expect(opener.openUrl).toHaveBeenCalledExactlyOnceWith("https://energ.ee/art-files/guide/docs/");
       expect(check).not.toHaveBeenCalled();
@@ -266,15 +269,17 @@ it("installs Save Master… under its plain title and shows the command's varian
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  const render = (label: string) => act(async () => {
-    root.render(createElement(AppMenu, {
-      actions: actionsIn(APP_MENUS).map((entry) => ({
-        id: entry.id, label: entry.id === "master-save" ? label : entry.text, run: () => {},
-      })),
-      checked: {}, onNativeError: (error) => { throw new Error(error); }, onCheckForUpdates: () => undefined,
-    }));
-    await new Promise((r) => setTimeout(r, 0));
-  });
+  const render = async (label: string) => {
+    await act(async () => {
+      root.render(createElement(AppMenu, {
+        actions: actionsIn(APP_MENUS).map((entry) => ({
+          id: entry.id, label: entry.id === "master-save" ? label : entry.text, run: () => {},
+        })),
+        checked: {}, onNativeError: (error) => { throw new Error(error); }, onCheckForUpdates: () => undefined,
+      }));
+    });
+    await vi.waitFor(() => expect(native.items.get("master-save")?.text).toBe(label));
+  };
   try {
     await render("Save Master…");
     await render("Save Master…");
@@ -302,7 +307,11 @@ it("rebuilds the native export menu when the two-file setting swaps the export c
         checked: {}, onNativeError: (message) => { throw new Error(message); },
         onCheckForUpdates: () => undefined,
       }));
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await vi.waitFor(() => {
+      expect(native.items.has("export-both")).toBe(legacy);
+      expect(native.items.has("export-pdf")).toBe(!legacy);
+      expect(native.currentMenu?.closed).toBe(false);
     });
   };
   try {
@@ -338,21 +347,19 @@ it("finishes a pending native installation before installing a new export menu",
       })),
       checked: {}, onNativeError: errors, onCheckForUpdates: () => undefined,
     }));
-    await tick();
   });
   try {
     await render(false);
     await vi.waitFor(() => expect(native.installCalls).toBe(1));
     await render(true);
-    await act(async () => { await tick(); });
     expect(native.installCalls).toBe(1);
-    await act(async () => { gate.resolve(); await tick(); });
+    await act(async () => { gate.resolve(); });
     await vi.waitFor(() => expect(native.installCalls).toBe(2));
     expect(native.currentMenu?.closed).toBe(false);
     expect(native.items.has("export-both")).toBe(true);
     expect(errors).not.toHaveBeenCalled();
   } finally {
-    await act(async () => { gate.resolve(); await tick(); root.unmount(); });
+    await act(async () => { gate.resolve(); root.unmount(); });
     native.beforeInstall = null;
   }
 });
@@ -372,7 +379,6 @@ it("waits for the replacement menu before relabeling the installed-update comman
       })),
       checked: {}, onNativeError: errors, onCheckForUpdates: () => undefined, updateInstalled,
     }));
-    await tick();
   });
   try {
     await render(false, false);
@@ -382,13 +388,12 @@ it("waits for the replacement menu before relabeling the installed-update comman
     await render(true, false);
     await vi.waitFor(() => expect(oldUpdate.closed).toBe(true));
     await render(true, true);
-    await act(async () => { await tick(); });
     expect(errors).not.toHaveBeenCalled();
-    await act(async () => { gate.resolve(); await tick(); });
+    await act(async () => { gate.resolve(); });
     await vi.waitFor(() => expect(native.items.get("check-for-updates")?.text).toBe("Restart to Update"));
     expect(native.items.get("check-for-updates")?.closed).toBe(false);
   } finally {
-    await act(async () => { gate.resolve(); await tick(); root.unmount(); });
+    await act(async () => { gate.resolve(); root.unmount(); });
     native.beforeInstall = null;
   }
 });

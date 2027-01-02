@@ -8,10 +8,11 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_RENDER } from "../src/settings";
 import { lolevMaster } from "./fixtures/lolevMaster";
-import { packLabel, packMaster } from "../src/model/files";
+import { packLabel, packMaster, unpackLabel } from "../src/model/files";
 import { starterMaster } from "../src/model/starterLayers";
 import { defaultConfig } from "../src/defaults";
 import { strToU8, zipSync } from "fflate";
+import { memoryFileHandle } from "./memory-file-handle";
 
 const cache = new Map<string, Uint8Array>();
 vi.mock("../src/masterCache", () => ({
@@ -40,7 +41,7 @@ const editorProps = {
 
 beforeEach(() => { cache.clear(); localStorage.clear(); });
 
-afterEach(() => { localStorage.clear(); });
+afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); });
 
 async function waitFor(pred: () => boolean, tries = 30) {
   for (let i = 0; i < tries; i++) {
@@ -98,16 +99,34 @@ it("loads the last master's layers without its fill values or art", async () => 
   await rememberMaster(mine, "mine.master", packMaster(mine, { texture }));
   await act(async () => { await Promise.resolve(); });
 
+  let written: Uint8Array | undefined;
+  vi.stubGlobal("showSaveFilePicker", async () => memoryFileHandle("Untitled.label", {
+    write: (bytes) => { written = bytes; },
+  }));
+  const saveSlot: { current: (() => Promise<boolean>) | null } = { current: null };
   const onMeta = vi.fn();
-  const { container, unmount } = await mountEditor({ ...editorProps, onMeta });
+  const { container, unmount } = await mountEditor({ ...editorProps, onMeta, saveSlot });
   try {
     await waitFor(() => pickerText(container).includes("Mine"));
     expect(pickerText(container)).toContain("Mine");
     expect(pickerText(container)).not.toContain("Lolev");
-    for (let i = 0; i < 10; i++) {
-      expect(onMeta.mock.calls.some((c) => c[0]?.title === "Old Beer")).toBe(false);
-      await act(async () => { await Promise.resolve(); });
+    // Check the actual field, not only a title that may have changed case.
+    await act(async () => {
+      (container.querySelector('[data-layer-id="name"] [data-slot="sidebar-menu-button"]') as HTMLElement).click();
+    });
+    await act(async () => { document.getElementById("name-content")!.click(); });
+    const field = document.querySelector('#name-content[contenteditable="true"]')!;
+    expect(field).not.toBeNull();
+    expect(field.textContent).toBe("");
+    for (const layer of base.layers) {
+      expect(container.querySelector(`[data-layer-id="${layer.id}"]`)).not.toBeNull();
     }
+    await act(async () => { expect(await saveSlot.current!()).toBe(true); });
+    const saved = unpackLabel(written!);
+    expect(saved.label?.masterId).toBe("master-mine");
+    expect(saved.assets.texture).toBeUndefined();
+    expect(saved.assets.mask).toBeUndefined();
+    expect(JSON.stringify(saved.label?.values)).not.toContain("Old Beer");
   } finally {
     await unmount();
   }

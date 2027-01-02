@@ -9,6 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AssetDropOverlay } from "../src/components/AssetDropOverlay";
 import { FileDrop, FILE_DROP_ATTR } from "../src/components/FileDrop";
+import type { ArtworkImport } from "../src/useDocumentArtwork";
 import { setLanguage } from "../src/i18n";
 import { fieldWell, fileDrag, label, pdf, png } from "./dom-drag";
 
@@ -165,9 +166,14 @@ it("explains rejected file types and multiple files (#323)", async () => {
     Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files, items: files.map((file) => ({ kind: "file", type: file.type, getAsFile: () => file })) } });
     await act(async () => {
       well.dispatchEvent(event);
-      await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain(message);
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain(message));
+    const alert = container.querySelector('[role="alert"]')!;
+    const browse = container.querySelector<HTMLButtonElement>("[data-file-drop-browse]")!;
+    const input = container.querySelector("input")!;
+    expect(browse.getAttribute("aria-describedby")?.split(" ")).toContain(alert.id);
+    expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(alert.id);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(onFile).not.toHaveBeenCalled();
   }
 });
@@ -181,11 +187,64 @@ it("drops a rejection once a different file is loaded", async () => {
   Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: [pdf], items: [{ kind: "file", type: pdf.type, getAsFile: () => pdf }] } });
   await act(async () => {
     well.dispatchEvent(event);
-    await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull());
   act(() => root.render(createElement(FileDrop, { ...props, fileName: "rock.png" })));
   expect(container.querySelector('[role="alert"]')).toBeNull();
+  const browse = container.querySelector<HTMLButtonElement>("[data-file-drop-browse]")!;
+  expect(document.getElementById(browse.getAttribute("aria-describedby")!)?.textContent).toBe("rock.png");
+  expect(container.querySelector("input")!.hasAttribute("aria-invalid")).toBe(false);
+});
+
+it("names pending replacements separately from the committed artwork and its original resolution", () => {
+  const props = { label: "Texture", accept: { "image/png": [".png"] }, onFile: vi.fn(),
+    fileName: "committed.png", previewUrl: "blob:committed", pixels: { w: 6000, h: 3000 } };
+  const pending: ArtworkImport = { id: 1, name: "new texture.png", label: "Texture",
+    previousName: "committed.png", phase: "reading" };
+  act(() => root.render(createElement(FileDrop, { ...props, importStatus: pending })));
+  expect(container.textContent).toContain("6000 × 3000 px");
+  expect(container.querySelector('img')?.getAttribute("src")).toBe("blob:committed");
+  const status = container.querySelector('[role="status"]')!;
+  expect(status.textContent).toContain("Reading new texture.png…");
+  expect(status.textContent).toContain("committed.png remains in use");
+  expect(status.textContent).not.toContain("Loaded");
+  expect(status.querySelector('[aria-busy="true"]')).not.toBeNull();
+  expect(container.querySelector('[role="progressbar"]')).toBeNull();
+  const browse = container.querySelector('[data-file-drop-browse]')!;
+  expect(browse.getAttribute("aria-describedby")?.split(" ")).toContain(status.firstElementChild!.id);
+
+  act(() => root.render(createElement(FileDrop, { ...props,
+    importStatus: { ...pending, phase: "error", error: 'Could not load "new texture.png": Invalid PNG' } })));
+  expect(status.textContent).toContain('Could not load "new texture.png": Invalid PNG');
+  expect(status.textContent).toContain("Kept committed.png.");
+  expect(status.querySelector('[aria-busy="true"]')).toBeNull();
+  expect(container.querySelector('img')?.getAttribute("src")).toBe("blob:committed");
+});
+
+it("retires a rejection on a same-named replacement from another route", async () => {
+  const props = { label: "Mask", accept: { "image/png": [".png"] }, onFile: vi.fn(),
+    fileName: "same.png", previewUrl: "blob:old" };
+  act(() => root.render(createElement(FileDrop, props)));
+  const event = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: [pdf],
+    items: [{ kind: "file", type: pdf.type, getAsFile: () => pdf }] } });
+  await act(async () => { container.querySelector(`[${FILE_DROP_ATTR}]`)!.dispatchEvent(event); });
+  expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  act(() => root.render(createElement(FileDrop, { ...props, importStatus: {
+    id: 2, label: "Mask", name: "same.png", previousName: "same.png", phase: "decoding",
+  } })));
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(container.querySelector('[role="status"]')?.textContent).toContain("Decoding same.png…");
+  act(() => root.render(createElement(FileDrop, { ...props, previewUrl: "blob:new" })));
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("shows vector artwork without inventing pixel resolution", () => {
+  act(() => root.render(createElement(FileDrop, { label: "Image", accept: { "image/svg+xml": [".svg"] },
+    onFile: vi.fn(), fileName: "partner.svg", previewUrl: "blob:vector", vector: true })));
+  expect(container.textContent).toContain("partner.svg");
+  expect(container.textContent).toContain("Vector artwork");
+  expect(container.textContent).not.toContain(" px");
 });
 
 // #783: both messages had an English fragment that never went through t().
@@ -213,11 +272,9 @@ describe("FileDrop messages in another language (#783)", () => {
     Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: [pdf], items: [{ kind: "file", type: pdf.type, getAsFile: () => pdf }] } });
     await act(async () => {
       well.dispatchEvent(event);
-      await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    const alert = container.querySelector('[role="alert"]')!.textContent!;
-    expect(alert).not.toContain(" or ");
-    expect(alert).toContain(".svg, .png, .jpg o .jpeg");
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain(".svg, .png, .jpg o .jpeg"));
+    expect(container.querySelector('[role="alert"]')!.textContent).not.toContain(" or ");
   });
 });
 

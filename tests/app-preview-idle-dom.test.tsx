@@ -18,7 +18,7 @@ vi.mock("../src/three/canScene", () => ({
     setCurve() {} setLight() {} setLabelOptions() {}
   },
 }));
-vi.mock("../src/three/labelTextures", () => ({ buildLabelTextures: textures }));
+vi.mock("../src/three/labelTextures", () => ({ buildLabelTextures: textures, releaseLabelTextures: vi.fn() }));
 vi.mock("../src/three/previewAssets", () => ({ startPreviewAssets: vi.fn() }));
 vi.mock("../src/components/PreviewCompare", () => ({
   SNAP_PT: 6, PreviewCompare: ({ children }: React.PropsWithChildren) => children,
@@ -68,13 +68,15 @@ it("prepares behind 2D, promotes the same scene on keyboard entry and cancels on
     expect(scene.created).toHaveBeenCalledTimes(1);
     expect(textures).toHaveBeenCalledTimes(1);
     const region = container.querySelector('[role="region"]');
-    expect(region?.closest("[inert]")).not.toBeNull();
+    expect(region).not.toBeNull();
+    expect(region!.closest("[inert]")).not.toBeNull();
     await act(async () => { document.body.dispatchEvent(new Event("input", { bubbles: true })); });
     expect(scene.pause).toHaveBeenCalledTimes(1);
     await act(async () => {
       document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "4", bubbles: true }));
     });
-    expect(container.querySelector('[role="region"]')?.closest("[inert]")).toBeNull();
+    expect(container.querySelector('[role="region"]')).toBe(region);
+    expect(region!.closest("[inert]")).toBeNull();
     expect(scene.created).toHaveBeenCalledTimes(1);
     expect(textures).toHaveBeenCalledTimes(1);
   } finally {

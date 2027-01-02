@@ -49,9 +49,9 @@ Three classes of edit, not two:
 
 | Class | Examples | Routes to |
 | --- | --- | --- |
-| **Structure** | add / remove / reorder / rename a layer, new variant, guides, master name | master |
+| **Structure** | remove or reorder master layers, add a layer to a variant, new variant, guides, master name | master |
 | **Fill contract** | `placeholder`, `input`, `min`/`max`, `symbology`, `suffix` | master |
-| **Everything else** | position, size, style, content | label |
+| **Everything else** | rename a layer, add a layer on the base version, position, size, style, content | label |
 
 - **Property edits** (position, style, geometry, content) → always a label
   override or a label value. Never the master.

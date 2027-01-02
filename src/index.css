@@ -152,6 +152,11 @@
      16px field text (text-tap), below which iOS zooms into a focused field. */
   --spacing-tap: 44px;
   --text-tap: 16px;
+  /* Keep the compact 13px spacing scale without shrinking text to 9.75px. */
+  --text-xs: 11px;
+  --text-xs--line-height: 1.35;
+  --text-sm: 12px;
+  --text-sm--line-height: 1.4;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-muted: var(--muted);
@@ -159,6 +164,7 @@
   --color-border: var(--border);
   --color-plate-edge: var(--plate-edge);
   --color-input: var(--input);
+  --color-field: var(--field);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-accent: var(--accent);
@@ -311,6 +317,29 @@ input[type="number"]::-webkit-inner-spin-button {
   backdrop-filter: blur(24px);
 }
 
+/* A wrapped confirmation bar must still scroll to its actions in a short
+   viewport, including desktop browser zoom. Its top edge is the header. */
+[data-slot="dialog-content"][data-bar="lock"] {
+  max-height: calc(100dvh - 2.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="dialog-content"], [data-slot="dialog-overlay"] {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* Forced-colors modes discard box-shadow focus rings. Keep a system-colored
+   outline so keyboard focus remains visible on the same controls. */
+@media (forced-colors: active) {
+  :is(button, input, textarea, select, a[href], [tabindex], [contenteditable]):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
 html { font-size: 13px; }
 body { @apply bg-background text-foreground antialiased; }
 h1, h2, h3 { font-family: var(--font-heading); }
@@ -331,6 +360,11 @@ h1, h2, h3 { font-family: var(--font-heading); }
    Only the bottom stack is moved: the top one (under 768px wide, sonner.tsx)
    keeps Sonner's own placement, full width inside its 16px phone margins,
    with its top offset (below the header) set in sonner.tsx. */
+/* Editor notifications must not cover modal actions or the settings being
+   approved. Nonmodal bars still use the editor's stack for file errors. */
+body:has([data-slot="dialog-content"][data-open]:not([data-bar])) [data-sonner-toaster] {
+  z-index: 40 !important;
+}
 [data-sonner-toaster][data-x-position="center"][data-y-position="bottom"] {
   left: var(--toast-center-x, 50%) !important;
   bottom: var(--toast-bottom, 16px) !important;

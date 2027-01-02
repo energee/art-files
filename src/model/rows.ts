@@ -6,9 +6,19 @@
 // holds for them), badged and dimmed — so a filler can
 // see what turning the variant on brings. Pure; App memoizes it per
 // master/label change and hands it to LayerList and the inspector.
-import type { LabelFile, Layer, Master } from "./layers";
+import { PAGE_ART_ID, type LabelFile, type Layer, type Master } from "./layers";
 import { isLabelOnly } from "./editLayers";
 import { resolveLayers, withStoredValue } from "./resolveLayers";
+
+/** A page role draws the loaded slot even if its stored asset ID is empty.
+ * Both the live editor and the master comparison must bind the same way. */
+export function withPageArt(layers: Layer[], hasTexture: boolean, hasMask: boolean): Layer[] {
+  return layers.map((layer) => {
+    if (layer.kind !== "image" || (layer.role !== "background" && layer.role !== "mask")) return layer;
+    const has = layer.role === "background" ? hasTexture : hasMask;
+    return { ...layer, asset: has ? PAGE_ART_ID[layer.role] : "" };
+  });
+}
 
 /** A variant as the list's chips and badges see it. */
 export interface VariantChip { id: string; name: string; enabled: boolean }

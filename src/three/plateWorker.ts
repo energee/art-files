@@ -74,15 +74,21 @@ export async function paintInWorker(
       const fonts = await workerFonts(plan, fontCss);
       if (done) return;
       const images: Record<string, ImageBitmap> = Object.create(null);
+      const cloned = new Map<CanvasImageSource, ImageBitmap>();
       for (const layer of plan) {
         if (layer.kind !== "image" && layer.kind !== "page") continue;
-        if (layer.kind === "page" && layer.role === "mask" && !mask) continue;
+        if (!mask && layer.kind === "page" && layer.role === "mask") continue;
+        if (!mask && layer.kind === "image" && layer.printMask) continue;
         const id = layer.asset;
         const original = id && assets.images?.[id];
         if (!id || !original || images[id]) continue;
-        const copy = await createImageBitmap(original);
-        if (done) { copy.close(); return; }
-        copies.add(copy);
+        let copy = cloned.get(original);
+        if (!copy) {
+          copy = await createImageBitmap(original);
+          if (done) { copy.close(); return; }
+          copies.add(copy);
+          cloned.set(original, copy);
+        }
         images[id] = copy;
       }
       worker = new Worker(new URL("./platePaint.worker.ts", import.meta.url), { type: "module" });
@@ -90,10 +96,12 @@ export async function paintInWorker(
       worker.onmessageerror = () => finish(null);
       worker.onmessage = ({ data }: MessageEvent<PlateWorkerResponse>) => {
         if (!data) { finish(null); return; }
+        const canvases: HTMLCanvasElement[] = [];
         try {
           if (done) return;
           const canvas = (bitmap: ImageBitmap): HTMLCanvasElement => {
             const target = document.createElement("canvas");
+            canvases.push(target);
             target.width = width;
             target.height = height;
             const ctx = target.getContext("2d");
@@ -103,6 +111,7 @@ export async function paintInWorker(
           };
           finish({ art: canvas(data.art), mask: data.mask ? canvas(data.mask) : null });
         } catch {
+          for (const canvas of canvases) canvas.width = canvas.height = 0;
           finish(null);
         } finally {
           data.art.close();

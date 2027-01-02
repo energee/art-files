@@ -12,7 +12,6 @@ import {
   structureOnlyMaster, toggleVariant, whereLayerLives, type Doc,
 } from "../src/model/edit";
 import { LOGO_ASSET, lolevMaster } from "./fixtures/lolevMaster";
-import { PT_STEP, roundToStep } from "../src/numeric";
 import { parseMaster } from "../src/model/layers";
 import { placeLayers } from "../src/model/place";
 import { resolveLayers } from "../src/model/resolveLayers";
@@ -421,11 +420,10 @@ describe("moveBy", () => {
   it("moves an unbound y by dy, bottom-anchored layers included", () => {
     // The shipped tops are derived from baselines (off the 0.01pt grid); a
     // move lands them on it, as typing the inspector's value back would.
-    const onGrid = (v: number) => roundToStep(v, PT_STEP);
-    expect(moveBy(nameLayer(), 0, -7)).toEqual({ y: onGrid((nameLayer().y as number) - 7) });
+    expect(moveBy({ ...nameLayer(), y: 100.123 }, 0, -7)).toEqual({ y: 93.12 });
     const store = byId<TextLayer>(lolevMaster(), "storeCold");
     expect(store.vAnchor).toBe("bottom");
-    expect(moveBy(store, 0, 2)).toEqual({ y: onGrid((store.y as number) + 2) });
+    expect(moveBy({ ...store, y: 200.127 }, 0, 2)).toEqual({ y: 202.13 });
   });
   it("returns an empty patch for a locked layer", () => {
     expect(moveBy(byId(lolevMaster(), "warning"), 5, 5)).toEqual({});
@@ -437,8 +435,15 @@ describe("moveBy", () => {
     const l: TextLayer = { ...nameLayer(), x: 292.56, y: 100, anchor: "left" };
     expect(moveBy(l, -99.47448, 147.52530452012383)).toEqual({ x: 193.09, y: 247.53 });
     const bound = { ...collab(lolevMaster()).layers.collabLeft } as ImageLayer;
-    const gap = (bound.y as RelativeY).gap;
-    expect(moveBy(bound, 0, 0.1 + 0.2)).toEqual({ y: { below: "collabLead", gap: roundToStep(gap + 0.3, PT_STEP) } });
+    bound.y = { below: "collabLead", gap: 4.125 };
+    expect(moveBy(bound, 0, 0.1 + 0.2)).toEqual({ y: { below: "collabLead", gap: 4.43 } });
+  });
+  it.each([
+    [4.424, 4.42], [4.425, 4.43], [4.426, 4.43],
+    [1.005, 1.01], [1.0049999999, 1], [1.0050000001, 1.01], [0.004, 0],
+  ])("rounds opposite drags of %s pt symmetrically, without negative zero", (delta, expected) => {
+    const layer = { ...nameLayer(), x: 0, y: 0 };
+    expect(moveBy(layer, delta, -delta)).toEqual({ x: expected, y: expected ? -expected : 0 });
   });
 });
 
@@ -505,7 +510,7 @@ describe("masterDiff", () => {
   });
   it("ignores key order", () => {
     const m = lolevMaster();
-    const spun = { ...m, layers: m.layers.map((l) => ({ ...l, y: l.y })) };
+    const spun = { ...m, layers: m.layers.map(({ y, ...rest }) => ({ y, ...rest })) };
     expect(masterDiff(m, spun)).toBe(false);
   });
 });
@@ -567,14 +572,17 @@ describe("validated inspector patches", () => {
     expect(() => patchLayer(m, "description", { enabled: false })).toThrow(/disabled layer/);
     expect(byId(m, "description").enabled).toBe(true);
   });
-  it("edits and clears variant overrides without changing master defaults", () => {
+  it("distinguishes disabling inherited wrap in a variant from resetting it to the base width", () => {
     const m = lolevMaster();
+    const width = (master: Master) => (resolveLayers(master, ["collab"], {}).layers
+      .find(l => l.id === "warning") as TextLayer).width;
     const changed = patchLayerIn(m, "collab", "warning", { width: 200 });
-    expect(collab(changed).layers.warning).toMatchObject({ width: 200 });
-    expect(collab(m).layers.warning).toBeUndefined();
     const cleared = patchLayerIn(changed, "collab", "warning", { width: undefined });
-    expect(collab(cleared).layers.warning).not.toHaveProperty("width");
-    expect(collab(changed).layers.warning).toMatchObject({ width: 200 });
+    const reopened = parseMaster(JSON.parse(JSON.stringify(cleared)));
+    expect(width(reopened)).toBeUndefined();
+    expect(width(changed)).toBe(200);
+    expect(width(clearOverride(reopened, "collab", "warning", "width"))).toBe(byId<TextLayer>(m, "warning").width);
+    expect(byId<TextLayer>(reopened, "warning").width).toBeGreaterThan(0);
   });
 });
 
@@ -672,6 +680,11 @@ describe("resizeBy", () => {
   });
   it("rounds the position and size a resize writes to 0.01pt (#130)", () => {
     expect(resizeBy({ ...img(), x: 292.56 }, box, L, 20.123456789, 0, false)).toEqual({ x: 312.68, w: 31.95, h: 20 });
+  });
+  it("uses the full resize ratio before rounding sizes and narrow modules", () => {
+    const b = { ...byId<BarcodeLayer>(lolevMaster(), "barcode"), h: 50, moduleW: 1, rotation: 0 as const, vAnchor: undefined };
+    // 100.125 / 100 = 1.00125 per module, 50 - 45.575 = 4.425pt high.
+    expect(resizeBy(b, box, BR, 0.125, -45.575, false)).toMatchObject({ moduleW: 1.0013, h: 4.43 });
   });
   it("the opposite edge stays put from any handle, per anchor", () => {
     // Left handle dragged 20pt right: box shrinks by 20 and its left edge moves right.

@@ -5,8 +5,13 @@ import type { Point, Projection, SurfaceHit } from "@/surface";
 /** Printed meshes are vertical ruled strips, with one segment in y. Bodies
  * need no UVs. The backing is implicit: a sheet occludes from either side. */
 export type ProjectionFace = { mesh: THREE.Mesh; copy: number; sheet: boolean };
-type Node = { box: THREE.Box3; left?: Node; right?: Node; triangles?: number[] };
-type GeometryIndex = { root: Node; position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute; index: THREE.BufferAttribute | null };
+type Node = { box: THREE.Box3; start: number; end: number; left?: Node; right?: Node };
+type GeometryIndex = {
+  root: Node;
+  triangles: Uint32Array;
+  position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+  index: THREE.BufferAttribute | null;
+};
 const indices = new WeakMap<THREE.BufferGeometry, GeometryIndex>();
 
 function geometryIndex(geometry: THREE.BufferGeometry): GeometryIndex {
@@ -14,26 +19,58 @@ function geometryIndex(geometry: THREE.BufferGeometry): GeometryIndex {
   if (cached) return cached;
   const position = geometry.getAttribute("position"), index = geometry.index;
   const count = Math.floor((index?.count ?? position.count) / 3);
-  const boxes: THREE.Box3[] = [], centers: THREE.Vector3[] = [];
-  const p = new THREE.Vector3();
+  // The body has over 40,000 triangles. Sorting and copying a list at every
+  // level held the first editor frame up longer than its shader work. Keep one
+  // permutation, partition only to the median, and discard the bounds scratch
+  // after building. Every original triangle still participates in picking.
+  const triangles = new Uint32Array(count);
+  const bounds = new Float64Array(count * 6);
+  const p = new THREE.Vector3(), triangleBox = new THREE.Box3();
   for (let t = 0; t < count; t++) {
-    const box = new THREE.Box3();
-    for (let j = 0; j < 3; j++) box.expandByPoint(p.fromBufferAttribute(position, index ? index.getX(t * 3 + j) : t * 3 + j));
-    boxes.push(box); centers.push(box.getCenter(new THREE.Vector3()));
+    triangles[t] = t;
+    triangleBox.makeEmpty();
+    for (let j = 0; j < 3; j++) triangleBox.expandByPoint(p.fromBufferAttribute(position, index ? index.getX(t * 3 + j) : t * 3 + j));
+    triangleBox.min.toArray(bounds, t * 6);
+    triangleBox.max.toArray(bounds, t * 6 + 3);
   }
-  const build = (triangles: number[]): Node => {
+  const build = (start: number, end: number): Node => {
     const box = new THREE.Box3();
-    for (const t of triangles) box.union(boxes[t]);
-    if (triangles.length <= 8) return { box, triangles };
-    const size = box.getSize(new THREE.Vector3());
-    let axis: "x" | "y" | "z" = "z";
-    if (size.x >= size.y && size.x >= size.z) axis = "x";
-    else if (size.y >= size.z) axis = "y";
-    triangles.sort((a, b) => centers[a][axis] - centers[b][axis]);
-    const middle = triangles.length >> 1;
-    return { box, left: build(triangles.slice(0, middle)), right: build(triangles.slice(middle)) };
+    for (let i = start; i < end; i++) {
+      const offset = triangles[i] * 6;
+      box.min.min(p.fromArray(bounds, offset));
+      box.max.max(p.fromArray(bounds, offset + 3));
+    }
+    const node: Node = { box, start, end };
+    if (end - start <= 8) return node;
+    const x = box.max.x - box.min.x, y = box.max.y - box.min.y, z = box.max.z - box.min.z;
+    let axis = 2;
+    if (x >= y && x >= z) axis = 0;
+    else if (y >= z) axis = 1;
+    // Twice the centroid, so no division or separate centroid allocation.
+    const center = (t: number) => bounds[t * 6 + axis] + bounds[t * 6 + axis + 3];
+    const middle = (start + end) >>> 1;
+    let left = start, right = end - 1;
+    while (left < right) {
+      const pivot = center(triangles[(left + right) >>> 1]);
+      let low = left, high = right;
+      while (low <= high) {
+        while (center(triangles[low]) < pivot) low++;
+        while (center(triangles[high]) > pivot) high--;
+        if (low <= high) {
+          const t = triangles[low];
+          triangles[low++] = triangles[high];
+          triangles[high--] = t;
+        }
+      }
+      if (middle <= high) right = high;
+      else if (middle >= low) left = low;
+      else break;
+    }
+    node.left = build(start, middle);
+    node.right = build(middle, end);
+    return node;
   };
-  const result = { root: build(Array.from({ length: count }, (_, i) => i)), position, index };
+  const result = { root: build(0, count), triangles, position, index };
   indices.set(geometry, result);
   return result;
 }
@@ -117,9 +154,10 @@ export class SceneProjection implements Projection {
       this.intersect(entry, node.right);
       return;
     }
-    const { position, index } = entry.geometry;
+    const { position, index, triangles } = entry.geometry;
     const uv = entry.mesh.geometry.getAttribute("uv");
-    for (const t of node.triangles!) {
+    for (let i = node.start; i < node.end; i++) {
+      const t = triangles[i];
       const ia = index ? index.getX(t * 3) : t * 3;
       const ib = index ? index.getX(t * 3 + 1) : t * 3 + 1;
       const ic = index ? index.getX(t * 3 + 2) : t * 3 + 2;

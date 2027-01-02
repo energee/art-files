@@ -30,7 +30,7 @@ export {
   type OverrideBadges,
 } from "./editLayers";
 export {
-  bindingPatch, moveBy, nearestLine, resizeBy, snapDelta, unbindPatch,
+  bindingPatch, moveBy, nearestLine, resizeBy, resizeDeltas, snapDelta, unbindPatch,
   type ResizeHandle, type SnapTarget,
 } from "./editGestures";
 export {

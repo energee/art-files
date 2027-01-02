@@ -5,8 +5,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { PNG } from 'pngjs';
 
-const endpoint = 'http://127.0.0.1:9222';
-const output = 'out/webview2';
+const endpoint = process.env.CAPTIVA_CDP_ENDPOINT ?? 'http://127.0.0.1:9222';
+const output = process.env.CAPTIVA_WINDOWS_OUTPUT ?? 'out/webview2';
 const deadline = Date.now() + 30_000;
 while (true) {
   try {
@@ -81,7 +81,7 @@ async function check(page) {
   assert.deepEqual(errors, []);
 }
 
-const browser = await chromium.connectOverCDP(endpoint, { noDefaults: true });
+const browser = await chromium.connectOverCDP(endpoint, { noDefaults: true, timeout: 20_000 });
 try {
   const [context] = browser.contexts();
   const page = context.pages()[0] ?? await context.waitForEvent('page', { timeout: 15_000 });

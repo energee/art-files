@@ -25,6 +25,21 @@ export interface LabelTextures {
   mask: MaskPlate | null;
 }
 
+// Opening plates belong to their caller. Only canvases painted here can be
+// retired after a scene has stopped sampling them.
+const ownedPlates = new WeakSet<HTMLCanvasElement>();
+
+/** Retire replaced CPU backing stores now, rather than waiting for native GC.
+ *  A color-only edit can keep the previous mask, and opening plates are borrowed. */
+export function releaseLabelTextures(previous: LabelTextures | null, next: LabelTextures | null = null): void {
+  if (!previous) return;
+  for (const canvas of [previous.art, previous.mask?.canvas]) {
+    if (!canvas || !ownedPlates.has(canvas) || canvas === next?.art || canvas === next?.mask?.canvas) continue;
+    ownedPlates.delete(canvas);
+    canvas.width = canvas.height = 0;
+  }
+}
+
 /** Ordinary raster art adds white ink. A print mask can expose stock even
  *  when no page mask or metallic artwork is present. */
 function needsMask(item: PlacedLayer, assets: CanvasAssets): boolean {
@@ -80,10 +95,16 @@ export function buildLabelTextures(
   const scale = Math.min(4, 4096 / Math.max(PAGE.w, PAGE.h));
   const width = Math.round(PAGE.w * scale), height = Math.round(PAGE.h * scale);
   const paint = (mode: "art" | "mask", w: number, h: number, canvas = document.createElement("canvas")) => {
+    ownedPlates.add(canvas);
     canvas.width = w;
     canvas.height = h;
-    drawPlate(canvas.getContext("2d")!, plan, assets, mode, fontCss);
-    return canvas;
+    try {
+      drawPlate(canvas.getContext("2d")!, plan, assets, mode, fontCss);
+      return canvas;
+    } catch (error) {
+      canvas.width = canvas.height = 0;
+      throw error;
+    }
   };
   const foil = plan.some(item => needsMask(item, assets));
   const plate = (canvas: HTMLCanvasElement): MaskPlate => ({ canvas, plan, assets, fontCss, bleedShift: BLEED_SHIFT });
@@ -93,31 +114,47 @@ export function buildLabelTextures(
   const art = saved?.art ?? document.createElement("canvas");
   const requested = begin?.(art, foil);
   const old = previous?.mask;
-  const reuseMask = foil && old && !previous.detail && old.bleedShift === BLEED_SHIFT && old.fontCss === fontCss
+  const reusedMaskCanvas = foil && old && !previous.detail && old.bleedShift === BLEED_SHIFT && old.fontCss === fontCss
     && old.plan.length === plan.length
-    && plan.every((item, i) => sameMaskItem(item, old.plan[i], assets, old.assets)) ? old : null;
+    && plan.every((item, i) => sameMaskItem(item, old.plan[i], assets, old.assets)) ? old.canvas : null;
+  const complete = (art: HTMLCanvasElement, mask?: HTMLCanvasElement | null, borrowed = false): LabelTextures => {
+    try {
+      // Reuse pixels, not the previous plan/assets: art-only replacements can
+      // otherwise keep an obsolete large background alive through this mask.
+      return { art, mask: foil ? plate(reusedMaskCanvas ?? mask ?? paint("mask", art.width, art.height)) : null };
+    } catch (error) {
+      // No pair can commit after a failed mask paint. Retire only this
+      // attempt's art, never an opening plate or the previous frame's mask.
+      if (!borrowed) releaseLabelTextures({ art, mask: null });
+      throw error;
+    }
+  };
 
   // Reusing an existing paint costs no raster pass. Without one, only paint
   // twice when doing so at least halves the opening upload.
   if (requested && (saved || requested < width * Math.SQRT1_2)) {
     if (!saved) paint("art", requested, Math.round(PAGE.h * requested / PAGE.w), art);
     if (art.width !== width || art.height !== height) {
-      const mask = foil ? reuseMask ?? plate(saved?.mask ?? paint("mask", art.width, art.height)) : null;
       return {
-        art, mask,
+        ...complete(art, saved?.mask, !!saved),
         detail: {
           width, height, plan,
-          finish: pair => ({
-            art: pair?.art ?? paint("art", width, height),
-            mask: foil ? reuseMask ?? plate(pair?.mask ?? paint("mask", width, height)) : null,
-          }),
+          finish: pair => {
+            if (pair) ownedPlates.add(pair.art);
+            const full = complete(pair?.art ?? paint("art", width, height), pair?.mask);
+            if (pair?.mask) {
+              if (full.mask?.canvas === pair.mask) ownedPlates.add(pair.mask);
+              else pair.mask.width = pair.mask.height = 0;
+            }
+            return full;
+          },
         },
       };
     }
   }
   const exact = saved?.art.width === width && saved.art.height === height;
-  return {
-    art: exact ? art : paint("art", width, height, saved ? undefined : art),
-    mask: foil ? reuseMask ?? plate((exact && saved.mask) || paint("mask", width, height)) : null,
-  };
+  return complete(
+    exact ? art : paint("art", width, height, saved ? undefined : art),
+    exact ? saved.mask : null, !!exact,
+  );
 }

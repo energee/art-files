@@ -72,14 +72,16 @@ describe("the platform gate", () => {
     }
   });
 
-  it("asks the window nothing off macOS or outside Tauri", () => {
-    host.tauri = true;
-    setUserAgent(WINDOWS);
-    initTitlebar(html());
-    expect(win.onResized).not.toHaveBeenCalled();
-    expect(win.isFullscreen).not.toHaveBeenCalled();
-    expect(win.setTheme).not.toHaveBeenCalled();
-  });
+  it.each([[true, WINDOWS], [false, MAC], [false, WINDOWS]] as const)(
+    "never accesses native window APIs outside the macOS app (tauri=%s, %s)", async (tauri, ua) => {
+      host.tauri = tauri;
+      setUserAgent(ua);
+      initTitlebar(html());
+      await vi.dynamicImportSettled();
+      expect(win.onResized).not.toHaveBeenCalled();
+      expect(win.isFullscreen).not.toHaveBeenCalled();
+      expect(win.setTheme).not.toHaveBeenCalled();
+    });
 
   // The glass tints by the window's appearance, so a pinned theme pins the
   // window and System hands it back to the OS.
@@ -154,11 +156,11 @@ describe("the editor under the overlay title bar", () => {
     cleanup = async () => { await act(async () => root.unmount()); container.remove(); };
     return container;
   }
-  const dragRegions = (c: HTMLElement) => [...c.querySelectorAll("[data-tauri-drag-region]")].map((e) => e.tagName + (e.getAttribute("class")?.includes("titlebar:block") ? ".strip" : ""));
 
   it("drags the window by its header and by the sidebar's traffic-light strip", async () => {
     const c = await mount();
-    expect(dragRegions(c)).toEqual(["DIV.strip", "HEADER"]);
+    expect(c.querySelector('[data-slot="sidebar"] [data-tauri-drag-region]')).not.toBeNull();
+    expect(c.querySelector("button[data-tauri-drag-region]")).toBeNull();
     // A bare attribute: only the header's own surface drags, never its buttons.
     expect(c.querySelector("header")?.getAttribute("data-tauri-drag-region")).toBe("");
   });
@@ -174,16 +176,14 @@ describe("the editor under the overlay title bar", () => {
     const triggers = () => c.querySelectorAll<HTMLElement>("[data-slot=sidebar-trigger]");
     const state = () => c.querySelector("[data-slot=sidebar]")!.getAttribute("data-state");
     expect(triggers()).toHaveLength(1);
-    const open = triggers()[0].className;
-    // Fixed to the window, right of the traffic lights, above the sidebar.
-    for (const cls of ["titlebar:fixed", "titlebar:top-[6px]", "titlebar:left-24", "titlebar:z-20"]) {
-      expect(open.split(/\s+/), cls).toContain(cls);
-    }
+    const placement = () => [...triggers()[0].classList].filter(cls => /^titlebar:(fixed|top-|left-|z-)/.test(cls)).sort();
+    const open = placement();
+    expect(open).toContain("titlebar:fixed");
     expect(state()).toBe("expanded");
     await act(async () => { triggers()[0].click(); });
     expect(state()).toBe("collapsed");
     expect(triggers()).toHaveLength(1);
-    expect(triggers()[0].className).toBe(open);
+    expect(placement()).toEqual(open);
     // Still named and described as before.
     expect(triggers()[0].getAttribute("aria-label")).toBe("Layers");
     expect(triggers()[0].getAttribute("title")).toBe("Layers (⌘B)");

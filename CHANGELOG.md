@@ -4,10 +4,40 @@ User-facing changes to the Label Lab desktop application are recorded here.
 Merged changes collect under [Unreleased] until a release is cut, which renames
 that section to the new version (see .agents/release-steward.md).
 
-## [Unreleased]
+## [0.1.133] - 2027-01-02
 
-### Changed
-- **Internal cleanup, no visible change.** The status bar moved out of the main editor file; the app behaves exactly as before.
+**Before switching versions:** Keep copies of your original `.label` and `.master` files and approved proof ZIPs. Open and save an existing approved label in 0.1.133 to protect its approval. Version 0.1.132 refuses the protected file rather than losing the approval, but can still remove approvals when resaving older copies. Unapproved labels keep their existing format.
+
+### Masters and labels
+- Use **Edit Master…** to change shared defaults, layer positions and variants without copying private label content or switching the label's active variant. Renaming a layer on a label changes only that label.
+- See which master, variant or label supplied each property. Reset individual overrides or review exactly which edits to share. Artwork and fonts require their own selection.
+- Before saving a master, compare the effect on open tabs, recent labels or files in a folder, including private edits, fonts and artwork. Review missing assets, broken links, text fit and print warnings without rewriting labels.
+- Search **Master Library** by name or ID, preview variants, compare revisions with linked zoom and wipe, restore an earlier save or make an independent copy. Open labels can review and apply updates without losing private edits.
+- Scan a folder for outdated paths, duplicate IDs and missing files. Repair a link or damaged master in a new copy. Replacing a different master shows both IDs first, and saves reject new broken references and damaged assets.
+- Copy layers between labels with artwork and fonts, or share an editable ZIP with a private master. Open the ZIP directly without changing the original project.
+
+### Print and proof
+- Open **Print Preflight** to find the affected layer, preview fixes and apply them to the current label. Check bleed, resolution, text size, line fit, missing font weights, code spacing, contrast, overlapping artwork and suspicious links.
+- Verify barcode and QR values in the exported PDF at 300 and 600 dpi before approval. A solid QR background protects the clear border. **Older versions may ignore this background; use the approved PDF for reprints.**
+- Save the approved PDFs and settings with the label. Compare the current print with the proof using linked zoom, pan, wipe or highlighted differences. Inspect White Ink separately, including a separate mask PDF, and individual process plates where supported.
+- Send a proof ZIP with print specifications, revision, scan results and reviewed recommendations. Batch-export tabs or folders, optionally limiting output to approved artwork. Retry failures without rebuilding successful PDFs or changing filenames.
+- Enlarged Photoshop White Ink masks retain sharp edges. Older custom QR codes without an explicit correction level keep medium correction.
+
+### Editing and preview
+- Align layers to each other or to the trim and undo the alignment in one step. Nudge by 0.1 pt, hold Shift to constrain movement or resizing, and use Alt or Option to bypass snapping. Pinching on a resize handle no longer changes the artwork.
+- Set the first text baseline or line spacing, widen a box to fit, and separate crowded lines. Halfway values round away from zero when typing, dragging or resizing. Barcode module widths retain four decimal places in points.
+- Small and rotated text in Linux previews now follows the approved label and White Ink layout more closely, instead of stretching as character widths round to whole pixels.
+- Revisit earlier edits through **Edit history**. Undo and Redo restore artwork, label edits and the save destination when switching masters.
+- Navigate tabs with the keyboard, search commands by shortcut and turn off single-key shortcuts in **Settings → Keyboard**. The preview status bar keeps its familiar controls, with clearer focus and shortcut hints that follow your settings.
+- Tab selection, artwork slots, checkboxes and field errors are easier to see in both themes. Dialog controls fit smaller screens, respect reduced motion and keep keyboard focus with the task.
+- Preview and Can views recover after backgrounding, display changes and graphics resets. Opening large artwork, switching tabs and working in 3D use less temporary memory without reducing export resolution. Rendered view no longer triggers a resize loop.
+
+### Saving and recovery
+- Follow artwork imports by filename and stage. Saving, approving a proof and exporting wait for all artwork, including a newly opened master's background and mask. Late loads no longer replace another document's artwork, and opening the wrong file type explains how to proceed without leaving an empty tab.
+- A damaged draft no longer blocks other tabs from recovering. Captiva checks the original label's contents and timestamp before reconnecting a recovered tab. If it cannot verify the original, Save asks for a destination.
+- Competing saves no longer silently replace one another. Resume an interrupted save without removing lock files, or choose **Save As** when another writer is active.
+- Desktop saves and PDF, PSD, Illustrator and ZIP exports finish writing each file before replacing the original. Outside a batch, if only part of an art/mask pair saves, export both again.
+- Updated Linux desktop dependencies to address D-Bus crashes and hangs.
 
 ## [0.1.132] - 2026-12-22
 

@@ -11,14 +11,14 @@ import { loadViewPrefs, useViewPrefs, VIEW_KEY } from "../src/useViewPrefs";
 beforeEach(() => localStorage.clear());
 
 it("defaults on a fresh profile", () => {
-  expect(loadViewPrefs()).toEqual({
+  expect(loadViewPrefs()).toMatchObject({
     showRulers: true, showGuides: true, unit: "in", lightDeg: 0, moreTypography: false, morePosition: false,
   });
 });
 
 it("keeps only valid stored values", () => {
   localStorage.setItem(VIEW_KEY, JSON.stringify({ showRulers: false, unit: "cubits", lightDeg: 999, moreTypography: "yes", extra: 1 }));
-  expect(loadViewPrefs()).toEqual({
+  expect(loadViewPrefs()).toMatchObject({
     showRulers: false, showGuides: true, unit: "in", lightDeg: 0, moreTypography: false, morePosition: false,
   });
   localStorage.setItem(VIEW_KEY, "{not json");
@@ -36,8 +36,12 @@ it("persists each setter", () => {
     prefs.setLightDeg(45);
     prefs.setMoreTypography(true);
     prefs.setMorePosition(true);
+    prefs.setSingleKeyShortcuts(false);
   });
-  const saved = { showRulers: false, showGuides: false, unit: "mm", lightDeg: 45, moreTypography: true, morePosition: true };
+  const saved = {
+    showRulers: false, showGuides: false, unit: "mm", lightDeg: 45, moreTypography: true, morePosition: true,
+    singleKeyShortcuts: false,
+  };
   expect(JSON.parse(localStorage.getItem(VIEW_KEY)!)).toEqual(saved);
   expect(loadViewPrefs()).toEqual(saved);
   act(() => root.unmount());

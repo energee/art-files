@@ -43,7 +43,7 @@ describe("learnChoice", () => {
     // "Hazy IPA" is a TITLE in the list; typing it means a different beer than
     // the one that title stands for, so it is its own choice.
     const m = learnChoice(withChoices(STYLES), "styleLine", "Hazy IPA");
-    expect(choicesOf(m)).toHaveLength(3);
+    expect(choicesOf(m)).toEqual([...STYLES, { value: "Hazy IPA" }]);
   });
 
   it("trims what it stores, and learns nothing from blank", () => {

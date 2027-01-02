@@ -21,6 +21,64 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+// These imports must follow doMock: each case exercises a distinct platform/cache boundary.
+describe("read-only master library previews", () => {
+  it("does not register readable files or discard wrong-ID and missing rows", async () => {
+    const master = { ...starterMaster(), id: "preview-correct", name: "Disk name" };
+    vi.doMock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
+    vi.doMock("@/files", () => ({
+      readNativeFile: async (path: string) => {
+        if (path === "/gone.master") throw new Error("missing (os error 2)");
+        return new TextEncoder().encode(JSON.stringify(master));
+      },
+    }));
+    const cacheWrite = vi.fn();
+    vi.doMock("@/masterCache", () => ({
+      cacheMaster: cacheWrite, cachedMaster: async () => null, dropCachedMaster: vi.fn(),
+    }));
+    try {
+      const mod = await import("../src/masters");
+      for (const id of ["preview-correct", "preview-wrong", "preview-gone"]) {
+        stored.set(`labellab.master:${id}`, JSON.stringify({
+          name: "Remembered name", path: id === "preview-gone" ? "/gone.master" : "/readable.master", lastSeen: "old",
+        }));
+      }
+      stored.set("labellab.lastMaster", "preview-correct");
+      const before = [...stored];
+      expect(await mod.inspectLibraryMaster("preview-correct")).toMatchObject({
+        resolved: { master, assets: {}, path: "/readable.master" }, source: "file",
+      });
+      expect(await mod.inspectLibraryMaster("preview-wrong")).toEqual({ resolved: null, source: "missing" });
+      expect(await mod.inspectLibraryMaster("preview-gone")).toEqual({ resolved: null, source: "missing" });
+      expect([...stored]).toEqual(before);
+      expect(cacheWrite).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock("@tauri-apps/api/core");
+      vi.doUnmock("@/files");
+      vi.doUnmock("@/masterCache");
+    }
+  });
+
+  it("marks a cached preview as a remembered copy without binding a stale native path", async () => {
+    const master = { ...starterMaster(), id: "preview-cache", name: "Cached name" };
+    vi.doMock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
+    vi.doMock("@/files", () => ({ readNativeFile: async () => { throw new Error("missing (os error 2)"); } }));
+    vi.doMock("@/masterCache", () => ({
+      cachedMaster: async () => new TextEncoder().encode(JSON.stringify(master)),
+    }));
+    try {
+      const mod = await import("../src/masters");
+      stored.set("labellab.master:preview-cache", JSON.stringify({ name: "Cached", path: "/missing.master", lastSeen: "" }));
+      expect(await mod.inspectLibraryMaster(master.id)).toEqual({ resolved: { master, assets: {} }, source: "cache" });
+      expect(mod.masterIndex()[master.id].path).toBe("/missing.master");
+    } finally {
+      vi.doUnmock("@tauri-apps/api/core");
+      vi.doUnmock("@/files");
+      vi.doUnmock("@/masterCache");
+    }
+  });
+});
+
 describe("master library index", () => {
   it("resolves the shipped master with an empty index", async () => {
     expect(await resolveMasterById(SHIPPED_MASTER_ID)).toEqual({ master: starterMaster(), assets: {} });

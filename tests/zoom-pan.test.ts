@@ -2,15 +2,14 @@
 // range, the cover clamp that keeps the label from being stranded against
 // empty background, and zooming about a point keeps that point still.
 import { expect, it } from "vitest";
-import { clampView, clampZoom, zoomAbout, ZOOM_FACTOR } from "../src/useZoomPan";
-import { PREVIEW_OVERSAMPLE } from "../src/layout";
+import { clampView, clampZoom, zoomAbout } from "../src/useZoomPan";
 
 const pane = { width: 800, height: 600 } as DOMRect;
 
-it("clamps zoom to fitted through the oversample ceiling", () => {
+it("allows continuous zoom between Fit and the guide's 250% maximum", () => {
   expect(clampZoom(0.2)).toBe(1);
-  expect(clampZoom(99)).toBe(PREVIEW_OVERSAMPLE);
-  expect(clampZoom(1 * ZOOM_FACTOR)).toBe(1.25);
+  expect(clampZoom(99)).toBe(2.5);
+  expect(clampZoom(1.37)).toBe(1.37);
 });
 
 it("keeps the scaled content covering the pane", () => {

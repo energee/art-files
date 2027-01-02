@@ -10,10 +10,9 @@ import {
 } from "../src/defaults";
 import { markedWords, parseDescription, parseInfoLine, parseRuns, printableText } from "../src/description";
 import {
-  COLLAB_LEAD, COLLAB_LEFT, DEFAULT_STROKE_PX, DESC, GOLD, QR,
-  PREVIEW_RASTER_MAX_EDGE, PREVIEW_RASTER_MAX_SCALE,
-  collabLeftFlow, PAGE, parseHexFill, PREVIEW_MAX_W, previewRasterScale,
-} from "./legacy/layout";
+  DEFAULT_STROKE_PX, GOLD, PREVIEW_RASTER_MAX_EDGE, PREVIEW_RASTER_MAX_SCALE,
+  PAGE, parseHexFill, PREVIEW_MAX_W, previewRasterScale,
+} from "../src/layout";
 import { addColor } from "../src/settings";
 
 describe("preview raster scale", () => {
@@ -261,23 +260,6 @@ describe("collab raster tint", () => {
     expect([...rgba.slice(4, 8)]).toEqual([0xf3, 0xcd, 0x80, 128]);
     // A fully transparent pixel is untouched: nothing there to recolor.
     expect([...rgba.slice(8)]).toEqual([255, 255, 255, 0]);
-  });
-});
-
-describe("collab layout", () => {
-  it("flows the left block below the description and keeps it on the label", () => {
-    const six = collabLeftFlow(6);
-    const three = collabLeftFlow(3);
-    expect(six.leadBaselines).toHaveLength(COLLAB_LEAD.lines.length);
-    expect(six.leadBaselines[1]).toBeGreaterThan(six.leadBaselines[0]);
-    expect(six.logoTop).toBeGreaterThan(six.leadBaselines[1]);
-    // Fewer description lines pull the whole block up by exactly the leading.
-    expect(six.logoTop - three.logoTop).toBeCloseTo(3 * DESC.leading);
-    // Even the tallest realistic block clears the QR code at the bottom left.
-    expect(six.logoTop + COLLAB_LEFT.maxH).toBeLessThan(QR.yTop);
-  });
-  it("does not run off the top with an empty description", () => {
-    expect(collabLeftFlow(0).leadBaselines[0]).toBe(collabLeftFlow(1).leadBaselines[0]);
   });
 });
 

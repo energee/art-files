@@ -61,7 +61,8 @@ export function SurfaceOverlay({ surface, frames, hoverBox, groupBox, editing, p
       const projection = surface.projection;
       const count = projection?.copies ?? 0;
       if (count !== copies) setCopies(count);
-      host.style.display = projection ? "" : "none";
+      // Zero copies already removes every grip. Changing display here would
+      // resize the observer's own target when the first projection arrives.
       if (!projection) return;
       // project() returns client pixels; the viewport may be offset by the
       // sidebar, pane chrome, scrolling, or the comparison split.

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
 export function run(bin: string, args: string[]) {
-  const result = spawnSync(bin, args, { encoding: "utf8" });
+  const result = spawnSync(bin, args, { encoding: "utf8", timeout: 20_000 });
   if (result.error) throw result.error;
   expect(result.status, result.stderr + result.stdout).toBe(0);
 }
@@ -39,10 +39,10 @@ function grayTiff(path: string): GrayPlate {
   return { width, height, data };
 }
 
-export function separate(dir: string, name: string, pdf: Uint8Array, dpi = 150) {
+export function separate(dir: string, name: string, pdf: Uint8Array, dpi = 150, antialias = false) {
   const input = join(dir, `${name}.pdf`);
   writeFileSync(input, pdf);
-  run("gs", ["-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=tiffsep", `-r${dpi}`, "-sCompression=none", `-sOutputFile=${join(dir, `${name}-%d.tif`)}`, input]);
+  run("gs", ["-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=tiffsep", `-r${dpi}`, ...(antialias ? ["-dGraphicsAlphaBits=4", "-dTextAlphaBits=4"] : []), "-sCompression=none", `-sOutputFile=${join(dir, `${name}-%d.tif`)}`, input]);
   const plates = new Map<string, GrayPlate>();
   for (const file of readdirSync(dir)) {
     const match = file.match(new RegExp(`^${name}-1\\((.+)\\)\\.tif$`));

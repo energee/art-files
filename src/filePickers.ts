@@ -29,6 +29,11 @@ export const masterTypes = () => [
 ];
 export const masterFilter = () => ({ name: t("Label master"), extensions: [MASTER_EXT.slice(1)] });
 
+export const packageTypes = () => [
+  { description: t("Portable project ZIP"), accept: { "application/zip": [".zip"] } },
+];
+export const packageFilter = () => ({ name: t("Portable project ZIP"), extensions: ["zip"] });
+
 /** Import Font…'s picker options: one to three TrueType or OpenType files. */
 export const fontTypes = () => [
   { description: t("Font"), accept: { "font/ttf": [".ttf"], "font/otf": [".otf"] } },
@@ -51,8 +56,20 @@ export const isAbort = (err: unknown) =>
  *  could be shared), so this is the one place that asserts they aren't. */
 export const bytesPart = (bytes: Uint8Array) => bytes as Uint8Array<ArrayBuffer>;
 
-export async function writeHandle(handle: FileSystemFileHandle, bytes: Uint8Array) {
-  const writable = await handle.createWritable();
-  await writable.write(bytesPart(bytes));
-  await writable.close();
+export async function writeHandle(handle: FileSystemFileHandle, bytes: Uint8Array,
+  beforeWrite?: () => Promise<void>, beforeCommit?: () => Promise<void>): Promise<void> {
+  // The default "siloed" mode permits two independent windows to commit in
+  // last-close-wins order. Exclusive streams reject the competing writer.
+  const writable = await handle.createWritable({ mode: "exclusive" } as FileSystemCreateWritableOptions);
+  try {
+    await beforeWrite?.();
+    await writable.write(bytesPart(bytes));
+    await beforeCommit?.();
+    await writable.close();
+  } catch (error) {
+    // Release the staged write and its lock without committing partial bytes.
+    // Cleanup must not hide the failure that the operator needs to resolve.
+    try { await writable.abort(); } catch { /* the stream may already be errored */ }
+    throw error;
+  }
 }

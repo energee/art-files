@@ -7,6 +7,7 @@ import { APP_MENUS, AppMenu, actionsIn } from "@/components/AppMenu";
 import { openGuide } from "@/guide";
 import { setLanguage } from "@/i18n";
 import { notify } from "@/notify";
+import { keyOwner } from "@/keys";
 import { setViewport } from "./viewport";
 
 afterEach(async () => {
@@ -170,6 +171,23 @@ it("sizes the ☰ glyph like the menu rows' glyphs", async () => {
   try {
     const glyph = container.querySelector("[data-slot=menubar-trigger] svg");
     expect(glyph?.classList.contains("size-4")).toBe(true);
+  } finally {
+    await act(async () => { root.unmount(); });
+    container.remove();
+  }
+});
+
+it("owns bare keys on closed menu triggers and open menu items", async () => {
+  const { container, root } = await renderMenu();
+  try {
+    const trigger = container.querySelector<HTMLElement>("[data-slot=menubar-trigger]")!;
+    await act(async () => { trigger.focus(); });
+    expect(document.querySelector("[role=menu]")).toBeNull();
+    expect(keyOwner(document.activeElement)).toBe("popup");
+    await openMenu(container, "File");
+    const item = menuItem("New Tab");
+    await act(async () => { item.focus(); });
+    expect(keyOwner(document.activeElement)).toBe("popup");
   } finally {
     await act(async () => { root.unmount(); });
     container.remove();

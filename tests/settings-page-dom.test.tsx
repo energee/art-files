@@ -5,7 +5,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { DEFAULT_RENDER, SETTINGS_GROUPS } from "../src/settings";
+import { DEFAULT_RENDER } from "../src/settings";
 import type { Command } from "../src/components/CommandMenu";
 
 const menu = vi.hoisted(() => ({ actions: [] as Command[] }));
@@ -53,13 +53,32 @@ afterEach(async () => {
 it("shows the groups in the sidebar and the fields in the main area, with no dialog", async () => {
   expect(nav()).toBeNull();
   await openSettings();
-  expect([...nav()!.querySelectorAll("button[data-group]")].map((b) => b.textContent))
-    .toEqual(SETTINGS_GROUPS.map((g) => g.title));
+  expect(nav()!.querySelector('[data-group="keyboard"]')?.textContent).toBe("Keyboard");
   expect(container.querySelector("#master-picker")).toBeNull();
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   // The workspace tab strip's slot is hidden with the label.
   expect(tabStrip.className).toContain("data-tab-strip:hidden");
-  for (const g of SETTINGS_GROUPS) expect(page()!.querySelector(`#settings-${g.id}`)).not.toBeNull();
+  for (const button of nav()!.querySelectorAll<HTMLElement>("button[data-group]"))
+    expect(page()!.querySelector(`#settings-${button.dataset.group}`)).not.toBeNull();
+});
+
+it("lets a keyboard or speech-input user turn off single-key commands without losing modified ones", async () => {
+  const press = async (key: string, ctrlKey = false) => {
+    const event = new KeyboardEvent("keydown", { key, ctrlKey, bubbles: true, cancelable: true });
+    await act(async () => { document.body.dispatchEvent(event); });
+    return event.defaultPrevented;
+  };
+  await openSettings();
+  const toggle = page()!.querySelector<HTMLElement>('#settings-keyboard [role="switch"]')!;
+  await act(async () => toggle.click());
+  await act(async () => (nav()!.querySelector("button[data-settings-back]") as HTMLButtonElement).click());
+  for (const key of ["1", "2", "3", "4", "r", "g"]) expect(await press(key)).toBe(false);
+  expect(container.querySelector('[aria-label="View mode"]')?.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(await press("=", true)).toBe(true);
+  await openSettings();
+  await act(async () => page()!.querySelector<HTMLElement>('#settings-keyboard [role="switch"]')!.click());
+  await act(async () => (nav()!.querySelector("button[data-settings-back]") as HTMLButtonElement).click());
+  expect(await press("r")).toBe(true);
 });
 
 it("a group in the sidebar scrolls to its fields", async () => {

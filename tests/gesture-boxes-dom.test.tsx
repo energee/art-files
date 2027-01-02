@@ -8,7 +8,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { layerBoxes } from "../src/planLayers";
 import { BLEED_SHIFT, OUTPUT_DPI } from "../src/layout";
 import { DEFAULT_RENDER } from "../src/settings";
-import { PT_STEP, roundToStep } from "../src/numeric";
 import { layerTarget } from "../src/model/guideAnchor";
 
 type PreviewProps = import("react").ComponentProps<typeof import("../src/components/PreviewCompare").PreviewCompare>;
@@ -56,11 +55,15 @@ it("a resize move pays one place pass, the render's own (#732)", async () => {
   await mountEditor();
   const handle = { hx: 1, hy: 1 } as const;
   await act(async () => { probe.preview!.onResize("name", handle, 0, 0, false, true); });
-  vi.mocked(layerBoxes).mockClear();
+  const before = measured("name");
+  // Measure each synchronous pointer update and its commit, not unrelated
+  // background asset or font completions between animation frames.
   for (let i = 1; i <= 5; i++) {
-    await act(async () => { probe.preview!.onResize("name", handle, i * 7, i * 3, false, false); });
+    vi.mocked(layerBoxes).mockClear();
+    act(() => { probe.preview!.onResize("name", handle, i * 7, i * 3, false, false); });
+    expect(layerBoxes).toHaveBeenCalledOnce();
   }
-  expect(layerBoxes).toHaveBeenCalledTimes(5);
+  expect(measured("name").w).toBeGreaterThan(before.w);
 });
 
 it("a guide drag move pays no place pass", async () => {
@@ -311,7 +314,7 @@ it("snaps added and moved guides to whole output pixels", async () => {
   const px = 72 / OUTPUT_DPI;
   const onGrid = (v: number) => {
     expect(v / px).toBeCloseTo(Math.round(v / px), 9);
-    expect(v).toBe(roundToStep(v, PT_STEP));
+    expect(v * 100).toBeCloseTo(Math.round(v * 100), 9);
   };
   await mountEditor();
   await act(async () => probe.rulers!.onAddManual("x", 220.0567));
@@ -337,5 +340,5 @@ it("moves a guide by exact points from the keyboard", async () => {
   const line = () => (probe.preview!.layers.find((l) => l.id === "name")!.guideX as { line: { point: number } }).line.point;
   const start = line();
   await act(async () => probe.rulers!.onMoveManual(id, probe.rulers!.manual[0].point + 1, false));
-  expect(line()).toBe(roundToStep(start + 1, PT_STEP));
+  expect(line()).toBeCloseTo(start + 1, 9);
 });

@@ -9,7 +9,19 @@ File → **Save Label** (`⌘S`) / **Save Label As…** (`⇧⌘S`) writes a zip
 
 On Chromium and in the desktop app, Save is a real dialog and later Save rewrites that file in place. Everywhere else it falls back to a download.
 
-Where the browser has no save dialog, each Save downloads the label again under the same name, and the label counts as saved once the download starts. Where the file goes, and what a second download of the same name is called, is up to the browser. On a phone or tablet, Open Label… and Open Master… list every file, not only labels and masters; a file that isn't one is refused with a message naming it, and your work stays as it was. Open Recent is in the desktop app only.
+If a save fails, leave the tab open. Free space or restore write access and retry, or use **Save Label As…** to write a separate copy. If Captiva can't check whether someone else changed the original, it won't overwrite it. Check a damaged file against a backup before replacing it.
+
+If two people or windows edit the same `.label` or `.master`, **Save As…** keeps both versions. **Overwrite** replaces the version you reviewed. If the file changes again during the save, Captiva can stop and ask you to try again. It does not merge conflicting edits. Save the second draft separately and compare before replacing anything.
+
+After an interrupted desktop save, **Resume save** writes the edits in the current tab. Captiva checks the destination again before replacing anything. **Cancel** leaves your edits open and the document on disk unchanged.
+
+Wait for the label and artwork to finish loading before saving or exporting. The image field shows which file is being read, decoded or prepared for preview. When replacing a file, the previous artwork stays in use until the replacement succeeds. Check the filename and original pixel dimensions after loading. If you pick a texture and a mask in quick succession, both need to finish.
+
+If another save is active or Captiva can't identify the lock, wait for the other save to finish or choose **Save As…** and use a different filename. Don't delete lock files or rename temporary files over your original.
+
+Where the browser has no save dialog, each Save downloads the label again under the same name, and the label counts as saved once the download starts. Where the file goes, and what a second download of the same name is called, is up to the browser. Open Recent is in the desktop app only.
+
+On a phone or tablet, **Open Label…** and **Open Master…** list every file. Choosing the wrong kind of file leaves your existing tabs intact. For a photo, select an image layer and use **Browse** instead. Renaming a photo to `.label` or `.master` doesn't convert it.
 
 File → **Open Label…** unpacks a `.label`. The file's `masterHint` (the `.master` it was saved with) is tried first, but only when it points inside the label's own folder or the folder of a master already in your library; a hint anywhere else is not read. Save stores that location relative to the label (for example `../Masters/Lolev.master`), so a label you share doesn't carry your computer's folder names. When the label and master share no folder below the top of the disk (or are on different drives), no location is stored and the label finds its master through your library. Labels saved by older versions, which stored the full path, still open. If that file can't be used, the master your library has for the label's id is used. Two `.master` files can share an id, so the label opens, and Save Master writes, the one it names, and your library keeps its own entry. When no master is found, a bar across the top of the window, “This label was made with a different master”, asks what to do: **Use “…”** (the button names the tab's current master) to open the label on that master as last saved, **Locate .master…** to pick the file (it joins your library; if it can't be read, the error says why; in a browser with no file picker it says to use File → Open Master… first), or **Cancel**. Cancelling (here or in the Locate picker) leaves the window as it was: a tab opened just for that label closes again. Values that no longer match the master sit on a **bench** (dormant) instead of getting dropped, so a rebind can bring them back.
 
@@ -21,7 +33,74 @@ Drop a `.label` anywhere on the window and it opens the same way: in the current
 
 Also a zip: `master.json` plus the same asset layout, including the imported fonts its layers use. Legacy JSON-only `.master` files still open.
 
-File → Open Master / Save Master / Save Master As lives under [Masters and labels](/docs/masters-and-labels).
+**Open Master…** switches designs. **Edit Master…** edits the current template without this label's values. See [Masters and labels](/docs/masters-and-labels) for saving and checking the effect on other labels.
+
+## Opening files in an older Captiva
+
+Keep the original `.label`, its matching `.master` and any approved proof ZIP before switching versions. Work on copies in a separate folder. Earlier releases can lose embedded fonts or saved variant order, or refuse files with newer features.
+
+**Approved labels:** save a copy here before sharing it. That copy requires a version that understands approvals. Version 0.1.132 will refuse it instead of removing the approval on save. Older approved files are not protected until you save them here. Unapproved labels and masters keep their existing format.
+
+For a repeat print run, send the original approved PDFs instead of rebuilding them in the older editor.
+
+## Moving a project to another computer
+
+Choose **File → Export → Export portable project…** to make a ZIP from the current edits. It contains a `.label` and its own `.master`, with the artwork and imported fonts needed to edit them. The new master has a separate ID. Exporting doesn't change your library, mark your work saved or redirect future saves.
+
+On the other computer, choose **File → Open portable project…** and select the ZIP. Captiva opens a new editable copy with its own master ID. The ZIP is not a save destination. Save the master and label to keep the new files, or export another portable project to send your changes back.
+
+To open the two files separately instead:
+
+1. Unzip the project and keep the two files together.
+2. On desktop, open the extracted `.label` in Captiva. It looks for the included `.master` beside it.
+3. In a browser, open the extracted `.master` first, then the `.label`. Browsers can't read neighboring files automatically.
+
+The recipient can edit both files, including the original artwork and fonts embedded in them. Check that you can share those files. If Captiva reports a missing or damaged file, replace it and export again.
+
+## Approving a print run
+
+Choose **Artwork approval…** and check the label name and output settings. Review any print warnings before approving. Choose **Approve and save proof…** to save the ZIP, then **Save Label** beside the approval status to keep the approval with this editable label.
+
+Check each barcode number and QR destination. Captiva flags suspicious web addresses and product paths that may not match the label name. It doesn't visit links, change destinations or verify the product online. Confirm the destination yourself.
+
+Captiva scans the exported PDF at **300 and 600 dpi** before saving. If a code reads differently or can't be read, the dialog identifies the layer and resolution. Check the value, size, contrast and space around the code, then retry.
+
+Send the **proof ZIP** to your printer and keep a copy for comparison. It contains:
+
+- `approved.pdf`: the exact print file, with a White Ink spot plate in single-file mode.
+- `approved-mask.pdf`: only in two-file mode. Use both files from the same ZIP.
+- `print-specs.txt`: the revision, approval time, trim, bleed, colour settings, code results, reviewed recommendations and file hashes.
+- `approval.json`: the approval record Captiva checks when you compare a proof. Earlier proof ZIPs without a print sheet still open.
+
+A proof isn't an editable project or a digital signature. Only enabled, nonempty barcode and QR layers are checked, not codes inside imported images. Scan a physical proof on the intended stock.
+
+You can keep editing. A change to the printed artwork, the shared design as it appears on this label, or the print settings can make the current output differ from the approval. Check the warning before exporting. Undo the change, approve a new proof, or choose **Remove approval**. Changing one label's approval does not approve or revoke any other label.
+
+To see what changed, open **Artwork approval… → Compare saved proof…** and select the original proof ZIP. Captiva checks that it belongs to the label’s saved approval and that the PDFs match the record. Comparing doesn't change the label or its approval.
+
+- **Side by side** shows the approved PDF, current output and highlighted changes. Use **Wipe** to slide between them, or **Highlighted differences** to enlarge just the changed areas.
+- With a combined PDF, compare **Process artwork** and **White Ink content** separately. The main highlights include changes to either. For two-file jobs, inspect both the art and mask PDFs.
+- Zoom and pan move the previews together. Drag a zoomed preview or focus it and use `+`, `-` and the arrow keys. `Home` fits the page. In Wipe, focus the position slider to adjust it with the keyboard.
+
+Choose **Inspect changed region** or zoom in. Once you stop moving, Captiva renders the visible region again from the PDFs, up to 1,400 pixels per region. The regional change count is for that view, not the entire sheet. A small change may only become visible after zooming in.
+
+For supported CMYK artwork, choose **Cyan**, **Magenta**, **Yellow** or **Black** to inspect that ink separately. Captiva reads the PDF's ink values, not an estimate from screen colours. RGB artwork and unsupported colour, overprint or transparency combinations are marked unavailable. Check the final separations with your printer.
+
+
+## Exporting several labels
+
+Choose **Batch export…**, then pick one source:
+
+- **Open tabs** includes unsaved edits.
+- **Choose label folder…** reads saved `.label` files and their matching `.master` files inside the selected folder, including subfolders. It doesn't open tabs, change the master library or follow links outside the folder. Include one copy of each required master. **Use open tabs** switches back to the editor's drafts.
+
+Select the labels. Turn on **Export approved artwork only** to skip labels without a current approval for both the artwork and the chosen output settings. Choose **Check selected labels**. Accepting print warnings does not override this filter.
+
+Fix missing or ambiguous masters and damaged files, or continue with the labels that are ready. Review warnings before choosing **Build batch ZIP**. If a file changes after review, select the folder and check the files again.
+
+The summary counts completed, skipped, failed, cancelled and retried labels. **Retry failed labels** rechecks only failures and keeps successful PDFs, including the art if just its mask failed. Check the results before **Save ZIP…**. After cancellation, make sure both files of each art and mask pair are present.
+
+Each label gets its own folder. Captiva replaces unsafe filename characters and adds a number such as ` (2)` to distinguish matching names, including names that differ only by case. Retries keep those names. Split large batches if the ZIP reaches 128 MiB.
 
 ## Dropping texture and mask images [#dropping-images]
 

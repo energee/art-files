@@ -3,8 +3,12 @@ import { parseMaster } from "../src/model/layers";
 import { lolevMaster } from "./fixtures/lolevMaster";
 
 describe("v3 master model", () => {
-  it("the Lolev master parses", () => {
-    expect(() => parseMaster(lolevMaster())).not.toThrow();
+  it("parses the Lolev master without losing its layers or variants", () => {
+    const master = lolevMaster();
+    const parsed = parseMaster(master);
+    expect(parsed.id).toBe("lolev");
+    expect(parsed.layers.map((layer) => layer.id)).toEqual(master.layers.map((layer) => layer.id));
+    expect(parsed.variants.map((variant) => variant.id)).toEqual(["collab"]);
   });
   it("every Lolev element is a layer, background and mask at the bottom", () => {
     const ids = lolevMaster().layers.map((l) => l.id);
@@ -96,7 +100,8 @@ describe("choices", () => {
 
   it("rides on a barcode layer, which has a value rather than an input", () => {
     const m = withLayer({ choices: [{ title: "Tier 1", value: "850051366040" }] }, "barcode");
-    expect(() => parseMaster(JSON.parse(JSON.stringify(m)))).not.toThrow();
+    expect(parseMaster(JSON.parse(JSON.stringify(m))).layers.find((layer) => layer.id === "barcode"))
+      .toMatchObject({ kind: "barcode", symbology: "upc-a", choices: [{ title: "Tier 1", value: "850051366040" }] });
   });
 
   it("names the layer when a choice has no value to draw", () => {
@@ -137,6 +142,7 @@ describe("style colours", () => {
     expect(() => parseMaster(m)).toThrow(/variant "collab" layer "name" style has fill "gold"/);
   });
   it("accepts \"none\" for fill and stroke", () => {
-    expect(() => parseMaster(withStyle({ fill: "none", stroke: "none" }))).not.toThrow();
+    expect(parseMaster(withStyle({ fill: "none", stroke: "none" })).layers.find((layer) => layer.id === "name")!.style)
+      .toMatchObject({ fill: "none", stroke: "none" });
   });
 });

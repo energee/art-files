@@ -174,10 +174,8 @@ it("on desktop lists system families, filters by typing, and imports a picked on
   // Each name is drawn in its own font; Import Font… is not a font.
   const face = (label: string) =>
     options().find((el) => el.textContent === label)?.querySelector<HTMLElement>("span[style]")?.style.fontFamily ?? "";
-  // (labelFontCss is stubbed to "sans-serif" in this file; the real CSS
-  // names are covered by fonts-load.test.ts.)
-  expect(face("Barlow Condensed")).toBe("sans-serif");
-  expect(face("Default (Poppins)")).toBe("sans-serif");
+  // Bundled/imported face registration is covered by fonts-load.test.ts;
+  // here the native system family's fallback is not mocked.
   expect(face("Arial")).toMatch(/^"?Arial"?, system-ui, sans-serif$/);
   expect(face("Import Font…")).toBe("");
 

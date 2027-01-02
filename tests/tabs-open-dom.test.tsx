@@ -13,7 +13,7 @@ import { mountToaster, settle, shown, toastTitles, unmountToaster } from "./real
 const mocks = vi.hoisted(() => ({
   openNativeFile: vi.fn(),
   /** Latest props each stub editor rendered with, by mount order. */
-  editors: [] as Array<{ fileToOpen: FileToOpen | null; onOpenProject: () => void }>,
+  editors: [] as Array<{ fileToOpen: FileToOpen | null; onOpenProject: () => void; onOpenPackage: () => void }>,
 }));
 
 // All Tauri behavior runs through Tauri's own mocks: the real api modules
@@ -33,7 +33,7 @@ vi.mock("../src/components/DesktopUpdater", () => ({ DesktopUpdater: () => null 
 vi.mock("../src/App", async () => {
   const { useRef } = await import("react");
   return {
-    DocumentEditor: (props: { fileToOpen: FileToOpen | null; onOpenProject: () => void }) => {
+    DocumentEditor: (props: (typeof mocks.editors)[number]) => {
       const slot = useRef(-1);
       if (slot.current < 0) slot.current = mocks.editors.push(props) - 1;
       else mocks.editors[slot.current] = props;
@@ -43,7 +43,7 @@ vi.mock("../src/App", async () => {
 });
 
 const { default: TabsShell } = await import("../src/TabsShell");
-const { labelFilter } = await import("../src/filePickers");
+const { labelFilter, packageFilter } = await import("../src/filePickers");
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -82,6 +82,16 @@ it("File → Open Label… uses the native dialog and queues the picked path", a
   expect(mocks.editors).toHaveLength(1);
   expect(mocks.editors[0].fileToOpen).toMatchObject({ path: "/labels/Labradorite.label" });
   expect(mocks.editors[0].fileToOpen?.file).toBeUndefined();
+  inputClick.mockRestore();
+});
+
+it("Open portable project uses the native ZIP picker and queues an import without a save binding", async () => {
+  const inputClick = vi.spyOn(HTMLInputElement.prototype, "click");
+  mocks.openNativeFile.mockResolvedValue("/projects/Portable.zip");
+  await act(async () => mocks.editors[0].onOpenPackage());
+  expect(mocks.openNativeFile).toHaveBeenCalledWith({ multiple: false, filters: [packageFilter()] });
+  expect(inputClick).not.toHaveBeenCalled();
+  expect(mocks.editors[0].fileToOpen).toMatchObject({ path: "/projects/Portable.zip", portable: true });
   inputClick.mockRestore();
 });
 

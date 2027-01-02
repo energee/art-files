@@ -10,6 +10,8 @@ import { DEFAULT_RENDER } from "../src/settings";
 import { packLabel, unpackLabel } from "../src/model/files";
 import { setLanguage } from "../src/i18n";
 import { mountToaster, toastTitles, unmountToaster } from "./real-timer-toaster";
+import { memoryFileHandle } from "./memory-file-handle";
+import { strToU8, zipSync } from "fflate";
 
 // Written against the Lolev layers and its "lolev" id (barcode, QR, Collab),
 // so the shipped master is swapped for the Lolev fixture here.
@@ -45,14 +47,7 @@ const labelBytes = (name: string, assets = {}) => packLabel({
 /** A FileSystemFileHandle stand-in recording every write. */
 function fakeHandle(fileName: string, bytes: Uint8Array) {
   const writes: Uint8Array[] = [];
-  const handle = {
-    name: fileName,
-    getFile: async () => new File([bytes as unknown as BlobPart], fileName),
-    createWritable: async () => ({
-      write: async (b: Uint8Array) => { writes.push(b); },
-      close: async () => {},
-    }),
-  } as unknown as FileSystemFileHandle;
+  const handle = memoryFileHandle(fileName, { bytes, write: (bytes) => writes.push(bytes) }) as unknown as FileSystemFileHandle;
   return { handle, writes };
 }
 
@@ -69,6 +64,30 @@ it.each([
   { overrides: { name: { style: null } } },
 ])("a failed open keeps the tab and Save target: %j", (bad) => failedOpen(bad), 30_000);
 
+it.each(["missing footer", "damaged metadata"] as const)("a corrupt archive preserves the previous document and save target: %s", async (damage) => {
+  const bytes = labelBytes("Beta");
+  if (damage === "damaged metadata") {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const payload = 30 + view.getUint16(26, true) + view.getUint16(28, true);
+    bytes[payload] ^= 1;
+  }
+  await failedOpen(damage === "missing footer" ? bytes.subarray(0, bytes.length - 22) : bytes, (text) => {
+    expect(text).toContain("Archive is damaged or incomplete");
+    expect(text).toContain("restore a backup");
+  });
+}, 30_000);
+
+it.each([
+  ["image", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), /image.*Browse.*image layer/],
+  ["master archive", zipSync({ "master.json": strToU8("{}") }), /master document.*Open Master/],
+  ["unrelated ZIP", zipSync({ "print.pdf": strToU8("%PDF-1.7\n") }), /ZIP has no label document.*\.label/],
+] as const)("a rejected %s keeps unsaved edits and the original Save target", async (_kind, bytes, advice) => {
+  await failedOpen(bytes, (text) => {
+    expect(text).toMatch(advice);
+    expect(text).not.toContain("damaged");
+  });
+}, 30_000);
+
 // The override check rewrites the layer check's "Invalid master file:" prefix,
 // in whatever language it was translated into, so the error blames the label.
 it("names a label override the UI can't draw as an invalid override, in the UI language", async () => {
@@ -81,9 +100,9 @@ it("names a label override the UI can't draw as an invalid override, in the UI l
 
 /** Open a.label, then the bad b.label; the failed open must leave a.label's
  *  content and Save target in place. `check` sees the error toast's text. */
-async function failedOpen(bad: object, check?: (text: string) => void) {
+async function failedOpen(bad: object | Uint8Array, check?: (text: string) => void) {
   const a = fakeHandle("a.label", labelBytes("Alpha"));
-  const b = fakeHandle("b.label", packLabel({
+  const b = fakeHandle("b.label", bad instanceof Uint8Array ? bad : packLabel({
     formatVersion: 3, masterId: "lolev", enabledVariants: [], values: {}, ...bad,
   } as Parameters<typeof packLabel>[0], ("assets" in bad ? bad.assets : undefined) ?? {}));
   const onMeta = vi.fn();
@@ -96,11 +115,10 @@ async function failedOpen(bad: object, check?: (text: string) => void) {
     onCheckForUpdates: vi.fn(), tabStripHost: vi.fn(),
   };
   const lastTitle = () => onMeta.mock.calls.at(-1)?.[0]?.title;
-  const settle = async (seq: number) => {
-    for (let i = 0; i < 400 && !onOpenSettled.mock.calls.some((c) => c[0] === seq); i++)
-      await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
-    expect(onOpenSettled).toHaveBeenCalledWith(seq, false);
-  };
+  const settle = (seq: number) => vi.waitFor(async () => {
+    await act(async () => {});
+    expect(onOpenSettled).toHaveBeenCalledWith(seq);
+  }, { timeout: 4000 });
 
   await mountToaster();
   const container = document.createElement("div");
@@ -110,8 +128,19 @@ async function failedOpen(bad: object, check?: (text: string) => void) {
     await act(async () => { root.render(createElement(DocumentEditor, props)); });
     await settle(1);
     expect(lastTitle()).toBe("a");
+    if (bad instanceof Uint8Array) {
+      const row = container.querySelector<HTMLButtonElement>('[data-layer-id="name"] [data-slot="sidebar-menu-button"]')!;
+      await act(async () => { row.click(); });
+      await act(async () => { document.getElementById("name-content")!.click(); });
+      const field = document.querySelector<HTMLElement>('[contenteditable="true"]')!;
+      await act(async () => {
+        field.innerHTML = "<div>Unsaved Alpha</div>";
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(onMeta.mock.lastCall?.[0]).toMatchObject({ dirty: true, edited: true });
+    }
 
-    // b.label's open fails (all retries) on its texture decode.
+    // A failed open must not replace either the current content or its binding.
     await act(async () => {
       root.render(createElement(DocumentEditor, { ...props, fileToOpen: { seq: 2, handle: b.handle } }));
     });
@@ -126,13 +155,14 @@ async function failedOpen(bad: object, check?: (text: string) => void) {
 
     // The tab still shows a.label, and ⌘S writes a.label's own content back.
     expect(lastTitle()).toBe("a");
+    if (bad instanceof Uint8Array) expect(onMeta.mock.lastCall?.[0]).toMatchObject({ dirty: true, edited: true });
     const picked = fakeHandle("picked.label", new Uint8Array());
     vi.stubGlobal("showSaveFilePicker", async () => picked.handle);
     await act(async () => { await saveSlot.current!(); });
     expect(picked.writes).toHaveLength(0);
     expect(b.writes).toHaveLength(0);
     expect(a.writes).toHaveLength(1);
-    expect(unpackLabel(a.writes[0]).label?.values.name?.[0]).toMatchObject({ text: "Alpha" });
+    expect(unpackLabel(a.writes[0]).label?.values.name?.[0]).toMatchObject({ text: bad instanceof Uint8Array ? "Unsaved Alpha" : "Alpha" });
   } finally {
     await act(async () => { root.unmount(); });
     container.remove();

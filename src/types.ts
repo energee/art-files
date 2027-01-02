@@ -179,7 +179,7 @@ interface CustomLayerBase {
 }
 
 /** A custom line of text, styled like any other StyledLine. */
-export interface CustomTextLayer extends CustomLayerBase {
+interface CustomTextLayer extends CustomLayerBase {
   type: "text";
   line: StyledLine;
   /** Type size in points. */

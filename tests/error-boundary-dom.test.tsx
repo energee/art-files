@@ -22,10 +22,18 @@ function mount(child: ReactNode) {
 
 it("renders the alert, the message and a Reload button when a child throws", () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
+  const reload = vi.spyOn(location, "reload").mockImplementation(() => {});
   const { host, done } = mount(createElement(Boom));
-  expect(host.querySelector("[role=alert]")?.textContent).toContain("layer 7 has no font");
-  expect(host.querySelector("button")?.textContent).toBe("Reload Captiva");
-  done();
+  try {
+    expect(host.querySelector("[role=alert]")?.textContent).toContain("layer 7 has no font");
+    const button = host.querySelector("button")!;
+    expect(button.textContent).toBe("Reload Captiva");
+    expect(document.activeElement).toBe(button);
+    act(() => button.click());
+    expect(reload).toHaveBeenCalledOnce();
+  } finally {
+    done();
+  }
 });
 
 it("renders children when nothing throws", () => {

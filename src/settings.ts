@@ -8,7 +8,7 @@
 // master is the saved style, and a barcode value is filled on its layer.
 import { useSyncExternalStore } from "react";
 import { DESIGN_DPI, LABEL_SHORT_IN } from "@/layout";
-import { decimalsOf } from "@/numeric";
+import { roundToStep } from "@/numeric";
 import type { ProfileSelection } from "@/printerProfiles";
 
 /** The Document Settings layer's 3D-view knobs. One saved set, not a library:
@@ -52,6 +52,7 @@ export interface RenderSettings {
  *  are translation keys. */
 export const SETTINGS_GROUPS = [
   { id: "language", title: "Language" },
+  { id: "keyboard", title: "Keyboard" },
   { id: "output", title: "Output" },
   { id: "can-preview", title: "Can preview" },
 ] as const;
@@ -104,14 +105,13 @@ export const BLEED_STEP_IN = 0.0005;
  *  the typed one. ScrubField takes the two separately for exactly this case: dragging in
  *  ten-thousandths would make the field's full range about 1000px of travel. */
 export const BLEED_DRAG_STEP_IN = 0.005;
-const BLEED_DECIMALS = decimalsOf(BLEED_STEP_IN);
 
 /** What the bleed field SHOWS for a stored value. Same precision the field
  *  COMMITS at, so every value it can display it can also be typed back —
  *  which is what keeps commitBleedIn below a narrow guard rather than a
  *  routine correction. */
 export const displayBleedIn = (bleedIn: number): number =>
-  Number(bleedIn.toFixed(BLEED_DECIMALS));
+  roundToStep(bleedIn, BLEED_STEP_IN);
 
 /** Resolve a bleed edit coming back OUT of that field.
  *

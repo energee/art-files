@@ -87,7 +87,7 @@ it.each([false, true])("dragging selects its layer without collapsing an existin
   fire("pointermove", 1);
   expect(onPick).not.toHaveBeenCalled();
   fire("pointermove", 20);
-  expect(onDrag).toHaveBeenCalledWith("t", 20, 0, true);
+  expect(onDrag.mock.lastCall?.slice(0, 4)).toEqual(["t", 20, 0, true]);
   fire("pointerup", 20);
   act(() => { sheet.dispatchEvent(new MouseEvent("click", { bubbles: true, ...at })); });
   if (alreadySelected) expect(onPick).not.toHaveBeenCalled();

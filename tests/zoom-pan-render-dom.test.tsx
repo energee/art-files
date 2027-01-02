@@ -7,7 +7,6 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { PREVIEW_OVERSAMPLE } from "../src/layout";
 import { DEFAULT_RENDER } from "../src/settings";
 import type { Command } from "../src/components/CommandMenu";
 import type { LiveView } from "../src/useZoomPan";
@@ -155,7 +154,8 @@ it("a gesture that moves nothing reaches no listener (#726)", async () => {
   expect(notified).toBe(0);
   // At the top of the range a further tick cannot zoom, so it cannot move.
   for (let i = 0; i < 40; i++) wheel(pane, -50);
-  expect(scaleOf(layer)).toBe(PREVIEW_OVERSAMPLE);
+  expect(scaleOf(layer)).toBe(2.5);
+  expect(notified).toBeGreaterThan(0);
   notified = 0;
   wheel(pane, -50);
   stop();

@@ -3,7 +3,7 @@
 // an empty page with no hint of what happened. This catches it, shows the
 // message, and offers a reload. Function components cannot catch render
 // errors, so this is the one class component in the app.
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, createRef, type ErrorInfo, type ReactNode } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
@@ -12,6 +12,7 @@ interface State { error: Error | null }
 
 export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
   state: State = { error: null };
+  private reloadButton = createRef<HTMLButtonElement>();
 
   static getDerivedStateFromError(error: Error): State {
     return { error };
@@ -19,6 +20,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error("Captiva crashed while rendering", error, info.componentStack);
+    this.reloadButton.current?.focus();
   }
 
   render() {
@@ -35,7 +37,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
             </p>
           </AlertDescription>
         </Alert>
-        <Button className="mt-4" onClick={() => location.reload()}>{t("Reload Captiva")}</Button>
+        <Button ref={this.reloadButton} className="mt-4" onClick={() => location.reload()}>{t("Reload Captiva")}</Button>
       </div>
     );
   }

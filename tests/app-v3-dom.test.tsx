@@ -6,8 +6,12 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { DEFAULT_RENDER } from "../src/settings";
+import { memoryFileHandle } from "./memory-file-handle";
 import { cssFill } from "../src/layout";
 import type { TextLayer } from "../src/model/layers";
+import { unpackLabel } from "../src/model/files";
+import { resolveLayers } from "../src/model/resolveLayers";
+import { lolevMaster } from "./fixtures/lolevMaster";
 
 // Written against the Lolev layers and its "lolev" id (barcode, QR, Collab),
 // so the shipped master is swapped for the Lolev fixture here.
@@ -155,12 +159,24 @@ it("Add layer is a label edit that the label save keeps", async () => {
     const text = Array.from(document.querySelectorAll('[role="menuitem"]'))
       .find((el) => el.textContent?.trim() === "Text") as HTMLElement;
     await act(async () => { text.click(); await Promise.resolve(); });
+    const id = perf.preview!.selected[0];
+    const added = perf.preview!.layers.find(layer => layer.id === id) as TextLayer;
+    expect(added.kind).toBe("text");
+    await act(async () => { perf.preview!.onEditText(id, [{ ...added.lines[0], text: "Dry hopped" }], true); });
     expect(onMeta.mock.lastCall?.[0]).toMatchObject({ dirty: true, masterUnsaved: false });
-    let saved = false;
-    await act(async () => { saved = await saveSlot.current!(); });
-    expect(saved).toBe(true);
+    const write = vi.fn();
+    vi.stubGlobal("showSaveFilePicker", async () => memoryFileHandle("new-layer.label", { write }));
+    await act(async () => { expect(await saveSlot.current!()).toBe(true); });
     expect(onMeta.mock.lastCall?.[0]).toMatchObject({ dirty: false, masterUnsaved: false });
+    // Reopen against a fresh master, not the edited tab's copy.
+    const { label } = unpackLabel(write.mock.calls[0][0]);
+    const reopened = resolveLayers(lolevMaster(), label!.enabledVariants, label!.values, label!.overrides);
+    expect(reopened.warnings).toEqual([]);
+    expect(reopened.layers.find(layer => layer.id === id)).toMatchObject({
+      kind: "text", lines: [{ text: "Dry hopped" }],
+    });
   } finally {
+    vi.unstubAllGlobals();
     await unmount();
   }
 });
@@ -687,6 +703,9 @@ it("Add layer from the portaled menu leaves the new layer selected", async () =>
     expect(container.contains(image)).toBe(false); // it really is portaled
     await act(async () => { image.click(); await Promise.resolve(); });
     expect(perf.preview!.selected).toHaveLength(1);
+    const selected = perf.preview!.selected[0];
+    expect(layerOf(perf.preview!, selected)).toMatchObject({ kind: "image" });
+    expect(container.querySelector(`[data-layer-id="${selected}"] [aria-pressed="true"]`)).not.toBeNull();
   } finally { await unmount(); }
 }, 60_000);
 

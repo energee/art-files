@@ -259,8 +259,9 @@ describe("mask PDF rasters", () => {
     // Only the PNG's alpha footprint (one ink sample, repeated) and its soft mask remain.
     const colour = images.filter((image) => image.dict.get(PDFName.of("ColorSpace")) !== PDFName.of("DeviceGray"));
     expect(colour).toHaveLength(1);
-    expect(new Set(decodePDFRawStream(colour[0]).decode()).size).toBeLessThanOrEqual(4);
-    expect(softMask(doc, colour[0])).toBeDefined();
+    const ink = cmyk ? [255, 70, 0, 40] : [0, 156, 215];
+    expect([...decodePDFRawStream(colour[0]).decode()]).toEqual(Array.from({ length: 6 }, () => ink).flat());
+    expect([...decodePDFRawStream(softMask(doc, colour[0])).decode()]).toEqual([255, 255, 127, 0, 255, 255]);
   });
 });
 

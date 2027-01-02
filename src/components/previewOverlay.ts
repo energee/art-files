@@ -50,6 +50,13 @@ export const snapColor = (mark: SnapMark) => (mark.guide ? "bg-info" : "bg-prima
  *  edge, is the only thing that offered it. */
 export interface SnapMark { at: number; from: number; to: number; guide: boolean }
 
+/** Pointer snapping is measured in screen pixels, then mapped to page space.
+ * Controls can bypass snapping without changing the document's guide bindings. */
+export interface GestureSnap {
+  snap?: boolean;
+  tolerance?: { x: number; y: number };
+}
+
 export interface SnapLines {
   x: SnapMark | null; y: SnapMark | null;
   /** The distance the drag ACTUALLY travelled after snapping, in label

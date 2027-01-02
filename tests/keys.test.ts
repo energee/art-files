@@ -23,7 +23,7 @@ it("a text field or contenteditable is text, even inside a popup or the inspecto
 });
 
 it("anything inside a dialog, menu or list is the popup's", () => {
-  for (const role of ["dialog", "alertdialog", "listbox", "menu", "combobox"]) {
+  for (const role of ["dialog", "alertdialog", "listbox", "menu", "menubar", "combobox"]) {
     expect(keyOwner(at(`<div role="${role}"><button data-t></button></div>`))).toBe("popup");
   }
   expect(keyOwner(at('<div role="dialog"><div role="radiogroup"><button data-t></button></div></div>'))).toBe("popup");

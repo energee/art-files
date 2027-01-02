@@ -19,6 +19,9 @@ import {
   ART, fitSheetWidth, LABEL_HEIGHT_RATIO, LABEL_WRAP_RATIO, PAGE, PREVIEW_OVERSAMPLE, TRIM_UV,
 } from "@/layout";
 
+// Supersample fine type on 1x screens, but cap the cost on very dense ones.
+const displayRatio = () => Math.min(Math.max(window.devicePixelRatio, 2), 3);
+
 /** What the scene shows: one can, the 2x2 four-pack, or the flat label. */
 export type CanSceneMode = "can" | "pack" | "flat";
 
@@ -249,13 +252,34 @@ export class CanScene {
   onZoomChange?: (zoom: number, pan: { x: number; y: number }) => void;
   private textures: LabelTextures | null = null;
   private foil: FoilMask | null = null;
+  private contextLost = false;
+  private maskPending = false;
+  private compileGeneration = 0;
+  private loseContext = (event: Event) => {
+    event.preventDefault();
+    this.contextLost = true;
+    this.maskPending = true;
+    // A compileAsync poll belongs to its old GL programs. It may never finish
+    // after a GPU reset, and must not gate or complete the restored renderer.
+    this.compileGeneration++;
+    this.programs = "cold";
+    if (this.raf != null) cancelAnimationFrame(this.raf);
+    this.raf = null;
+    // Three replaces its GL caches on restore. Detach their disposal listeners
+    // now, or they will delete the old handles against the new context.
+    this.releaseGpuResources();
+  };
   private restoreMask = () => {
-    // Three restores canvas-backed textures, but render targets lose their pixels.
-    if (this.labelMaterial && this.textures?.mask) this.replaceMaskMap(this.labelMaterial, this.textures);
+    this.contextLost = false;
+    // Three restores canvas-backed textures, but render targets lose their
+    // pixels. A parked scene waits until entry before doing any GPU work.
     this.requestRender();
   };
   private disposed = false;
   private paused = false;
+  private width: number;
+  private height: number;
+  private pixelRatio = displayRatio();
 
   /** Updated from drawn world matrices, independently of artwork callbacks. */
   readonly projection: SceneProjection;
@@ -275,23 +299,19 @@ export class CanScene {
     this.container = container;
     this.mode = mode;
 
-    const w = container.clientWidth || 1;
-    const h = container.clientHeight || 1;
+    const w = this.width = container.clientWidth || 1;
+    const h = this.height = container.clientHeight || 1;
     this.camera = new THREE.PerspectiveCamera(35, w / h, 0.001, 100);
     this.projection = new SceneProjection(this.camera);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    // Ratio before size: setPixelRatio re-applies the last setSize, so the
-    // other order allocates the framebuffer twice. The floor of 2 supersamples
-    // 1x displays (a laptop on an external monitor) where the label's fine type
-    // otherwise aliases; the ceiling of 3 keeps a 4x report from allocating a
-    // framebuffer well past the point the extra samples show. resize() only
-    // calls setSize — three.js keeps the ratio across it.
-    this.renderer.setPixelRatio(Math.min(Math.max(window.devicePixelRatio, 2), 3));
+    // Ratio before size: setPixelRatio re-applies the previous size.
+    this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(w, h);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.55;
     container.appendChild(this.renderer.domElement);
+    this.renderer.domElement.addEventListener("webglcontextlost", this.loseContext);
     this.renderer.domElement.addEventListener("webglcontextrestored", this.restoreMask);
     this.maxAnisotropy = this.renderer.capabilities.getMaxAnisotropy();
 
@@ -458,32 +478,16 @@ export class CanScene {
     t.generateMipmaps = true;
   }
 
-  private disposeMaterialMaps(material: THREE.MeshStandardMaterial) {
-    material.map?.dispose();
-    this.foil?.dispose(); // owns the render target sampled by both maps
-    this.foil = null;
-  }
-
-  private disposeLabelMesh() {
-    if (!this.labelMesh) return;
-    this.single.remove(this.labelMesh);
-    this.labelMesh.geometry.dispose();
-    this.labelMesh = null;
-  }
-
-  private disposeFlatMesh() {
-    if (!this.flat) return;
-    const { front, back } = this.flat;
-    this.sheet.remove(front, back);
-    // Both sides share this geometry. The cylinder owns the front material.
-    front.geometry.dispose();
-    back.material.dispose();
-    this.flat = null;
-  }
-
   /** Solid matte needs neither a mask upload nor a classification pass.
    *  Change shader variants only when the presence of a map changes. */
   private replaceMaskMap(material: THREE.MeshStandardMaterial, tex: LabelTextures) {
+    // Classification is a draw too: using its programs while compileAsync is
+    // pending would synchronously wait on the GPU and undo the startup yield.
+    // Keep only the latest textures; requestRender applies them after readiness.
+    if (this.contextLost || this.programs === "compiling") {
+      this.maskPending = true;
+      return;
+    }
     const hadMap = !!material.metalnessMap;
     if (tex.mask) {
       const mask = tex.mask.canvas;
@@ -603,7 +607,7 @@ export class CanScene {
     }
     // Run the mask first. A synchronous canvas upload ahead of classification
     // can stall WebKit while it waits for the lit artwork program.
-    if (tex.mask !== this.textures?.mask) this.replaceMaskMap(material, tex);
+    if (tex.mask?.canvas !== this.textures?.mask?.canvas) this.replaceMaskMap(material, tex);
     if (this.programs === "compiling") this.renderer.initTexture(material.map!);
     this.textures = tex;
     this.requestRender();
@@ -648,7 +652,7 @@ export class CanScene {
     // which lays the 4-pack out against whatever azimuth the camera ends up
     // framed at.
     this.frameCamera();
-    this.applyMode(); // rebuild the pack against the new meshes
+    this.applyMode();
   }
 
   /** The Rendered view's surface: the label's own height, cut to the TRIM's
@@ -696,18 +700,17 @@ export class CanScene {
     this.applyMode();
   }
 
-  /** Show the meshes this mode uses, and rebuild the 4-pack. Its clones share
-   *  the label's material, so a new set of maps reaches them with no rebuild.
+  /** Keep at most one pack per scene. Its clones share the live cylinder,
+   *  body geometry and material; mode changes only switch visibility.
    *  Framing is frameCamera's job, not this one's. */
   private applyMode() {
     const mode = this.mode;
-    // Tear down the previous pack; clones share geometry/materials with the
-    // sources (Object3D.clone copies by reference), so removal is enough.
-    if (this.packGroup) { this.scene.remove(this.packGroup); this.packGroup = null; }
-
     this.sheet.visible = mode === "flat";
     this.single.visible = mode === "can" && !!this.labelMesh;
-    if (mode === "pack" && this.canModel && !this.loadingCan && this.labelMesh) this.buildPackGroup();
+    if (mode === "pack" && !this.packGroup && this.canModel && !this.loadingCan && this.labelMesh) {
+      this.buildPackGroup();
+    }
+    if (this.packGroup) this.packGroup.visible = mode === "pack";
     this.requestRender();
   }
 
@@ -968,6 +971,15 @@ export class CanScene {
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
     if (!w || !h) return;
+    const ratio = displayRatio();
+    if (ratio !== this.pixelRatio) {
+      this.pixelRatio = ratio;
+      this.renderer.setPixelRatio(ratio);
+      this.requestRender();
+    }
+    if (w === this.width && h === this.height) return;
+    this.width = w;
+    this.height = h;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -1020,10 +1032,11 @@ export class CanScene {
    *  dimensions are known before the fetch finishes; only the real texture
    *  may be uploaded or drawn. The pack shares the single can's programs. */
   private async prepareView() {
+    const generation = this.compileGeneration;
     this.programs = "compiling";
     const environment = this.scene.environment;
     try {
-      this.foil?.precompile();
+      const maskReady = this.foil?.precompile(this.edgeSoftnessRatio > 0);
       if (!environment && this.loadingStudio) {
         const layout = new THREE.CubeTexture();
         layout.isPMREMTexture = true;
@@ -1044,24 +1057,32 @@ export class CanScene {
       try {
         if (environment) this.renderer.initTexture(environment);
       } finally {
-        await ready;
+        await Promise.all([ready, maskReady]);
       }
     } catch (error) {
-      console.warn("Could not precompile the preview:", error);
+      if (!this.disposed && generation === this.compileGeneration) {
+        console.warn("Could not precompile the preview:", error);
+      }
     } finally {
-      this.programs = "ready";
-      this.requestRender();
+      if (!this.disposed && generation === this.compileGeneration) {
+        this.programs = "ready";
+        this.requestRender();
+      }
     }
   }
 
   /** Coalesce renders to one per animation frame (on-demand rendering). */
   private requestRender() {
-    if (this.disposed || this.paused || this.programs === "compiling") return;
+    if (this.disposed || this.paused || this.contextLost || this.programs === "compiling") return;
     if (this.programs === "cold" && this.flat && this.renderer.extensions.has("KHR_parallel_shader_compile")) {
       if (this.raf != null) cancelAnimationFrame(this.raf);
       this.raf = null;
       void this.prepareView();
       return;
+    }
+    if (this.maskPending && this.labelMaterial && this.textures) {
+      this.maskPending = false;
+      this.replaceMaskMap(this.labelMaterial, this.textures);
     }
     if (this.raf != null) return;
     this.raf = requestAnimationFrame(() => {
@@ -1112,15 +1133,16 @@ export class CanScene {
     this.projection.update(faces, bodies, this.renderer.domElement.getBoundingClientRect(), this.trim.value.z);
   }
 
-  dispose() {
-    this.disposed = true;
-    if (this.raf != null) cancelAnimationFrame(this.raf);
-    if (this.labelMaterial) {
-      this.disposeMaterialMaps(this.labelMaterial);
-      this.labelMaterial.dispose();
-    }
-    this.disposeLabelMesh();
-    this.disposeFlatMesh();
+  /** Three's dispose events free GPU allocations, not the CPU geometry,
+   * canvases or scene graph needed to redraw after a context reset. */
+  private releaseGpuResources() {
+    this.labelMaterial?.map?.dispose();
+    this.foil?.dispose(); // owns the render target sampled by both maps
+    this.labelMaterial?.dispose();
+    this.labelMesh?.geometry.dispose();
+    // The sheet shares geometry on both sides and the cylinder's front material.
+    this.flat?.front.geometry.dispose();
+    this.flat?.back.material.dispose();
     if (this.shadowMesh) {
       this.shadowMesh.geometry.dispose();
       const m = this.shadowMesh.material as THREE.MeshBasicMaterial;
@@ -1131,10 +1153,19 @@ export class CanScene {
     this.canModel?.geometry.dispose();
     this.canModel?.material.dispose();
     this.scene.environment?.dispose();
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.compileGeneration++;
+    if (this.raf != null) cancelAnimationFrame(this.raf);
+    if (!this.contextLost) this.releaseGpuResources();
     this.container.removeEventListener("keydown", this.settleControls);
     this.controls.dispose();
     // Detach the canvas so a scene recreated against the same container
     // (React StrictMode double-invoke, HMR) doesn't stack behind this one.
+    this.renderer.domElement.removeEventListener("webglcontextlost", this.loseContext);
     this.renderer.domElement.removeEventListener("webglcontextrestored", this.restoreMask);
     this.renderer.domElement.remove();
     this.renderer.dispose();

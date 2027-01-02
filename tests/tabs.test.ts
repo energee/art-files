@@ -61,8 +61,11 @@ describe("tab transitions", () => {
     s = addTab(s);
     expect(s.tabs).toHaveLength(2);
     expect(s.active).not.toBe(first);
-    const reused = closeTab(addTab(s), s.tabs[1].id);
-    expect(new Set(reused.tabs.map((t) => t.id)).size).toBe(reused.tabs.length);
+    const closedId = s.active;
+    s = closeTab(s, closedId);
+    s = addTab(s);
+    expect(s.active).toBeGreaterThan(closedId);
+    expect(s.tabs.map((t) => t.id)).not.toContain(closedId);
   });
 
   test("activateTab ignores unknown ids", () => {
@@ -91,9 +94,12 @@ describe("tab transitions", () => {
   });
 
   test("updateTabMeta patches one tab", () => {
-    const s0 = initialTabs();
-    const s = updateTabMeta(s0, s0.tabs[0].id, { dirty: false });
-    expect(s.tabs[0].dirty).toBe(false);
+    const s0 = addTab(initialTabs());
+    const s = updateTabMeta(s0, s0.tabs[0].id, { title: "Saved beer", dirty: false });
+    expect(s.tabs[0]).toMatchObject({ title: "Saved beer", dirty: false });
+    expect(s.tabs[1]).toEqual(s0.tabs[1]);
+    expect(s0.tabs[0]).toMatchObject({ title: "Untitled", dirty: true });
+    expect(s.active).toBe(s0.active);
   });
 
   test("updateTabMeta bails on a no-op patch", () => {

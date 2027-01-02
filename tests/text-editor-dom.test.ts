@@ -482,6 +482,35 @@ describe("TextEditor with a vocabulary", () => {
     expect(onChange).toHaveBeenLastCalledWith([{ ...base, text: "Hazy India Pale Ale" }]);
   });
 
+  it("recovers keyboard selection when the open vocabulary shrinks", () => {
+    const { onChange } = renderEditor({ lines: [], choices: STYLES });
+    const box = openList();
+    key(box, "ArrowUp");
+    expect(options()[1].getAttribute("aria-selected")).toBe("true");
+    renderEditor({ lines: [], choices: [STYLES[0]], onChange });
+    expect(box.hasAttribute("aria-activedescendant")).toBe(false);
+    key(box, "ArrowDown");
+    expect(document.getElementById(box.getAttribute("aria-activedescendant")!)?.textContent).toBe("Ultra Hopped Ale");
+    key(box, "Enter");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith([{ ...base, text: "Ultra Hopped Ale" }]);
+  });
+
+  it.each([
+    { altKey: true }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true },
+    { isComposing: true }, { keyCode: 229 },
+  ])("keeps modified and composing arrows out of the vocabulary (%j)", (init) => {
+    const { onChange } = renderEditor({ lines: [], choices: STYLES });
+    const box = openList();
+    const event = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true, ...init });
+    act(() => { box.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(false);
+    expect(box.hasAttribute("aria-activedescendant")).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+    key(box, "ArrowDown");
+    key(box, "Enter");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith([{ ...base, text: "Ultra Hopped Ale" }]);
+  });
+
   it("starts ArrowUp at the last choice and wraps back to the first", () => {
     const { onChange } = renderEditor({ lines: [], choices: STYLES });
     const box = openList();

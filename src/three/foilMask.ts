@@ -119,10 +119,22 @@ export class FoilMask {
     this.mesh.frustumCulled = false;
   }
 
-  /** Submit the first offscreen pass before the heavier lighting programs.
-   *  Only its uniforms depend on the mask pixels. */
-  precompile() {
-    this.renderer.compile(this.mesh, this.camera);
+  /** Submit the offscreen programs alongside lighting, before painting the
+   *  plates. Blur uses one program for both axes; compile it only if needed. */
+  async precompile(soften: boolean): Promise<void> {
+    const previous = this.mesh.material;
+    const ready: Promise<THREE.Object3D>[] = [];
+    try {
+      this.mesh.material = this.classify;
+      ready.push(this.renderer.compileAsync(this.mesh, this.camera));
+      if (soften && this.supportsBlur) {
+        this.mesh.material = this.blur;
+        ready.push(this.renderer.compileAsync(this.mesh, this.camera));
+      }
+    } finally {
+      this.mesh.material = previous;
+    }
+    await Promise.all(ready);
   }
 
   /** Link the foil variant before the first classification pass fills it. */

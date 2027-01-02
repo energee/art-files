@@ -1,11 +1,8 @@
 // missing-master-dom.test.tsx — a .label whose master can't be found asks
 // what to open it on instead of failing: "Use current" opens the label on the
 // tab's master (values kept), Cancel leaves the tab as it was and does not
-// re-ask on the quiet retries, and a failed Locate says why instead of
-// re-asking. Only a Cancel is reported to the shell as cancelled (#553),
-// which closes a tab made just for the open; a failed Locate keeps its
-// error on screen (an error toast), and so does a browser with no picker to
-// Locate with. A located v1 master is refused, naming the release that
+// re-ask on the quiet retries. A failed or unavailable Locate explains
+// why in a toast. A located v1 master is refused, naming the release that
 // updates it, and an oversized file is refused before it is read.
 // @vitest-environment happy-dom
 import { act, createElement, type ComponentProps } from "react";
@@ -65,12 +62,24 @@ async function openOrphan(pick: string) {
     expect(document.querySelector('[data-slot="dialog-content"][data-bar]')).not.toBeNull(); // a locking bar
     await act(async () => { button(pick)!.click(); });
     for (let i = 0; i < 400 && !onOpenSettled.mock.calls.length; i++) await tick();
+    expect(onOpenSettled).toHaveBeenCalledWith(1);
     await settle(); // the open has settled; a toast lands a tick after its message is sent
     const title = onMeta.mock.calls.at(-1)?.[0]?.title;
     const reasked = !!button(pick);
     const toasts = toastTitles();
-    const cancelled = onOpenSettled.mock.calls.at(-1)?.[1];
-    return { title, reasked, toasts, cancelled };
+    let name: string | undefined;
+    if (pick === "Use “") {
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-layer-id="name"] [data-slot="sidebar-menu-button"]')!.click();
+      });
+      await act(async () => {
+        const field = document.getElementById("name-content")!;
+        if (field instanceof HTMLButtonElement) field.click();
+      });
+      const field = document.getElementById("name-content")!;
+      name = field instanceof HTMLInputElement ? field.value : field.textContent ?? undefined;
+    }
+    return { title, name, reasked, toasts };
   } finally {
     await act(async () => { root.unmount(); });
     await unmountToaster();
@@ -80,8 +89,8 @@ async function openOrphan(pick: string) {
 it("Use current opens the label on this tab's master", async () => {
   const r = await openOrphan("Use “");
   expect(r.title).toBe("o");
+  expect(r.name).toBe("Orphan");
   expect(r.reasked).toBe(false);
-  expect(r.cancelled).toBe(false);
   expect(r.toasts).toEqual([]);
 }, 30_000);
 
@@ -89,7 +98,6 @@ it("Cancel leaves the tab alone and does not ask again", async () => {
   const r = await openOrphan("Cancel");
   expect(r.title).toBe("Untitled");
   expect(r.reasked).toBe(false);
-  expect(r.cancelled).toBe(true);
   expect(r.toasts).toEqual([]);
 }, 30_000);
 
@@ -101,7 +109,6 @@ it("Locate shows why it failed instead of quietly asking again", async () => {
     expect(r.title).toBe("Untitled");
     expect(r.reasked).toBe(false);
     expect(r.toasts).toEqual(["Could not open master: disk went away"]);
-    expect(r.cancelled).toBe(false);
   } finally {
     delete (window as unknown as { showOpenFilePicker?: unknown }).showOpenFilePicker;
   }
@@ -131,7 +138,6 @@ it("Locate without a file picker says so instead of quietly asking again", async
   expect(r.title).toBe("Untitled");
   expect(r.reasked).toBe(false);
   expect(r.toasts).toEqual(["Could not open master: this browser has no file picker. Use File → Open Master… first."]);
-  expect(r.cancelled).toBe(false);
 }, 30_000);
 
 // The located master is parsed like any Open Master: a v1 file is refused,
@@ -143,8 +149,7 @@ it("a located v1 master is refused with the release that updates it", async () =
   try {
     const r = await openOrphan("Locate");
     expect(r.title).toBe("Untitled");
-    expect(r.toasts).toEqual(["Could not open master: This master is from Label Lab 0.1.36 or earlier. Open it in Label Lab 0.1.116 and save it to update it."]);
-    expect(r.cancelled).toBe(false);
+    expect(r.toasts).toEqual(["Could not open located.master: This master is from Label Lab 0.1.36 or earlier. Open it in Label Lab 0.1.116 and save it to update it."]);
   } finally {
     delete (window as unknown as { showOpenFilePicker?: unknown }).showOpenFilePicker;
   }

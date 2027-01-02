@@ -18,7 +18,7 @@ const DIALOG = '[data-slot="dialog-content"]:not([data-bar="plain"])';
  *  shortcuts still reach the app unless a MODAL dialog is open (dialogOpen):
  *  the non-modal ones edit the very layer on the canvas. */
 const POPUP = [
-  '[role="dialog"]', '[role="alertdialog"]', '[role="listbox"]', '[role="menu"]',
+  '[role="dialog"]', '[role="alertdialog"]', '[role="listbox"]', '[role="menu"]', '[role="menubar"]',
   '[role="combobox"]',
 ].join(",");
 

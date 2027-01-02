@@ -19,6 +19,7 @@ import type { Master } from "@/model/layers";
 import { starterMaster } from "@/model/starterLayers";
 import { isRecord, unpackMaster, type MasterAssets } from "@/model/files";
 import { readNativeFile } from "@/files";
+import { fileVersion, type FileVersion } from "@/fileVersions";
 import { cacheMaster, cachedMaster, dropCachedMaster } from "@/masterCache";
 import { readJson } from "@/settings";
 import { errMsg } from "@/lib/utils";
@@ -174,7 +175,7 @@ function lastMasterId(): string {
  *  see model/files.ts). `path` is the native file it was read
  *  from, when it was read from one: the tab binds Save Master and the saved
  *  label's masterHint to that file, not to the index row for the id (#405). */
-export type ResolvedMaster = { master: Master; assets: MasterAssets; path?: string };
+export type ResolvedMaster = { master: Master; assets: MasterAssets; path?: string; version?: FileVersion };
 
 /** Read and parse the .master at `path`, without touching the library.
  *  `onGone` runs when the OS says the file (or a folder on its path) does
@@ -184,7 +185,8 @@ async function readMasterFile(path: string, onGone?: () => void): Promise<{ reso
   if (!isTauri()) return null; // browser: no filesystem paths to read
   try {
     const bytes = await readNativeFile(path); // ZIP or legacy JSON
-    return { resolved: { ...unpackMaster(bytes), path }, bytes };
+    const version = await fileVersion(bytes, null);
+    return { resolved: { ...unpackMaster(bytes), path, version }, bytes };
   } catch (err) {
     if (/\(os error [23]\)/.test(errMsg(err))) onGone?.();
     return null; // moved/deleted/corrupt — the caller falls through
@@ -382,6 +384,35 @@ async function resolveMaster(
   // letting the shipped id short-circuit a registered .master on disk.
   if (id === SHIPPED_MASTER_ID) return { master: starterMaster(), assets: {} };
   return null;
+}
+
+/** A read-only library preview. Unlike the open/label resolver, this never
+ *  repairs, registers or removes entries, and never prompts for a missing file.
+ *  Cache previews deliberately carry no path: their bytes are not proof that
+ *  the file at a remembered location still contains this master. */
+export interface LibraryMasterInspection {
+  resolved: ResolvedMaster | null;
+  source: "file" | "cache" | "built-in" | "missing";
+}
+
+export async function inspectLibraryMaster(id: string): Promise<LibraryMasterInspection> {
+  const path = masterIndex()[id]?.path;
+  if (path) {
+    const file = await readMasterFile(path);
+    if (file) {
+      if (file.resolved.master.id === id) return { resolved: file.resolved, source: "file" };
+      return { resolved: null, source: "missing" };
+    }
+  }
+  const bytes = await cachedMaster(id);
+  if (bytes) {
+    try {
+      const resolved = unpackMaster(bytes);
+      if (resolved.master.id === id) return { resolved, source: "cache" };
+    } catch { /* unavailable preview, not a reason to discard the library row */ }
+  }
+  if (id === SHIPPED_MASTER_ID) return { resolved: { master: starterMaster(), assets: {} }, source: "built-in" };
+  return { resolved: null, source: "missing" };
 }
 
 export function resolveMasterById(id: string, hint?: string, labelPath?: string): Promise<ResolvedMaster | null> {

@@ -10,7 +10,10 @@
 import { Storage as HappyDomStorage } from "happy-dom";
 import { afterEach, expect, it } from "vitest";
 
-afterEach(() => localStorage.clear());
+afterEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
 
 // instanceof, not `=== window.localStorage`: here `window` is globalThis, so an
 // identity check would pass even if Node's native Storage had won.
@@ -18,5 +21,7 @@ it("localStorage and sessionStorage are happy-dom's working Storage", () => {
   expect(localStorage).toBeInstanceOf(HappyDomStorage);
   expect(sessionStorage).toBeInstanceOf(HappyDomStorage);
   localStorage.setItem("labellab.probe", "1");
+  sessionStorage.setItem("labellab.probe", "2");
   expect(localStorage.getItem("labellab.probe")).toBe("1");
+  expect(sessionStorage.getItem("labellab.probe")).toBe("2");
 });

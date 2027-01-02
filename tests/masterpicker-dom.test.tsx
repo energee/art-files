@@ -1,8 +1,6 @@
 // masterpicker-dom.test.tsx — DOM behavior of MasterPicker
 // (src/components/MasterPicker.tsx): the Design sidebar's "Master: Lolev ▾"
-// selector. Choosing another library master switches at once through
-// onMaster — no confirm card: the rebind is one undoable step and App's
-// toast names what it set aside.
+// selector. The editor handles review and Undo for the resolved master.
 // Scoped to a DOM environment per-file, matching tests/fieldlist-dom.test.ts's
 // setup — no @testing-library/react in this repo, so this drives real DOM
 // nodes through react-dom/client + act, the same as that suite.
@@ -37,7 +35,9 @@ function renderPicker(props: Partial<Parameters<typeof MasterPicker>[0]> = {}) {
     library: { lolev: { name: "Lolev" }, other: { name: "Other Brewery" } },
     resolve: vi.fn().mockResolvedValue({ master: otherMaster, assets: {} }),
     onMaster: vi.fn(), onNewVariant: vi.fn().mockReturnValue("variant-2"),
-    onRenameVersion: vi.fn(), onRemoveVersion: vi.fn(), onSaveMaster: vi.fn(), saveLabel: "Save Master…", onForget: vi.fn().mockResolvedValue(vi.fn()),
+    onRenameVersion: vi.fn(), onRemoveVersion: vi.fn(), onSaveMaster: vi.fn(), saveLabel: "Save Master…",
+    onOpenMaster: vi.fn(), onLibrary: vi.fn(), onSaveMasterAs: vi.fn(), canSave: true, canSaveAs: true,
+    onEditMaster: vi.fn(), canEdit: true,
     templateMoved: true, version: null, onVersion: vi.fn(),
     ...props,
   };
@@ -47,13 +47,19 @@ function renderPicker(props: Partial<Parameters<typeof MasterPicker>[0]> = {}) {
 
 const trigger = () => container.querySelector("#master-picker") as HTMLButtonElement;
 const openMenu = () => act(() => { trigger().click(); });
+const actions = () => container.querySelector<HTMLButtonElement>('button[aria-label="Master actions"]')!;
+const openActions = () => act(() => {
+  const button = actions();
+  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"])
+    button.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 }));
+  button.click();
+});
 /** The menu item (or any button) whose visible text STARTS with `text` — the
  *  library rows may append an ellipsis while resolving. */
 const itemStarting = (text: string) =>
-  Array.from(document.querySelectorAll<HTMLElement>("button, [role=option]"))
+  Array.from(document.querySelectorAll<HTMLElement>("button, [role=option], [role=menuitem]"))
     .find((b) => (b.getAttribute("aria-label") ?? b.textContent)?.trim().startsWith(text)) as HTMLButtonElement | undefined;
-/** The menu foot's Delete Variant, the one way to delete the version. */
-const deleteVariant = () => { openMenu(); act(() => { itemStarting("Delete Variant")!.click(); }); };
+const deleteVariant = () => { openActions(); act(() => { itemStarting("Delete Variant")!.click(); }); };
 
 describe("MasterPicker", () => {
   it("names the current master on the trigger", () => {
@@ -61,9 +67,7 @@ describe("MasterPicker", () => {
     expect(trigger().textContent).toContain("Lolev");
   });
 
-  // A switch commits at once, even one that sets filled values aside: it is
-  // one undoable step, and App's toast names what moved and offers Undo.
-  it("switches at once to a master that sets values aside, with no card", async () => {
+  it("passes the resolved master and its assets to the editor for review", async () => {
     const onMaster = vi.fn();
     const resolve = vi.fn().mockResolvedValue({ master: otherMaster, assets: {} });
     renderPicker({ onMaster, resolve });
@@ -74,9 +78,7 @@ describe("MasterPicker", () => {
       await Promise.resolve();
     });
     expect(resolve).toHaveBeenCalledWith("other");
-    expect(onMaster).toHaveBeenCalledWith(otherMaster, {});
-    expect(container.querySelector("#master-picker-preview")).toBeNull();
-    expect(container.textContent).not.toContain("Continue");
+    expect(onMaster).toHaveBeenCalledWith({ master: otherMaster, assets: {} });
   });
 
   // The Select stays disabled until the switch lands: a second pick in that
@@ -93,8 +95,20 @@ describe("MasterPicker", () => {
     });
     expect(onMaster).toHaveBeenCalledTimes(1);
     expect(trigger().disabled).toBe(true);
+    expect(actions().disabled).toBe(true);
     await act(async () => { finish(); await Promise.resolve(); });
     expect(trigger().disabled).toBe(false);
+  });
+
+  it("keeps the active master and allows another pick after a library read rejects", async () => {
+    const { onMaster } = renderPicker({ resolve: vi.fn().mockRejectedValue(new Error("Read denied")) });
+    openMenu();
+    await act(async () => { itemStarting("Other Brewery")!.click(); });
+    expect(container.querySelector('[role="status"]')?.textContent).toContain("Read denied");
+    expect(trigger().textContent).toContain("Lolev");
+    expect(trigger().disabled).toBe(false);
+    expect(actions().disabled).toBe(false);
+    expect(onMaster).not.toHaveBeenCalled();
   });
 
   it("says why when the switch fails", async () => {
@@ -145,12 +159,12 @@ describe("MasterPicker", () => {
     expect(resolve).not.toHaveBeenCalled();
   });
 
-  it("creates a variant from the foot of the menu, without picking a master", () => {
+  it("creates a variant without picking another master", () => {
     const onNewVariant = vi.fn();
     const onMaster = vi.fn();
     const resolve = vi.fn();
     renderPicker({ onNewVariant, onMaster, resolve });
-    openMenu();
+    openActions();
     act(() => { itemStarting("New Variant")!.click(); });
     expect(onNewVariant).toHaveBeenCalled();
     expect(resolve).not.toHaveBeenCalled();
@@ -160,7 +174,7 @@ describe("MasterPicker", () => {
   it("opens a name field on the new variant and commits the rename", () => {
     const onRenameVersion = vi.fn();
     renderPicker({ onRenameVersion });
-    openMenu();
+    openActions();
     act(() => { itemStarting("New Variant")!.click(); });
     const input = container.querySelector('input[aria-label="Variant name"]') as HTMLInputElement;
     expect(input).toBeTruthy();
@@ -169,7 +183,7 @@ describe("MasterPicker", () => {
     expect(onRenameVersion).toHaveBeenCalledWith("variant-2", "Collab");
   });
 
-  it("deletes the variant being edited from the menu's foot", () => {
+  it("deletes only the variant being edited", () => {
     const onRemoveVersion = vi.fn();
     const onMaster = vi.fn();
     renderPicker({ version: "collab", onRemoveVersion, onMaster });
@@ -180,10 +194,10 @@ describe("MasterPicker", () => {
     expect(container.querySelector("#variant-remove")).toBeNull();
   });
 
-  it("renames the variant being edited from the menu's foot", () => {
+  it("renames the variant being edited", () => {
     const onRenameVersion = vi.fn();
     renderPicker({ version: "collab", onRenameVersion });
-    openMenu();
+    openActions();
     act(() => { itemStarting("Rename Variant")!.click(); });
     const input = container.querySelector('input[aria-label="Variant name"]') as HTMLInputElement;
     expect(input.value).toBe("Collab");
@@ -198,7 +212,7 @@ describe("MasterPicker", () => {
   it("closes Rename Variant… with the name unchanged without renaming", () => {
     const onRenameVersion = vi.fn();
     renderPicker({ version: "collab", onRenameVersion });
-    openMenu();
+    openActions();
     act(() => { itemStarting("Rename Variant")!.click(); });
     const input = container.querySelector('input[aria-label="Variant name"]') as HTMLInputElement;
     act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
@@ -206,9 +220,21 @@ describe("MasterPicker", () => {
     expect(container.querySelector('input[aria-label="Variant name"]')).toBeNull();
   });
 
+  it("returns to the picker without renaming when Escape cancels a draft", () => {
+    const { onRenameVersion } = renderPicker({ version: "collab" });
+    openActions();
+    act(() => { itemStarting("Rename Variant")!.click(); });
+    const input = container.querySelector<HTMLInputElement>('[aria-label="Variant name"]')!;
+    input.value = "Wrong version";
+    act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(onRenameVersion).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(trigger());
+    expect(trigger().textContent).toContain("Collab");
+  });
+
   it("offers Rename and Delete Variant only while a variant is the version", () => {
     renderPicker({ version: null });
-    openMenu();
+    openActions();
     expect(itemStarting("Rename Variant")).toBeUndefined();
     expect(itemStarting("Delete Variant")).toBeUndefined();
   });
@@ -259,164 +285,23 @@ describe("MasterPicker", () => {
     expect(container.querySelector("#variant-save")).toBeNull();
   });
 
-  it("gives the library remove button a 44px target on touch", () => {
-    renderPicker({ library: { lolev: { name: "Lolev" }, other: { name: "Other Brewery", inLibrary: true } } });
+  it("keeps destructive and file actions out of version navigation", () => {
+    renderPicker({ version: "collab" });
     openMenu();
-    const x = document.querySelector('[aria-label="Remove Other Brewery from the library"]')!;
-    expect(x.className).toContain("touch:size-tap");
+    const options = [...document.querySelectorAll('[role=option]')].map((option) => option.textContent);
+    expect(options).toContain("Other Brewery");
+    expect(options).not.toContain("Delete Variant");
+    expect(options).not.toContain("Open Master…");
+    expect(document.querySelector('[role="option"] button')).toBeNull();
   });
 
-  it("removes a remembered master from its own row, without picking it", async () => {
-    const onForget = vi.fn().mockResolvedValue(vi.fn());
-    const onMaster = vi.fn();
-    const resolve = vi.fn();
-    renderPicker({
-      onForget, onMaster, resolve,
-      library: { lolev: { name: "Lolev" }, other: { name: "Other Brewery", inLibrary: true } },
-    });
-    openMenu();
-    const x = document.querySelector('[aria-label="Remove Other Brewery from the library"]') as HTMLButtonElement;
-    await act(async () => {
-      for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
-        x.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
-      }
-      await Promise.resolve();
-    });
-    expect(onForget).toHaveBeenCalledTimes(1);
-    expect(onForget).toHaveBeenCalledWith("other");
-    expect(resolve).not.toHaveBeenCalled();
-    expect(onMaster).not.toHaveBeenCalled();
-  });
-
-  it("removes the highlighted remembered master with Delete, for keyboard users", async () => {
-    const onForget = vi.fn().mockResolvedValue(vi.fn());
-    const onMaster = vi.fn();
-    renderPicker({
-      onForget, onMaster,
-      library: { lolev: { name: "Lolev" }, other: { name: "Other Brewery", inLibrary: true } },
-    });
-    openMenu();
-    const row = document.querySelector('[aria-label="Remove Other Brewery from the library"]')!.closest('[role="option"]') as HTMLElement;
-    expect(row.getAttribute("aria-keyshortcuts")).toBe("Delete");
-    const press = (key: string, repeat = false) => act(async () => {
-      row.dispatchEvent(new KeyboardEvent("keydown", { key, repeat, bubbles: true, cancelable: true }));
-      await Promise.resolve();
-    });
-    await press("Backspace");
-    await press("Delete", true);
-    expect(onForget).not.toHaveBeenCalled();
-    await press("Delete");
-    expect(onForget).toHaveBeenCalledTimes(1);
-    expect(onForget).toHaveBeenCalledWith("other");
-    expect(onMaster).not.toHaveBeenCalled();
-  });
-
-  // #402: a removal says, in plain view, that the file is untouched, and
-  // can be undone without browsing back to the file.
-  it("says the file stays after a removal, and Undo puts the master back", async () => {
-    const undo = vi.fn().mockResolvedValue(undefined);
-    const onForget = vi.fn().mockResolvedValue(undo);
-    renderPicker({
-      onForget,
-      library: { lolev: { name: "Lolev" }, other: { name: "Other Brewery", inLibrary: true } },
-    });
-    openMenu();
-    const x = document.querySelector('[aria-label="Remove Other Brewery from the library"]') as HTMLButtonElement;
-    await act(async () => { x.click(); await Promise.resolve(); });
-    const note = container.querySelector("#master-picker-removed") as HTMLElement;
-    expect(note.textContent).toContain("Removed \u201cOther Brewery\u201d from the library");
-    expect(note.textContent).toContain("The file stays where it is.");
-    const undoButton = note.querySelector("button") as HTMLButtonElement;
-    expect(undoButton.textContent).toBe("Undo");
-    await act(async () => { undoButton.click(); await Promise.resolve(); });
-    expect(undo).toHaveBeenCalledTimes(1);
-    expect(container.querySelector("#master-picker-removed")).toBeNull();
-    // The note took the focused Undo with it: focus lands on the picker.
-    expect(document.activeElement).toBe(trigger());
-  });
-
-  // Every open tab keeps its editor mounted (TabsShell hides inactive ones), so
-  // the page holds one #master-picker per tab: Undo must focus its own picker,
-  // not the first one in the document.
-  it("Undo focuses its own picker when another tab's picker comes first", async () => {
-    const otherTab = document.createElement("button");
-    otherTab.id = "master-picker";
-    document.body.prepend(otherTab);
-    try {
-      renderPicker({
-        library: { lolev: { name: "Lolev" }, other: { name: "Other Brewery", inLibrary: true } },
-      });
-      openMenu();
-      const x = document.querySelector('[aria-label="Remove Other Brewery from the library"]') as HTMLButtonElement;
-      await act(async () => { x.click(); await Promise.resolve(); });
-      const undoButton = container.querySelector("#master-picker-removed button") as HTMLButtonElement;
-      await act(async () => { undoButton.click(); await Promise.resolve(); });
-      expect(document.activeElement).toBe(trigger());
-    } finally {
-      otherTab.remove();
-    }
-  });
-
-  // A second press while the first removal is still running would snapshot a
-  // row that is already gone, and its empty undo would replace the real one.
-  it("ignores a second remove of the same master while the first is running", async () => {
-    let finish: (undo: () => Promise<void>) => void = () => {};
-    const onForget = vi.fn(() => new Promise<() => Promise<void>>((r) => { finish = r; }));
-    renderPicker({
-      onForget,
-      library: { lolev: { name: "Lolev" }, other: { name: "Other Brewery", inLibrary: true } },
-    });
-    openMenu();
-    const x = document.querySelector('[aria-label="Remove Other Brewery from the library"]') as HTMLButtonElement;
-    await act(async () => { x.click(); x.click(); await Promise.resolve(); });
-    expect(onForget).toHaveBeenCalledTimes(1);
-    await act(async () => { finish(vi.fn()); await Promise.resolve(); });
-  });
-
-  // One removal finishing must not clear another's double-press guard.
-  it("still ignores a second remove of one master after another removal finishes", async () => {
-    const finish: Record<string, (undo: () => Promise<void>) => void> = {};
-    const onForget = vi.fn((id: string) => new Promise<() => Promise<void>>((r) => { finish[id] = r; }));
-    renderPicker({
-      onForget,
-      library: {
-        lolev: { name: "Lolev" },
-        a: { name: "A", inLibrary: true },
-        b: { name: "B", inLibrary: true },
-      },
-    });
-    openMenu();
-    const x = (name: string) => document.querySelector(`[aria-label="Remove ${name} from the library"]`) as HTMLButtonElement;
-    await act(async () => { x("A").click(); x("B").click(); await Promise.resolve(); });
-    await act(async () => { finish.a(vi.fn()); await Promise.resolve(); });
-    await act(async () => { x("B").click(); await Promise.resolve(); });
-    expect(onForget).toHaveBeenCalledTimes(2);
-    await act(async () => { finish.b(vi.fn()); await Promise.resolve(); });
-  });
-
-  // A live region inserted with its text is often not announced: the status
-  // container is there before the removal and only its contents change.
-  it("announces a removal through a live region that was already mounted", async () => {
-    renderPicker({
-      library: { lolev: { name: "Lolev" }, other: { name: "Other Brewery", inLibrary: true } },
-    });
-    const regions = [...container.querySelectorAll('[role="status"]')];
-    openMenu();
-    const x = document.querySelector('[aria-label="Remove Other Brewery from the library"]') as HTMLButtonElement;
-    await act(async () => { x.click(); await Promise.resolve(); });
-    expect(regions.some((r) => r.isConnected && r.textContent?.includes("The file stays where it is."))).toBe(true);
-  });
-
-  it("shows no remove button on a master the library does not remember", () => {
-    renderPicker({ library: { lolev: { name: "Lolev" }, other: { name: "Other Brewery", inLibrary: false } } });
-    openMenu();
-    expect(document.querySelector('[aria-label^="Remove "]')).toBeNull();
-  });
-
-  it("offers nothing but the library — file verbs live in the File menu", () => {
-    renderPicker();
-    expect(itemStarting("Open Master")).toBeUndefined();
-    expect(itemStarting("Duplicate as new master")).toBeUndefined();
+  it("a clean master can still be forked without saving over the original", () => {
+    const { onSaveMaster, onSaveMasterAs } = renderPicker({ templateMoved: false, canSave: false });
+    openActions();
+    expect(itemStarting("Save Master…")!.getAttribute("aria-disabled")).toBe("true");
+    act(() => { itemStarting("Save Master As…")!.click(); });
+    expect(onSaveMasterAs).toHaveBeenCalledOnce();
+    expect(onSaveMaster).not.toHaveBeenCalled();
   });
 
   it("heads only the other masters, each row with its file and last use (#625)", () => {

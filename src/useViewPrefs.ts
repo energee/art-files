@@ -17,12 +17,13 @@ export const VIEW_KEY = "lolev-view";
 
 type ViewPrefs = {
   showRulers: boolean; showGuides: boolean; unit: LengthUnit; lightDeg: number;
-  moreTypography: boolean; morePosition: boolean;
+  moreTypography: boolean; morePosition: boolean; singleKeyShortcuts: boolean;
 };
 
 export function loadViewPrefs(): ViewPrefs {
   const prefs: ViewPrefs = {
     showRulers: true, showGuides: true, unit: "in", lightDeg: 0, moreTypography: false, morePosition: false,
+    singleKeyShortcuts: true,
   };
   try {
     const stored = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}") as Record<string, unknown>;
@@ -32,6 +33,7 @@ export function loadViewPrefs(): ViewPrefs {
     if (typeof stored.lightDeg === "number" && Math.abs(stored.lightDeg) <= 180) prefs.lightDeg = stored.lightDeg;
     if (typeof stored.moreTypography === "boolean") prefs.moreTypography = stored.moreTypography;
     if (typeof stored.morePosition === "boolean") prefs.morePosition = stored.morePosition;
+    if (typeof stored.singleKeyShortcuts === "boolean") prefs.singleKeyShortcuts = stored.singleKeyShortcuts;
   } catch {
     // a hand-mangled entry falls back to the defaults rather than crashing boot
   }
@@ -88,7 +90,7 @@ const setterFor = <K extends keyof ViewPrefs>(key: K) => (value: SetStateAction<
 const setters = {
   setShowRulers: setterFor("showRulers"), setShowGuides: setterFor("showGuides"), setUnit: setterFor("unit"),
   setLightDeg: setterFor("lightDeg"), setMoreTypography: setterFor("moreTypography"),
-  setMorePosition: setterFor("morePosition"),
+  setMorePosition: setterFor("morePosition"), setSingleKeyShortcuts: setterFor("singleKeyShortcuts"),
 };
 
 /** The preferences as state, written back on every change. `lightDeg` is
