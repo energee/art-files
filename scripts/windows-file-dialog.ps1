@@ -24,6 +24,7 @@ public static class CaptivaPicker {
     [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr wParam, StringBuilder text, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     private static string ClassOf(IntPtr hwnd) {
@@ -62,13 +63,20 @@ public static class CaptivaPicker {
             return true;
         }, IntPtr.Zero);
         if (edit == IntPtr.Zero || button == IntPtr.Zero) return "Waiting for filename and OK: " + string.Join(", ", controls);
-        const uint WM_SETTEXT = 0x000C, WM_GETTEXT = 0x000D, BM_CLICK = 0x00F5, SMTO_ABORTIFHUNG = 2;
+        const uint EM_SETSEL = 0x00B1, EM_REPLACESEL = 0x00C2, WM_GETTEXT = 0x000D, BM_CLICK = 0x00F5, SMTO_ABORTIFHUNG = 2;
         IntPtr result;
-        if (SendMessageTimeout(edit, WM_SETTEXT, IntPtr.Zero, new StringBuilder(file), SMTO_ABORTIFHUNG, 2000, out result) == IntPtr.Zero || result == IntPtr.Zero)
-            throw new InvalidOperationException("Could not enter filename");
         var actual = new StringBuilder(file.Length + 2);
-        if (SendMessageTimeout(edit, WM_GETTEXT, (IntPtr)actual.Capacity, actual, SMTO_ABORTIFHUNG, 2000, out result) == IntPtr.Zero || actual.ToString() != file)
-            throw new InvalidOperationException("Filename readback did not match");
+        if (SendMessageTimeout(edit, WM_GETTEXT, (IntPtr)actual.Capacity, actual, SMTO_ABORTIFHUNG, 2000, out result) == IntPtr.Zero)
+            throw new InvalidOperationException("Could not read filename");
+        if (actual.ToString() != file) {
+            // WM_SETTEXT can change the visible edit while the shell still
+            // saves its suggested name. Replace the selection to notify the
+            // combo of an edit, then verify it on the next dialog turn.
+            if (SendMessageTimeout(edit, EM_SETSEL, IntPtr.Zero, (IntPtr)(-1), SMTO_ABORTIFHUNG, 2000, out result) == IntPtr.Zero ||
+                SendMessageTimeout(edit, EM_REPLACESEL, (IntPtr)1, new StringBuilder(file), SMTO_ABORTIFHUNG, 2000, out result) == IntPtr.Zero)
+                throw new InvalidOperationException("Could not replace the suggested filename");
+            return "Waiting for the filename edit to commit";
+        }
         if (!IsWindowEnabled(button)) return "Waiting for confirmation to be enabled";
         // Asynchronous: the native dialog runs its own validation on click.
         if (!Visible(button, owner) || !PostMessage(button, BM_CLICK, IntPtr.Zero, IntPtr.Zero))

@@ -4,7 +4,7 @@ import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -102,8 +102,8 @@ async function nativeFile(mode, file, action) {
     await Promise.all([dialog, action()]);
     // Closing the picker only starts the read. The old tab can still show
     // editable layers until the opened document replaces it.
-    if (mode === 'Open' && file.endsWith('.label')) {
-      await page.getByRole('tab', { selected: true, name: basename(file, '.label'), exact: true }).waitFor();
+    if (file.endsWith('.label')) {
+      await page.getByRole('tab', { selected: true }).and(page.getByTitle(file, { exact: true })).waitFor();
     }
   } finally {
     controller.abort();
