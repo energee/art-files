@@ -36,12 +36,16 @@ export async function unmountToaster() {
  *  so each poll flushes one. */
 export const shown = (message: string) => vi.waitFor(async () => {
   await act(async () => {});
-  expect(document.body.textContent).toContain(message);
+  expect(document.querySelector("[data-sonner-toaster]")?.textContent ?? "").toContain(message);
 }, { timeout: 15000 });
 
-/** One tick for Sonner to render a toast sent, or flag one dismissed, just
- *  before (it defers both). Not a substitute for awaiting the event itself. */
-export const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+/** Flush Sonner's two animation-frame dismissal stages, committing React
+ *  between them. Await the originating operation first: this is a scheduler
+ *  barrier, not evidence that an open, decode or save has finished. */
+export async function settle() {
+  await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
+  await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
+}
 
 export const toastTitles = () =>
   [...document.querySelectorAll("[data-sonner-toast] [data-title]")].map((el) => el.textContent);

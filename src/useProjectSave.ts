@@ -6,7 +6,8 @@
 // state that owns them.
 import { useRef, useState } from "react";
 import { saveBytes } from "@/assets/io";
-import { confirmOverwrite, nativeModifiedAt, saveThrough } from "@/files";
+import { confirmOverwrite, nativeModifiedAt, SaveBusy, saveThrough } from "@/files";
+import { fileVersion, type FileBaseline, type FileVersion } from "@/fileVersions";
 import { labelFilter, labelTypes } from "@/filePickers";
 import { isLabelName, LABEL_EXT } from "@/labelfile";
 import { baseName, errMsg } from "@/lib/utils";
@@ -28,20 +29,50 @@ type ProjectSaveInputs = {
   onError: (error: string) => void;
 };
 
-/** A bound desktop file's mtime when this tab last opened or saved it: what
- *  confirmOverwrite compares against and crash recovery snapshots. `at()` is
- *  undefined until the stat lands, or when it fails. */
+/** The fingerprint of the bytes actually opened/saved, shared by saves and
+ * recovery. A pending baseline is awaited; neither a failed check nor a
+ * legacy mtime-only binding supplies trusted content for recovery. */
 export function useFileBaseline() {
-  const seen = useRef<{ at?: number }>({});
-  /** Start from `path` — `known` when the caller already has its mtime,
-   *  otherwise stat'ed now. A later record supersedes a stat still running. */
-  function record(path: string | null, known?: number) {
-    const entry: { at?: number } = { at: known };
+  type Entry = { at?: number; value: FileBaseline; ready: Promise<FileBaseline> };
+  const seen = useRef<Entry>({ value: undefined, ready: Promise.resolve(undefined) });
+  function remember(known: FileBaseline, read?: () => Promise<FileBaseline>) {
+    const entry: Entry = {
+      at: typeof known === "number" ? known : known?.modifiedAt ?? undefined,
+      value: known, ready: Promise.resolve(known),
+    };
     seen.current = entry;
-    if (!path || known !== undefined) return;
-    void nativeModifiedAt(path).then((t) => { entry.at = t ?? undefined; }, () => {});
+    if (!read) return;
+    entry.ready = read().then((value) => {
+      entry.value = value;
+      entry.at = typeof value === "number" ? value : value?.modifiedAt ?? undefined;
+      return value;
+    });
+    // Record runs during Open, outside Save's error handler. Keep the rejection
+    // for version() to surface without creating an unhandled background error.
+    void entry.ready.catch(() => {});
   }
-  return { record, at: () => seen.current.at };
+  function record(path: string | null, known?: number | FileVersion, bytes?: Uint8Array) {
+    const modified = typeof known === "number" ? known : known?.modifiedAt;
+    if (!path || known && typeof known !== "number") return remember(known);
+    remember(known, async () => {
+      const at = modified ?? await nativeModifiedAt(path);
+      return bytes ? fileVersion(bytes, at) : at ?? undefined;
+    });
+  }
+  function recordHandle(handle: FileSystemFileHandle, bytes?: Uint8Array, known?: FileVersion) {
+    if (known) return remember(known);
+    remember(undefined, async () => {
+      const file = await handle.getFile();
+      return fileVersion(bytes ?? new Uint8Array(await file.arrayBuffer()), file.lastModified);
+    });
+  }
+  /** Read this binding's latest result without waiting for a fingerprint.
+   *  Recovery must keep unsaved work even while that optional check is pending. */
+  function capture() {
+    const entry = seen.current;
+    return () => entry.value;
+  }
+  return { record, recordHandle, capture, at: () => seen.current.at, current: () => seen.current.value, version: () => seen.current.ready };
 }
 
 /** `save`, one call at a time, in call order: a later Save can't finish
@@ -81,26 +112,27 @@ export function useProjectSave({
   const baseline = useFileBaseline();
   /** Counts bindings, so a Save can tell an Open landed while it ran. */
   const binds = useRef(0);
+  const [bindingRevision, setBindingRevision] = useState(0);
 
-  /** Bind Save to a file an Open read or a Save wrote (desktop), recording
-   *  its mtime — `known` when the caller already has it (a restore cleared
-   *  to rebind), otherwise stat'ed now. */
-  function bindPath(path: string, known?: number) {
-    binds.current++;
+  /** Bind Save to the bytes an Open read or a Save wrote (desktop).
+   *  Recovery supplies its verified saved version, never its edited bytes. */
+  function bindPath(path: string, known?: number | FileVersion, bytes?: Uint8Array) {
+    setBindingRevision(++binds.current);
     projectPath.current = path;
     setFilePath(path);
     setFileStem(fileTitle(baseName(path)));
-    baseline.record(path, known);
+    baseline.record(path, known, bytes);
   }
   /** Bind Save to a file picked through File System Access. */
-  function bindHandle(handle: FileSystemFileHandle) {
-    binds.current++;
+  function bindHandle(handle: FileSystemFileHandle, bytes?: Uint8Array, known?: FileVersion) {
+    setBindingRevision(++binds.current);
     projectHandle.current = handle;
     setFileStem(fileTitle(handle.name));
+    baseline.recordHandle(handle, bytes, known);
   }
   /** A plain File can name the tab, but the next Save still asks where. */
   function forgetProjectFile(name = "") {
-    binds.current++;
+    setBindingRevision(++binds.current);
     projectHandle.current = null;
     projectPath.current = null;
     setFilePath(null);
@@ -113,14 +145,20 @@ export function useProjectSave({
    *  cancels the dialog or the write fails, or when an Open replaced the
    *  document meanwhile. A bound file that changed since this tab last saw it
    *  stops for confirmOverwrite first. Saves take turns: see useSaveTurns. */
-  const saveProject = useSaveTurns(async (as = false): Promise<boolean> => {
+  const saveProject = useSaveTurns(async function save(as = false): Promise<boolean> {
     const bindsAtStart = binds.current;
     try {
+      let expectedVersion: FileVersion | null | undefined;
       if (!as && projectPath.current) {
-        const choice = await confirmOverwrite(projectPath.current, baseline.at());
-        if (choice === "cancel") return false;
-        as = choice === "save-as";
+        const checked = await confirmOverwrite(projectPath.current, await baseline.version());
+        if (checked.choice === "cancel") return false;
+        as = checked.choice === "save-as";
+        if (!as) expectedVersion = checked.version;
+      } else if (!as && projectHandle.current) {
+        const version = await baseline.version();
+        if (version && typeof version !== "number") expectedVersion = version;
       }
+      if (binds.current !== bindsAtStart) return false;
       // Inside the try: packing throws past the archive size caps, and a
       // rejection would leave the close-tab Save neither closing nor
       // cancelling. Packed before any dialog, so an oversized label fails
@@ -130,6 +168,7 @@ export function useProjectSave({
       const zip = pack(bound);
       const saved = await saveThrough((name) => name === bound ? zip : pack(name), {
         name: exportBase + LABEL_EXT, type: "application/zip", filter: labelFilter(), types: labelTypes(),
+        expectedVersion,
         target: as ? null : projectPath.current ? { path: projectPath.current }
           : projectHandle.current ? { handle: projectHandle.current } : null,
       }, saveBytes);
@@ -138,10 +177,14 @@ export function useProjectSave({
       // document, and these bytes were the old one. Its binding and its clean
       // state stay, or ⌘S would send it to the wrong file.
       if (binds.current !== bindsAtStart) return false;
-      if (saved.target && "path" in saved.target) bindPath(saved.target.path);
-      else if (saved.target && "handle" in saved.target) bindHandle(saved.target.handle);
+      if (saved.target && "path" in saved.target) bindPath(saved.target.path, saved.version, saved.bytes);
+      else if (saved.target && "handle" in saved.target) bindHandle(saved.target.handle, undefined, saved.version);
       return onSaved(projectPath.current !== (bound ?? null));
     } catch (err) {
+      if (!as && projectPath.current && err instanceof SaveBusy) {
+        if (await err.offerCopy() && binds.current === bindsAtStart) return save(true);
+        return false;
+      }
       onError(t("Could not save label: {{error}}", { error: errMsg(err) }));
       return false;
     }
@@ -149,6 +192,7 @@ export function useProjectSave({
 
   return {
     filePath, fileStem, bindPath, bindHandle, forgetProjectFile, saveProject,
-    boundModifiedAt: baseline.at, boundHandle: () => projectHandle.current,
+    bindingRevision, boundVersion: baseline.version, captureBaseline: baseline.capture,
+    boundHandle: () => projectHandle.current,
   };
 }

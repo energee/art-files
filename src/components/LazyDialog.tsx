@@ -3,7 +3,7 @@
 // renders: DialogLoading while the chunk loads, the load-failed message if
 // it never does.
 import { t, useTranslation } from "@/i18n";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { errMsg } from "@/lib/utils";
 
 /** The Suspense fallback while an opened dialog's chunk loads. Invisible,
@@ -27,8 +27,11 @@ export function DialogLoadFailed({ title, what, err, open, onOpenChange }: {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{t("{{what}} failed to load: {{error}}. Save your work and reload Captiva to try again.", { what, error: errMsg(err) })}</DialogDescription>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{t("{{what}} failed to load: {{error}}. Save your work and reload Captiva to try again.", { what, error: errMsg(err) })}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter showCloseButton />
       </DialogContent>
     </Dialog>
   );

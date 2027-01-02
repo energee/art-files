@@ -80,9 +80,9 @@ describe("packAssets contract (#430)", () => {
     expect(assets.customImages).toEqual({ a1: { name: "logo.png", bytes: png() } });
   });
 
-  it("reports a non-label ZIP as not a .label, even with duplicate slots", () => {
+  it("gives document selection advice before validating assets in an unrelated ZIP", () => {
     const zip = zipSync({ "texture/a.png": png(), "texture/b.png": png() });
-    expect(() => unpackLabel(zip)).toThrow(/Not a \.label file/);
+    expect(() => unpackLabel(zip)).toThrow(/no label document.*Choose a \.label/);
   });
 
   it("writes an imported font as fonts/<hex>/family.txt plus one level-0 file per face", () => {

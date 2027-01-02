@@ -232,7 +232,12 @@ describe("content routes to the label for any layer", () => {
     expect(learned("barcode", d.master)).toEqual([
       ...(learned("barcode", before) as unknown[]), { value: "036000291452" },
     ]);
-    expect({ ...d.master, layers: undefined }).toEqual({ ...before, layers: undefined });
+    expect(d.master).toEqual({
+      ...before,
+      layers: before.layers.map((layer) => layer.id === "barcode"
+        ? { ...layer, choices: [...(learned("barcode", before) as unknown[]), { value: "036000291452" }] }
+        : layer),
+    });
   });
 
   it("stores a UPC typed with its printed spaces as bare digits", () => {

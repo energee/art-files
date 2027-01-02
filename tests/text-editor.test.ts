@@ -35,8 +35,14 @@ describe("toEditorLines", () => {
 });
 
 describe("fromEditorLines", () => {
-  it("round-trips the Lolev-shaped block byte-for-byte", () => {
-    expect(fromEditorLines(toEditorLines(block), base)).toStrictEqual(block);
+  it("writes rich text and per-line flags independently of the reader", () => {
+    expect(fromEditorLines([
+      { text: "HOPS", bold: true, white: false, header: true },
+      { text: "Freestyle **Motueka**", bold: false, white: false, header: false },
+      { text: "_Roy_ Farms", bold: false, white: false, header: false },
+      { text: "", bold: false, white: false, header: false },
+      { text: "tail", bold: false, white: true, header: false },
+    ], base)).toStrictEqual(block);
   });
 
   it("writes the block style onto a new line, flags only when set", () => {

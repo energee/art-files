@@ -31,6 +31,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Toggle } from "@/components/ui/toggle";
 import { BadgeSlot, ScrubField } from "./ScrubField";
 import { CharacterHeight } from "./CharacterHeight";
+import { TextLayoutControls } from "./TextLayoutControls";
 import { FONT_FAMILIES, fontFamily, fontFamilyOf, type FontFamilyId, type ImportedFontId } from "@/fontCatalog";
 import { importedFamilies, labelFontCss, loadLabelFaces, registerImportedFont } from "@/fonts";
 import { readImportedFont } from "@/fontImport";
@@ -42,12 +43,12 @@ import { notify } from "@/notify";
 import { cn, errMsg } from "@/lib/utils";
 import { COARSE, useMedia } from "@/usePhoneLayout";
 import {
-  BlankableField, DimensionField, Field, FieldPair, Heading, PT, Segmented, SelectField, SwitchRow,
+  BlankableField, DimensionField, Field, FieldPair, Heading, MODULE_WIDTH, PT, Segmented, SelectField, SwitchRow,
   ignoringContent, ignoringContentAndPlacement, useInspectorOptions, type Ctx,
 } from "./LayerInspectorControls";
 
 export const Position = memo(function Position(props: Ctx & {
-  layer: Layer; layerNames: readonly { id: string; name: string }[]; onUnbind: () => void; onBind?: (to: string, side: BindingSide) => void;
+  layer: Layer; layerNames: readonly { id: string; name: string }[]; onUnbind?: () => void; onBind?: (to: string, side: BindingSide) => void;
   onPickGuide?: () => void;
   /** Zero the guide offset on the selected layers anchored on `axis`. */
   onResetGuide?: (axis: "x" | "y") => void;
@@ -144,7 +145,7 @@ export const Position = memo(function Position(props: Ctx & {
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <div className="group/reset flex flex-1 items-center gap-1.5 [&>span:empty]:hidden">
-            <Button size={actionSize} className={actionClass} title={t("Anchor to guide")} disabled={!props.onPickGuide} onClick={props.onPickGuide}>
+            <Button size={actionSize} className={actionClass} aria-label={t("Anchor to guide")} title={t("Anchor to guide")} disabled={!props.onPickGuide} onClick={props.onPickGuide}>
               <Anchor aria-hidden="true" /> {actionLabel(t("Anchor to guide"))}
             </Button>
             <BadgeSlot badge={<>{!xTarget && xBadge}{!yTarget && yBadge}</>} />
@@ -165,7 +166,7 @@ export const Position = memo(function Position(props: Ctx & {
             </span>
           </Field>
           <Field label={t("Side")}>
-            <Select value={binding.side} onValueChange={(side) => {
+            <Select disabled={!props.onBind} value={binding.side} onValueChange={(side) => {
               if (side === "top" || side === "left" || side === "right" || side === "bottom") props.onBind?.(binding.to, side);
             }}>
               <SelectTrigger size="sm" aria-label={t("Binding side")} className="h-6 text-xs"><SelectValue>{t(binding.side[0].toUpperCase() + binding.side.slice(1))}</SelectValue></SelectTrigger>
@@ -180,7 +181,7 @@ export const Position = memo(function Position(props: Ctx & {
             onChange={(gap) => layer.binding
               ? set({ binding: { ...binding, gap } })
               : set({ y: { below: binding.to, gap } })} />
-          <Button variant="outline" size="xs" className="w-full" aria-label={t("Unbind")} onClick={props.onUnbind}>
+          <Button variant="outline" size="xs" className="w-full" aria-label={t("Unbind")} disabled={!props.onUnbind} onClick={props.onUnbind}>
             <Link2Off data-icon="inline-start" aria-hidden="true" /> {t("Unbind")}
           </Button>
         </>
@@ -218,18 +219,18 @@ function GuideRelationship(props: {
 
 type TextProps = Ctx & { layer: TextLayer; fontFamily?: string };
 
-/** Typography's rows around CharacterHeight, the one row that follows the
- *  text being typed: it stays out of the memoized halves so they can skip. */
-export function TextGeometry(props: TextProps & { showHeadingScale: boolean }) {
+/** Keep text-dependent diagnostics outside the memoized fields. Only shape
+ *  text for layout suggestions when the operator opens layer properties. */
+export function TextGeometry(props: TextProps & { showHeadingScale: boolean; showLayout: boolean }) {
   const { layer, set } = props;
   const setSize = useCallback((size: number) => set({ size }), [set]);
+  const family = fontFamilyOf({ fontFamily: layer.fontFamily ?? props.fontFamily }, importedFamilies());
   return (
     <div className="space-y-1.5">
       {!props.floating && <TextFace {...props} />}
-      <CharacterHeight key={layer.fontFamily ?? props.fontFamily} layer={layer}
-        family={fontFamilyOf({ fontFamily: layer.fontFamily ?? props.fontFamily }, importedFamilies())}
-        onChange={setSize} />
+      <CharacterHeight key={family} layer={layer} family={family} onChange={setSize} />
       <TextSetting {...props} />
+      {props.showLayout && <TextLayoutControls key={`layout-${family}`} {...props} family={family} />}
     </div>
   );
 }
@@ -357,7 +358,7 @@ export function InspectorFontPicker(props: Pick<TextProps, "layer" | "set" | "fo
             data-slot={props.inlineEditor ? "inline-font-list" : "popover-content"}
             finalFocus={props.onPickerClose ? false : undefined}
             className="w-auto min-w-(--anchor-width) max-w-80 gap-0 p-0">
-            <Command filter={matchName}>
+            <Command label={t("Search fonts")} filter={matchName}>
               <CommandInput placeholder={t("Search fonts")} />
               <CommandList>
                 <CommandGroup>
@@ -444,7 +445,7 @@ const TextSetting = memo(function TextSetting(props: TextProps & { showHeadingSc
         <ScrubField badge={badge(["style.letterSpacing"], t("Letter Spacing"))}
           id={`${id}-tracking`} label={t("Letter spacing")} unit="pt"
           unitTitle={t("Letter spacing is always points")}
-          value={layer.style.letterSpacing ?? 0} min={-2} max={20} step={0.01} dragStep={0.1}
+          value={layer.style.letterSpacing ?? 0} min={-Math.max(2, layer.size)} max={Math.max(20, layer.size)} step={0.01} dragStep={0.1}
           onChange={(letterSpacing) => set({ style: { letterSpacing } })}
         />
         {/* Display only: keep the typed case for references such as {name|slug}. */}
@@ -543,7 +544,7 @@ export const BarcodeGeometry = memo(function BarcodeGeometry(props: Ctx & { laye
           than reading as "very narrow". */}
       {!props.floating && <DimensionField badge={badge(["moduleW"], t("Module width"))}
         id={`${id}-modulew`} label={t("Module width")} unit={props.unit} value={layer.moduleW}
-        min={0.01} max={10} step={0.01} dragStep={0.05}
+        {...MODULE_WIDTH}
         onChange={(moduleW) => set({ moduleW })} />}
       {/* Floating, the warning sits under the toolbar's Module width (LayerInspector). */}
       {!props.floating && warning && <p className="text-[11px] text-warning-text">{warning}</p>}

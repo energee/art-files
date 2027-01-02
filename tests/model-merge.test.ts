@@ -14,8 +14,12 @@ describe("deepMerge", () => {
     expect(deepMerge(base, { a: undefined }).a).toBe(1);
   });
   it("does not mutate its inputs", () => {
-    deepMerge(base, { style: { fill: "#000" } });
-    expect(base.style.fill).toBe("#fff");
+    const patch = { style: { fill: "#000" }, list: [9] };
+    const beforeBase = structuredClone(base);
+    const beforePatch = structuredClone(patch);
+    deepMerge(base, patch);
+    expect(base).toEqual(beforeBase);
+    expect(patch).toEqual(beforePatch);
   });
   it("stacks: later merges win (last-enabled-wins)", () => {
     const once = deepMerge(base, { a: 2 });

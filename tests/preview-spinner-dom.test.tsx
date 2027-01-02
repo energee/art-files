@@ -16,7 +16,13 @@ vi.mock("../src/masterCache", () => ({
   cachedMaster: async () => null,
 }));
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => false }));
-vi.mock("../src/components/PreviewCompare", () => ({ PreviewCompare: () => null }));
+const preview = vi.hoisted(() => ({ source: null as unknown }));
+vi.mock("../src/components/PreviewCompare", () => ({
+  PreviewCompare: ({ canvasRender }: { canvasRender: unknown }) => {
+    preview.source = canvasRender;
+    return null;
+  },
+}));
 vi.mock("../src/components/CanView", () => ({ CanView: () => null }));
 vi.mock("../src/components/Rulers", () => ({ Rulers: () => null }));
 vi.mock("../src/fonts", () => ({
@@ -40,10 +46,11 @@ afterEach(() => { localStorage.clear(); });
 
 const spinning = (c: HTMLElement) => (c.textContent ?? "").includes("rendering label…");
 
-/** Flushes microtasks and lets the 150ms debounced asset build fire. */
-async function settle(ms = 200) {
-  await act(async () => { await new Promise((r) => setTimeout(r, ms)); });
-}
+/** Wait for an assembled source, not an assumed debounce duration. */
+const previewReady = () => vi.waitFor(async () => {
+  await act(async () => {});
+  expect(preview.source).toMatchObject({ m: expect.any(Function) });
+});
 
 /** Mounts an editor that opens a Lolev .label with the given barcode. */
 async function mountWithBarcode(barcode: string) {
@@ -74,8 +81,9 @@ async function mountWithBarcode(barcode: string) {
 it("control: a valid label builds its preview and the spinner clears", async () => {
   const ed = await mountWithBarcode("850051366224");
   try {
-    await settle();
+    await previewReady();
     expect(spinning(ed.container)).toBe(false);
+    expect(preview.source).toMatchObject({ m: expect.any(Function) });
   } finally {
     await ed.unmount();
   }
@@ -84,14 +92,16 @@ it("control: a valid label builds its preview and the spinner clears", async () 
 it("an invalid barcode still rebuilds the preview after returning to the tab", async () => {
   const ed = await mountWithBarcode("999");
   try {
-    await settle();
+    await previewReady();
     // Switch away (drops the decoded render source) and back.
     await ed.setActive(false);
+    expect(preview.source).toBeNull();
     await ed.setActive(true);
-    await settle();
+    await previewReady();
     // The error still shows (export stays blocked), but the preview rebuilt.
     expect(ed.container.textContent).toContain("not a valid UPC-A code");
     expect(spinning(ed.container)).toBe(false);
+    expect(preview.source).toMatchObject({ m: expect.any(Function) });
   } finally {
     await ed.unmount();
   }

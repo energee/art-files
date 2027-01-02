@@ -95,6 +95,7 @@ describe("in-place soft proof", () => {
     drawAssets.proof = { color: vi.fn(() => "#654321") };
     render(layers);
     expect(field.firstElementChild!.getAttribute("style")).toContain("color: #654321");
+    expect(field.querySelector<HTMLElement>('span[data-white="true"]')!.style.color).toBe("#654321");
   });
 
   it("proofs plain field artwork but leaves its document fill intact", () => {

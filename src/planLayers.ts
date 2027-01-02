@@ -131,15 +131,19 @@ function wrap(lines: TextLine[], widthOf: (ln: TextLine) => number, width?: numb
   });
 }
 
-/** One unrotated line as placed runs from `x` — lineRuns' walk with the
- *  layer's face pair instead of its forced-face / bold-means-semibold rule. */
+interface MeasuredLine {
+  line: StyledLine;
+  runs: StyledLine[];
+  advances: number[];
+  width: number;
+}
+
+/** The same advances that sized the line also position its runs. */
 function lineAt(
-  id: string, line: StyledLine, m: MeasureFace, faceOf: (r: StyledLine) => Face,
+  id: string, { line, runs, advances }: MeasuredLine, faceOf: (r: StyledLine) => Face,
   x: number, baseline: number, size: number,
 ): PlacedText[] {
-  const runs = parseRuns(line);
   const tracking = line.letterSpacing ?? 0;
-  const advances = L.runAdvances(runs, (r) => m(r.text, size, faceOf(r)), tracking);
   const stroke = strokeSpec(line);
   let at = x;
   return runs.map((run, i) => {
@@ -152,7 +156,7 @@ function lineAt(
   });
 }
 
-function prepareText(l: TextLayer, measure: MeasureFace): Prepared {
+function prepareText(l: TextLayer, measure: MeasureFace) {
   const m: MeasureFace = (text, size, face) => measure(text, size, face, l.fontFamily, l.id);
   const id = l.id;
   const faces = facesOf(l);
@@ -162,23 +166,31 @@ function prepareText(l: TextLayer, measure: MeasureFace): Prepared {
   const widthOf = (ln: TextLine) =>
     L.runsWidth(parseRuns(ln), (r) => m(r.text, sizeOf(ln), faceOf(r)), tracking);
   const lines = wrap(drawableLines(l), widthOf, l.width);
-  const widths = lines.map(widthOf);
+  function measureLine(line: TextLine): MeasuredLine {
+    const runs = parseRuns(line);
+    const size = sizeOf(line);
+    const advances = L.runAdvances(runs, r => m(r.text, size, faceOf(r)), tracking);
+    return { line, runs, advances, width: L.advancesWidth(advances, tracking) };
+  }
+  const measured = lines.map(measureLine);
   const n = lines.length;
   const leading = (l.leading ?? 1.2) * l.size;
   const first = n ? sizeOf(lines[0]) : l.size;
   const last = n ? sizeOf(lines[n - 1]) : l.size;
   // Extent along the reading direction (the declared width, else the widest
   // line) and across it (first ascender, the baseline grid, last descender).
-  const along = l.width ?? (n ? Math.max(...widths) : 0);
+  const widestLine = measured.reduce((max, line) => Math.max(max, line.width), 0);
+  const along = l.width ?? widestLine;
   const across = n ? ASC * first + (n - 1) * leading + DESC * last : 0;
   const rotated = l.rotation === 90;
   return {
     size: rotated ? { w: across, h: along } : { w: along, h: across },
-    emit(box) {
+    lineCount: n, widestLine, firstBaseline: ASC * first, baselineStep: leading,
+    emit(box: Box) {
       const out: PlacedText[] = [];
       lines.forEach((ln, i) => {
         const size = sizeOf(ln);
-        const lw = widths[i];
+        const lw = measured[i].width;
         const justify = l.align === "justify" && !ln.paragraphEnd && ln.text.includes(" ");
         if (rotated) {
           // Columns step right by the leading; each reads bottom-to-top from
@@ -196,19 +208,18 @@ function prepareText(l: TextLayer, measure: MeasureFace): Prepared {
         }
         const baseline = box.y + ASC * first + i * leading;
         if (justify) {
-          const words = markedWords(ln.text);
-          const ww = words.map((w) => widthOf({ ...ln, text: w }));
-          const gap = (box.w - ww.reduce((a, b) => a + b, 0)) / (words.length - 1);
+          const words = markedWords(ln.text).map(text => measureLine({ ...ln, text }));
+          const gap = (box.w - words.reduce((sum, word) => sum + word.width, 0)) / (words.length - 1);
           let cursor = box.x;
-          words.forEach((w, k) => {
-            out.push(...lineAt(id, { ...ln, text: w }, m, faceOf, cursor, baseline, size));
-            cursor += ww[k] + gap;
-          });
+          for (const word of words) {
+            out.push(...lineAt(id, word, faceOf, cursor, baseline, size));
+            cursor += word.width + gap;
+          }
           return;
         }
         const x = l.align === "center" ? box.x + (box.w - lw) / 2
           : l.align === "right" ? box.x + box.w - lw : box.x;
-        out.push(...lineAt(id, ln, m, faceOf, x, baseline, size));
+        out.push(...lineAt(id, measured[i], faceOf, x, baseline, size));
       });
       return l.fontFamily ? out.map((run) => ({ ...run, fontFamily: l.fontFamily })) : out;
     },
@@ -220,6 +231,32 @@ function prepareText(l: TextLayer, measure: MeasureFace): Prepared {
 export function planText(layer: TextLayer, measure: MeasureFace): PlacedText[] {
   const prepared = prepareText(layer, measure);
   return prepared.emit({ x: 0, y: 0, ...prepared.size }) as PlacedText[];
+}
+
+export interface TextLayout {
+  w: number;
+  h: number;
+  lineCount: number;
+  widestLine: number;
+  overflow: number;
+  firstBaseline: number;
+  baselineStep: number;
+  runs: PlacedText[];
+}
+
+/** Inspector geometry from the same wrap, faces, spacing and baseline grid
+ *  as canvas and export. Reading it never changes a layer or clips its text. */
+export function planTextLayout(layer: TextLayer, measure: MeasureFace): TextLayout {
+  const prepared = prepareText(layer, measure);
+  return {
+    ...prepared.size,
+    lineCount: prepared.lineCount,
+    widestLine: prepared.widestLine,
+    overflow: layer.width === undefined ? 0 : Math.max(0, prepared.widestLine - layer.width),
+    firstBaseline: prepared.firstBaseline,
+    baselineStep: prepared.baselineStep,
+    runs: prepared.emit({ x: 0, y: 0, ...prepared.size }),
+  };
 }
 
 // --- image ----------------------------------------------------------------
@@ -413,6 +450,14 @@ function prepareQr(l: QrLayer): Prepared | null {
     emit(box) {
       const at = { x: box.x, y: box.y };
       const out: PlacedLayer[] = [];
+      if (l.solidBackground && style.stroke && style.stroke !== "none") {
+        const quiet = 4 * l.size / shapes.count;
+        out.push({
+          kind: "paths", id, x: box.x - quiet, y: box.y - quiet,
+          paths: [`M0 0h${l.size + 2 * quiet}v${l.size + 2 * quiet}h${-l.size - 2 * quiet}Z`],
+          fill: style.stroke, layer: strokeLayerOf(style), stroke: null,
+        });
+      }
       // The stroke is its own grown path under the modules, so both items
       // are unstroked (the template QR's rule).
       if (style.stroke && style.stroke !== "none")
@@ -438,20 +483,23 @@ function prepare(l: Layer, m: MeasureFace, assets: PlanAssets): Prepared | null 
   }
 }
 
-/** The last pass, by identity of its inputs: App's past-the-die check and the
- *  preview's plan ask for the same draw list in one render, so the second one
- *  measures nothing (#730). Callers only read what comes back. */
-let lastLayout: {
-  layers: Layer[]; m: MeasureFace; assets: PlanAssets;
+/** Keep a single measured pass per live source. A different tab or an export
+ * shouldn't evict it, and a closed document must not be rooted by the cache.
+ * Page images use the current bleed even when the inputs haven't changed. */
+const layouts = new WeakMap<PlanAssets, {
+  layers: Layer[]; m: MeasureFace; bleedShift: number;
   prepared: Map<string, Prepared | null>; boxes: Map<string, Box>;
-} | undefined;
+}>();
 
 function layout(layers: Layer[], m: MeasureFace, assets: PlanAssets) {
-  if (lastLayout?.layers === layers && lastLayout.m === m && lastLayout.assets === assets) return lastLayout;
-  const prepared = new Map(layers.map((l) => [l.id, prepare(l, m, assets)]));
+  const held = layouts.get(assets);
+  if (held?.layers === layers && held.m === m && held.bleedShift === L.BLEED_SHIFT) return held;
+  const prepared = new Map<string, Prepared | null>();
+  for (const layer of layers) prepared.set(layer.id, prepare(layer, m, assets));
   const boxes = placeLayers(layers, (l) => prepared.get(l.id)?.size ?? { w: 0, h: 0 }, assets.guides);
-  lastLayout = { layers, m, assets, prepared, boxes };
-  return lastLayout;
+  const measured = { layers, m, bleedShift: L.BLEED_SHIFT, prepared, boxes };
+  layouts.set(assets, measured);
+  return measured;
 }
 
 /** Every layer's resolved box, keyed by id — what hittestLayers.ts draws its

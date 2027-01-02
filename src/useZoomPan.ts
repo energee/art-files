@@ -247,7 +247,9 @@ export function useZoomPan(
   // Fingers on the pane (touch only), by pointerId, at their last event: one
   // pans unless the layer drag took it, two pinch, a third is ignored. The
   // browser captures each touch to the element it landed on (while that
-  // element stays in the DOM), and its moves bubble here, so the pane takes
+  // element stays in the DOM). Observe moves in capture: the event that
+  // starts a pinch must cancel the armed layer gesture before a tick or the
+  // sheet can apply that same movement as an edit. The pane takes
   // no capture of its own.
   const fingers = useRef(new Map<number, Point>());
   const lonePans = useRef(false);

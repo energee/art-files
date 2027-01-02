@@ -108,6 +108,18 @@ describe("LayerInspector header", () => {
     expect(onChange).toHaveBeenLastCalledWith({ name: "Beer name" });
   });
 
+  it("offers a focused name's single-change reset without resetting other label overrides", () => {
+    const { onReset } = render(text({ name: "Label-specific name" }), {
+      overridden: { variant: new Set(), label: new Set(["name", "style.fill"]) },
+    });
+    const name = $("#name-name") as HTMLInputElement;
+    act(() => name.focus());
+    const reset = byLabel("Reset Layer name to this label's master value")!;
+    expect(reset).not.toBeNull();
+    click(reset);
+    expect(onReset).toHaveBeenCalledExactlyOnceWith("name", "label");
+  });
+
   it("renames on blur, and not at all when the name is unchanged", () => {
     const { onChange } = render(text());
     const name = $("#name-name") as HTMLInputElement;
@@ -136,10 +148,55 @@ describe("LayerInspector header", () => {
     const name = $("#name-name") as HTMLInputElement;
     type(name, "  ");
     expect(name.getAttribute("aria-invalid")).toBe("true");
+    const error = document.getElementById(name.getAttribute("aria-describedby")!);
+    expect(error?.textContent).toBe("Layer name cannot be empty.");
+    expect(error?.getAttribute("role")).toBe("alert");
     keydown(name, "Enter");
     blur(name);
     expect(onChange).not.toHaveBeenCalled();
     expect(name.value).toBe("Name");
+    expect(name.hasAttribute("aria-describedby")).toBe(false);
+    expect(error?.isConnected).toBe(false);
+  });
+
+  it.each([{ isComposing: true }, { keyCode: 229 }])("does not commit the inspector name on IME confirmation (%j)", (init) => {
+    const { onChange } = render(text());
+    const name = $("#name-name") as HTMLInputElement;
+    type(name, "新しい名前");
+    act(() => { name.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...init })); });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(name.value).toBe("新しい名前");
+    keydown(name, "Enter");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ name: "新しい名前" });
+  });
+
+  it("describes the canvas edit action with its invalid content reason", () => {
+    render(text(), { onEditText: () => true, error: "ABV must be at most 20" });
+    const edit = byLabel("Edit name text")!;
+    const reason = document.getElementById(edit.getAttribute("aria-describedby")!);
+    expect(reason?.textContent).toBe("ABV must be at most 20");
+    expect(reason?.getAttribute("role")).toBe("alert");
+    render(text(), { onEditText: () => true });
+    expect(byLabel("Edit name text")!.hasAttribute("aria-describedby")).toBe(false);
+    expect(reason?.isConnected).toBe(false);
+  });
+
+  it("keeps Enter and Escape for the inspector name rather than its enclosing sheet", () => {
+    const outerKey = vi.fn();
+    document.addEventListener("keydown", outerKey);
+    try {
+      render(text());
+      const name = $("#name-name") as HTMLInputElement;
+      type(name, "Draft");
+      keydown(name, "Escape");
+      expect(name.value).toBe("Name");
+      expect(outerKey).not.toHaveBeenCalled();
+      type(name, "Final");
+      keydown(name, "Enter");
+      expect(outerKey).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener("keydown", outerKey);
+    }
   });
 
   // Power and lock are header icon toggles (the row's icons), not rows.
@@ -181,6 +238,22 @@ describe("LayerInspector header", () => {
     // No handler, no button.
     render(text());
     expect(byLabel("Remove layer")).toBeNull();
+  });
+
+  it("explains a hidden layer and restores its visibility without changing other properties", () => {
+    const { onChange } = render(image({ enabled: false }));
+    expect(container.textContent).toContain("This layer is hidden from preview and exports.");
+    const show = [...container.querySelectorAll("button")].find(button => button.textContent === "Show in preview and exports")!;
+    click(show);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ enabled: true });
+  });
+
+  it("activates a switch from its visible label without toggling a neighboring switch", () => {
+    const { onChange } = render(text({ style: { ...STYLE, stroke: "#000000" } }));
+    const upper = [...container.querySelectorAll("label")].find(label => label.textContent === "Uppercase")!;
+    click(upper);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ style: { uppercase: true } });
+    expect(byLabel("Outer stroke")!.getAttribute("aria-checked")).toBe("true");
   });
 
   // Page art can't be dragged, so a lock would do nothing there.
@@ -580,7 +653,7 @@ describe("LayerInspector geometry follows the kind", () => {
     const { onReset } = render(image({ role: "printMask", maskEffect: "white", invertMask: true }), {
       overridden: { variant: new Set(["maskEffect"]), label: new Set(["invertMask"]), variantName: "White" },
     });
-    click(byLabel("Reset Effect to the master")!);
+    click(byLabel("Reset Effect in White")!);
     expect(onReset).toHaveBeenLastCalledWith("maskEffect", "variant");
     click(byLabel("Reset Invert mask to this label's master value")!);
     expect(onReset).toHaveBeenLastCalledWith("invertMask", "label");
@@ -713,13 +786,13 @@ describe("LayerInspector style", () => {
     expect(onChange).toHaveBeenLastCalledWith({ style: { stroke: "#FFFFFF" } });
   });
 
-  it("a stroked barcode can turn on a solid background; other kinds cannot", () => {
-    render(barcode());
+  it.each([barcode, qr])("a stroked code can turn on a solid background", code => {
+    render(code());
     expect(byLabel("Solid background")).toBeNull();
-    const { onChange } = render(barcode({ style: { ...STYLE, stroke: "#FFFFFF" } }));
+    const { onChange } = render(code({ style: { ...STYLE, stroke: "#FFFFFF" } }));
     click(byLabel("Solid background")!);
     expect(onChange).toHaveBeenLastCalledWith({ solidBackground: true });
-    render(qr({ style: { ...STYLE, stroke: "#FFFFFF" } }));
+    render(text({ style: { ...STYLE, stroke: "#FFFFFF" } }));
     expect(byLabel("Solid background")).toBeNull();
   });
 
@@ -751,8 +824,8 @@ describe("LayerInspector override badges", () => {
 
   it("shows a reset badge only for an overridden path and calls onReset with it", () => {
     const { onReset } = render(text(), { overridden: from(["style.fill"]) });
-    expect(byLabel("Reset X to the master")).toBeNull();
-    const badge = byLabel("Reset Fill to the master");
+    expect(byLabel("Reset X in A variant")).toBeNull();
+    const badge = byLabel("Reset Fill in A variant");
     expect(badge).not.toBeNull();
     click(badge!);
     expect(onReset).toHaveBeenCalledWith("style.fill", "variant");
@@ -807,7 +880,7 @@ describe("LayerInspector override badges", () => {
 
   it("colours the override mark info, not primary (docs/plans/template-switch.md, Task 3)", () => {
     render(text(), { overridden: from(["style.fill"]) });
-    const badge = byLabel("Reset Fill to the master")!;
+    const badge = byLabel("Reset Fill in A variant")!;
     expect(badge.className).toContain("text-info-text");
   });
 
@@ -815,7 +888,7 @@ describe("LayerInspector override badges", () => {
     const { onReset } = render(
       text({ y: { below: "description", gap: 5 } }), { overridden: from(["y"]) },
     );
-    click(byLabel("Reset Gap to the master")!);
+    click(byLabel("Reset Gap in A variant")!);
     expect(onReset).toHaveBeenCalledWith("y", "variant");
   });
 
@@ -823,7 +896,7 @@ describe("LayerInspector override badges", () => {
     const { onReset } = render(
       text({ binding: { to: "description", side: "bottom", gap: 5 } }), { overridden: from(["binding"]) },
     );
-    click(byLabel("Reset Gap to the master")!);
+    click(byLabel("Reset Gap in A variant")!);
     expect(onReset).toHaveBeenCalledWith("binding", "variant");
   });
 
@@ -831,7 +904,7 @@ describe("LayerInspector override badges", () => {
     // One merged badge used to mean the same click could clear your own edit
     // or rewrite the shipped variant, depending on state you could not see.
     const { onReset } = render(text(), { overridden: from(["style.fill"], ["style.fill"], "Collab") });
-    const variantMark = byLabel("Reset Fill to the master")!;
+    const variantMark = byLabel("Reset Fill in Collab")!;
     const labelMark = byLabel("Reset Fill to this label's master value")!;
     expect(variantMark.getAttribute("title")).toContain("Collab sets Fill");
     click(labelMark);
@@ -855,13 +928,13 @@ describe("LayerInspector override badges", () => {
     const bg = image({ id: "background", name: "Background", role: "background", fit: "cover" });
     const { onReset } = render(bg, { overridden: from(["x"], ["y"]) });
     expect($("#background-x")).toBeNull();
-    click(byLabel("Reset X to the master")!);
+    click(byLabel("Reset X in A variant")!);
     expect(onReset).toHaveBeenLastCalledWith("x", "variant");
     click(byLabel("Reset Y to this label's master value")!);
     expect(onReset).toHaveBeenLastCalledWith("y", "label");
     // A guide or binding override, set before Position was hidden, too.
     const guides = render(bg, { overridden: from(["guideX"], ["binding"]) });
-    click(byLabel("Reset Vertical guide to the master")!);
+    click(byLabel("Reset Vertical guide in A variant")!);
     expect(guides.onReset).toHaveBeenLastCalledWith("guideX", "variant");
     click(byLabel("Reset Binding to this label's master value")!);
     expect(guides.onReset).toHaveBeenLastCalledWith("binding", "label");
@@ -872,7 +945,7 @@ describe("LayerInspector override badges", () => {
 
   it("a label-only change shows just the label mark", () => {
     render(text(), { overridden: from([], ["x"]) });
-    expect(byLabel("Reset X to the master")).toBeNull();
+    expect(byLabel("Reset X in A variant")).toBeNull();
     expect(byLabel("Reset X to this label's master value")).not.toBeNull();
   });
 });
@@ -932,7 +1005,7 @@ describe("LayerInspector guide relationships", () => {
       overridden: { variant: new Set(["guideX"]), label: new Set(["guideX"]) },
       others: [{ layer: text({ id: "other", guideX: "right" }) }],
     });
-    const variant = byLabel("Reset Vertical guide to the master")!;
+    const variant = byLabel("Reset Vertical guide in A variant")!;
     const label = byLabel("Reset Vertical guide to this label's master value")!;
     click(label);
     expect(onReset).toHaveBeenLastCalledWith("guideX", "label");
@@ -1085,8 +1158,26 @@ it("converts dimensional edits from mm to points while keeping typography in poi
   expect(onChange).not.toHaveBeenCalled();
 });
 
-// The same conversion in inches and in output pixels (600 DPI by default),
-// which the rulers and the drag readout already spoke.
+it.each([["4.424", 4.42], ["4.425", 4.43], ["-4.425", -4.43], ["4.426", 4.43], ["1.005", 1.01]] as const)(
+  "commits %s pt with the same rounding as a canvas drag", (typed, expected) => {
+    const { onChange } = render(text(), { unit: "pt" });
+    type($("#name-x")!, typed);
+    expect(onChange).toHaveBeenLastCalledWith({ x: expected });
+  });
+
+it("converts the full inch draft before rounding and shows the saved reading on blur", () => {
+  const { onChange } = render(text(), { unit: "in" });
+  // 0.06145in = 4.4244pt. Rounding to 0.0615in first would commit 4.43pt.
+  type($("#name-x")!, "0.06145");
+  expect(onChange).toHaveBeenLastCalledWith({ x: 4.42 });
+  render(text({ x: 4.42 }), { unit: "in", onChange });
+  act(() => { $("#name-x")!.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+  expect(($("#name-x") as HTMLInputElement).value).toBe("0.0614");
+  expect(onChange).toHaveBeenCalledTimes(1);
+  type($("#name-width")!, "0.06145");
+  expect(onChange).toHaveBeenLastCalledWith({ width: 4.42 });
+});
+
 it("converts lengths in inches and pixels, keeping the model in points", () => {
   const { onChange } = render(text({ x: 72, width: 144, size: 15.83 }), { unit: "in" });
   expect(($("#name-x") as HTMLInputElement).value).toBe("1");
@@ -1152,7 +1243,7 @@ it("converts barcode and QR dimensions while preserving their point-based model"
   const { onChange } = render(barcode({ h: 72 }), { unit: "mm" });
   expect(($("#barcode-h") as HTMLInputElement).value).toBe("25.4");
   type($("#barcode-modulew")!, "0.5");
-  expect(vi.mocked(onChange).mock.lastCall?.[0]).toMatchObject({ moduleW: expect.closeTo(0.5 * 72 / 25.4) });
+  expect(onChange).toHaveBeenLastCalledWith({ moduleW: 1.4173 });
   render(qr({ size: 72 }), { unit: "mm", onChange });
   expect(($("#qr-size") as HTMLInputElement).value).toBe("25.4");
   type($("#qr-size")!, "12.7");
@@ -1435,6 +1526,19 @@ describe("floating toolbar status", () => {
   const visible = (text: string) => [...container.querySelectorAll("p")]
     .some((p) => p.textContent?.includes(text) && !p.closest("[hidden]"));
 
+  it.each([true, false])("preserves four module decimals in points and inches (floating: %s)", (floating) => {
+    const options = floating ? { anchor } : {};
+    const selector = floating ? "#quick-barcode-modulew" : "#barcode-modulew";
+    const { onChange } = render(barcode(), { ...options, unit: "pt" });
+    type($(selector)!, "1.00125");
+    expect(onChange).toHaveBeenLastCalledWith({ moduleW: 1.0013 });
+    render(barcode({ moduleW: 1.0013 }), { ...options, unit: "in", onChange });
+    const field = $(selector) as HTMLInputElement;
+    expect(field.value).toBe("0.013907");
+    type(field, "0.013908");
+    expect(onChange).toHaveBeenLastCalledWith({ moduleW: 1.0014 });
+  });
+
   it("warns about a narrow barcode module beside the toolbar's Module width", () => {
     render(barcode({ moduleW: 0.5 }), { anchor });
     expect(visible("Use at least 0.72pt")).toBe(true);
@@ -1445,6 +1549,14 @@ describe("floating toolbar status", () => {
     render(abv, { anchor, onEditText: () => true, content: <p>field</p>, error: "ABV must be at most 20" });
     expect(byLabel("Edit abv text")).not.toBeNull();
     expect(visible("ABV must be at most 20")).toBe(true);
+  });
+
+  it("opens Position directly from the label-edge warning", () => {
+    const onSection = vi.fn();
+    render(image(), { anchor, pastDie: true, onSection });
+    const position = [...container.querySelectorAll("button")].find(button => button.textContent === "Position")!;
+    click(position);
+    expect(onSection).toHaveBeenCalledExactlyOnceWith("position");
   });
 
   // A disclosure says expanded; "pressed" as well announces the state twice.

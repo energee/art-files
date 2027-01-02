@@ -1,7 +1,7 @@
 // canview-reentry-dom.test.tsx — a short visit to 2D keeps the scene.
-// Even after eviction, an unchanged label reuses the textures the last entry built,
-// instead of redrawing both plates (#733). A
-// changed label still rebuilds. The scene and texture build are faked;
+// Eviction releases its CPU plates too; an unchanged label rebuilds on the next
+// entry instead of retaining full-size rasters indefinitely. A
+// changed label also rebuilds. The scene and texture build are faked;
 // happy-dom has no WebGL.
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
@@ -14,6 +14,7 @@ import { measure } from "./fixtures";
 const applied = vi.hoisted(() => [] as unknown[]);
 const lifetime = vi.hoisted(() => ({ created: vi.fn(), dispose: vi.fn(), pause: vi.fn(() => true), pan: vi.fn() }));
 const buildLabelTextures = vi.hoisted(() => vi.fn(() => ({})));
+const releaseLabelTextures = vi.hoisted(() => vi.fn());
 const active = vi.hoisted(() => ({ scene: null as { onDraw?: (zoom: number) => void } | null }));
 vi.mock("../src/three/canScene", () => ({
   CanScene: class {
@@ -27,7 +28,7 @@ vi.mock("../src/three/canScene", () => ({
     setZoom() {} resize() {} setMode() {} setCurve() {} setLight() {} setLabelOptions() {}
   },
 }));
-vi.mock("../src/three/labelTextures", () => ({ buildLabelTextures }));
+vi.mock("../src/three/labelTextures", () => ({ buildLabelTextures, releaseLabelTextures }));
 vi.mock("../src/planLayers", () => ({ planLayers: () => [] }));
 import { CanView } from "../src/components/CanView";
 
@@ -43,6 +44,7 @@ beforeEach(() => {
   applied.length = 0;
   vi.useFakeTimers();
   buildLabelTextures.mockClear();
+  releaseLabelTextures.mockClear();
   for (const fn of Object.values(lifetime)) fn.mockClear();
 });
 afterEach(() => {
@@ -130,19 +132,25 @@ it("reuses one scene on a short 2D visit, carries the new pan, then releases it 
     expect(lifetime.created).toHaveBeenCalledTimes(1);
     expect(lifetime.dispose).not.toHaveBeenCalled();
     expect(buildLabelTextures).toHaveBeenCalledTimes(1);
+    expect(releaseLabelTextures.mock.calls.every(([previous, next]) => previous === null || previous === next)).toBe(true);
     await view.show(null);
+    const parkedTextures = applied.at(-1);
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(lifetime.dispose).toHaveBeenCalledTimes(1);
+    expect(releaseLabelTextures).toHaveBeenLastCalledWith(parkedTextures);
     await view.show("flat");
     expect(lifetime.created).toHaveBeenCalledTimes(2);
-    expect(buildLabelTextures).toHaveBeenCalledTimes(1);
+    expect(buildLabelTextures).toHaveBeenCalledTimes(2);
+    const lastBuild = buildLabelTextures.mock.calls.at(-1) as unknown[];
+    expect(lastBuild[3]).toBeNull();
   } finally {
     view.close();
   }
   expect(lifetime.dispose).toHaveBeenCalledTimes(2);
+  expect(releaseLabelTextures).toHaveBeenLastCalledWith(applied.at(-1));
 });
 
-it("does no texture work in 2D, refreshes on return, and releases a parked tab exactly once", async () => {
+it("drops stale textures on a 2D edit, rebuilds on return and frees the replacement when closed", async () => {
   const view = editor();
   await view.show("can");
   await view.show(null);
@@ -150,14 +158,17 @@ it("does no texture work in 2D, refreshes on return, and releases a parked tab e
   await view.show(null, edited);
   await act(() => vi.advanceTimersByTimeAsync(500));
   expect(applied).toHaveLength(1);
+  expect(releaseLabelTextures).toHaveBeenLastCalledWith(applied[0]);
+  expect(lifetime.dispose).toHaveBeenCalledTimes(1);
   await view.show("can", edited);
   expect(applied).toHaveLength(2);
   expect(applied[1]).not.toBe(applied[0]);
-  await view.show(null);
+  await view.show(null, edited);
   view.close();
-  expect(lifetime.dispose).toHaveBeenCalledTimes(1);
+  expect(releaseLabelTextures).toHaveBeenLastCalledWith(applied[1]);
+  expect(lifetime.dispose).toHaveBeenCalledTimes(2);
   await act(() => vi.advanceTimersByTimeAsync(30_000));
-  expect(lifetime.dispose).toHaveBeenCalledTimes(1);
+  expect(lifetime.dispose).toHaveBeenCalledTimes(2);
 });
 
 it.each(["idle", "zoom", "park", "edit"] as const)("only refines the current first frame on %s", async action => {
@@ -202,8 +213,10 @@ it("discards an incomplete scene instead of retaining a failed asset load", asyn
     await view.show("flat");
     await view.show(null);
     expect(lifetime.dispose).toHaveBeenCalledTimes(1);
+    expect(releaseLabelTextures).toHaveBeenLastCalledWith(applied[0]);
     await view.show("flat");
     expect(lifetime.created).toHaveBeenCalledTimes(2);
+    expect(buildLabelTextures).toHaveBeenCalledTimes(2);
   } finally {
     view.close();
   }
@@ -222,13 +235,14 @@ async function enter(layers: Layer[], source: CanvasRenderSource) {
   await act(async () => { root.unmount(); });
 }
 
-it("reuses the last entry's textures when the label hasn't changed", async () => {
+it("does not borrow a previous mounted view's plates, even for unchanged inputs", async () => {
   const layers: Layer[] = [], source = newSource();
   await enter(layers, source);
   await enter(layers, source);
-  expect(buildLabelTextures).toHaveBeenCalledTimes(1);
+  expect(buildLabelTextures).toHaveBeenCalledTimes(2);
+  expect(buildLabelTextures.mock.calls.map((call) => (call as unknown[])[3])).toEqual([null, null]);
   expect(applied).toHaveLength(2);
-  expect(applied[1]).toBe(applied[0]);
+  expect(applied[1]).not.toBe(applied[0]);
 });
 
 it("rebuilds on entry when the label changed while in 2D", async () => {

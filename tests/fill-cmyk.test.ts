@@ -55,7 +55,12 @@ describe("CMYK in the PDF", () => {
     expect(stream).toContain("0.15 0.25 0.7 0.05 k");
   });
 
-  it("leaves hex fills on DeviceRGB and DeviceGray", async () => {
-    expect(await contentStreamText(await buildArtPdf(square("#D0B070"), assets))).not.toMatch(/ k\b/);
+  it("keeps coloured hex fills in RGB and neutral fills in grayscale", async () => {
+    const colour = await contentStreamText(await buildArtPdf(square("#ff8000"), assets));
+    expect(colour).toMatch(/1 0\.5019607843137255 0 rg\b/);
+    expect(colour).not.toMatch(/ k\b/);
+    const neutral = await contentStreamText(await buildArtPdf(square("#000000"), assets));
+    expect(neutral).toMatch(/0 g\b/);
+    expect(neutral).not.toMatch(/ (?:rg|k)\b/);
   });
 });

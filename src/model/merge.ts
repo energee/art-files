@@ -24,6 +24,15 @@ export function deepMerge<T>(base: T, patch: DeepPartial<T>): T {
   return out as T;
 }
 
+/** A null in an override clears a key. Visit only patched branches of the
+ * freshly merged record, never an untouched subtree shared with the base. */
+export function stripNulls(out: Record<string, unknown>, diff: Record<string, unknown>): void {
+  for (const [key, value] of Object.entries(diff)) {
+    if (value === null) delete out[key];
+    else if (isPlain(value) && isPlain(out[key])) stripNulls(out[key], value);
+  }
+}
+
 /** A dotted path no walk may follow. Paths come from parsed .label/.master
  *  JSON, where JSON.parse keeps "__proto__" as an own key; following it (or
  *  constructor.prototype) reaches Object.prototype, so a write or delete
@@ -40,6 +49,15 @@ export function getPath(obj: unknown, path: string): unknown {
     at = (at as Record<string, unknown>)[k];
   }
   return at;
+}
+
+/** Write to a new patch or a private clone, never to a live document. */
+export function setPath(obj: Record<string, unknown>, path: string, value: unknown): void {
+  if (unsafePath(path)) return;
+  const keys = path.split(".");
+  let at = obj;
+  for (const k of keys.slice(0, -1)) at = (at[k] ??= {}) as Record<string, unknown>;
+  at[keys[keys.length - 1]] = value;
 }
 
 /** Structural equality; a key holding `undefined` counts as absent. */

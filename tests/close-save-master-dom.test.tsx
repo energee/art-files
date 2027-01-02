@@ -1,8 +1,8 @@
 // close-save-master-dom.test.tsx — closing a tab with unsaved master edits
 // (issue #159). The editor's own saveSlot still writes only the .label; the
 // close prompt's Save writes BOTH: the master first (masterSaveSlot — straight
-// to the file when the label has nothing to promote, else the Save Master
-// review in place of the prompt, never both at once), then the .label, and
+// to the file when there is nothing to promote and no other known labels,
+// else a Save Master review replaces the prompt), then the .label, and
 // closes the tab. A cancelled or failed master save cancels the close; a
 // master save that leaves nothing unsaved closes the tab without saving the
 // .label again; an editor that unmounts mid-review resolves it as not saved.
@@ -66,7 +66,8 @@ async function mountEditor() {
 /** A master edit: select the Volume row, then Delete removes the layer from
  *  the master (Add layer is a label edit since it lands in the .label). */
 async function editMaster() {
-  const row = document.querySelector('[data-layer-id="volume"] [data-slot="sidebar-menu-button"]') as HTMLElement;
+  const row = Array.from(document.querySelectorAll<HTMLElement>('[data-layer-id="volume"] [data-slot="sidebar-menu-button"]'))
+    .find((element) => !element.closest(".hidden"))!;
   await act(async () => { row.click(); });
   await act(async () => {
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
@@ -82,7 +83,7 @@ const closePrompt = () =>
     .find((d) => d.textContent?.includes("will be lost")) ?? null;
 
 it.each([true, false])(
-  "close-prompt Save saves the label and lets the tab close (master edit: %s)",
+  "the editor's own Save writes only the label, with no master review (master edit: %s)",
   async (masterEdit) => {
     const { saveSlot, onMeta } = await mountEditor();
     if (masterEdit) await editMaster();
@@ -129,10 +130,26 @@ const nothingMounted = () => vi.waitFor(() => expect(document.querySelectorAll(
   '[data-slot="dialog-overlay"], [data-slot="dialog-content"]')).toHaveLength(0));
 
 async function pressCloseSave() {
-  const close = document.querySelector('[role="tab"] + button') as HTMLElement;
+  const close = document.querySelector('[role="tab"][aria-selected="true"] + button') as HTMLElement;
   await act(async () => { close.click(); });
   await act(async () => { button(closePrompt()!, "Save").click(); });
 }
+
+it("a structural-only close reviews affected open labels before writing", async () => {
+  await render(createElement(TabsShell));
+  await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="New tab"]')!.click(); });
+  expect(tabCount()).toBe(2);
+  await editMaster();
+  await pressCloseSave();
+  await vi.waitFor(() => expect(reviewOpen()).toBe(true), { timeout: 5000 });
+  const impact = review().querySelector('section[aria-label="Affected existing labels"]')!;
+  expect(impact.textContent).toContain("Untitled");
+  expect(impact.textContent).toContain("Unsaved tab");
+  expect(savedNames).toEqual([]);
+  await act(async () => { button(review(), "Cancel").click(); });
+  expect(tabCount()).toBe(2);
+  expect(savedNames).toEqual([]);
+});
 
 it("Save with master edits and nothing to promote writes the master, then the label, and closes", async () => {
   await render(createElement(TabsShell));
@@ -172,10 +189,17 @@ it("Save with something to promote swaps the prompt for the review; cancelling i
 
 it("a saved review goes on to save the .label and close the tab", async () => {
   await openReviewFromPrompt();
+  expect(document.querySelector('[data-layer-id="volume"]')).toBeNull();
+  // The review opens before the affected-label check finishes. A click on
+  // the disabled action is discarded, not queued for after the check.
+  await vi.waitFor(() => expect(button(review(), "Save Master").disabled).toBe(false));
   await act(async () => { button(review(), "Save Master").click(); });
   await vi.waitFor(() => expect(savedNames).toHaveLength(2));
   expect(savedNames).toEqual([expect.stringMatching(/\.master$/), expect.stringMatching(/\.label$/)]);
   await nothingMounted();
+  // Closing the sole edited tab creates a pristine replacement, not just a
+  // closed review. The removed Volume layer is back in that new document.
+  expect(document.querySelector('[data-layer-id="volume"]')).not.toBeNull();
 });
 
 it("Save closes the tab after the master when the .label was already saved", async () => {
@@ -190,6 +214,7 @@ it("Save closes the tab after the master when the .label was already saved", asy
   await nothingMounted();
   // The master only: nothing was left for a second .label write.
   expect(savedNames).toEqual([expect.stringMatching(/\.label$/), expect.stringMatching(/\.master$/)]);
+  expect(document.querySelector('[data-layer-id="volume"]')).not.toBeNull();
 }, 15000);
 
 it("an editor that unmounts mid-review resolves the close prompt's review as not saved", async () => {

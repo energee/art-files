@@ -3,8 +3,8 @@
 // masterCache's store helper), keyed `<launch id>:<tab id>`. A clean save
 // or a tab close drops its snapshot; a crash, a WebView kill or a forced
 // quit leaves it behind, and the next launch offers it back (TabsShell).
-// A desktop snapshot also records the file its tab was bound to, and that
-// file's mtime when the tab bound or saved it, which canRebind checks before
+// A desktop snapshot also records the file its tab was bound to, and the
+// content version actually opened or saved, which canRebind checks before
 // the restored tab may take the file back. A tab with unsaved master edits
 // also keeps its master, since a .label only names one (#692).
 // A snapshot written with SnapshotArt holds only label.json; its art sits in a
@@ -12,8 +12,12 @@
 // after typing neither re-zips nor rewrites it (#717). Older snapshots are one
 // record holding a whole .label; earlierSnapshots hands back either as that.
 // Best-effort like masterCache: a failed write just means nothing to offer.
+import type { FileVersion } from "@/fileVersions";
 import { RECOVERY_STORE, run } from "@/masterCache";
 import { joinLabel } from "@/model/files";
+import { t } from "@/i18n";
+import { baseName, errMsg } from "@/lib/utils";
+import { notify } from "@/notify";
 
 /** A tab's unsaved master edits as packMaster bytes: `edited` is the master
  *  the tab held, `base` the one it was last opened or saved as, which keeps
@@ -24,13 +28,14 @@ export type RecoveredMaster = { edited: Uint8Array; base: Uint8Array };
 
 /** `filePath`: the desktop file the tab was bound to, if any. Optional
  *  because snapshots written before it, and every browser snapshot, have none.
- *  `fileModifiedAt`: that file's mtime when the tab last bound or saved it —
- *  the baseline canRebind compares against.
+ *  `fileVersion`: the content digest and mtime actually opened or saved.
+ *  `fileModifiedAt`: the legacy mtime-only baseline. Kept for older snapshots,
+ *  but never enough to authorize reconnecting a file.
  *  `master`: set while the master has unsaved edits; absent, and on snapshots
  *  from before it, the master reopens from disk.
  *  `splitArt`: `bytes` is label.json alone, its art in the record at artKey. */
 export type RecoverySnapshot = {
-  name: string; bytes: Uint8Array; savedAt: number; filePath?: string; fileModifiedAt?: number;
+  name: string; bytes: Uint8Array; savedAt: number; filePath?: string; fileModifiedAt?: number; fileVersion?: FileVersion;
   master?: RecoveredMaster; splitArt?: boolean;
 };
 /** A snapshot an earlier launch left, with the key that drops it. */
@@ -132,17 +137,29 @@ export async function earlierSnapshots(): Promise<Recoverable[]> {
     // A write that aborted can leave the label without its art record; a label
     // missing its art is not worth offering. The record stays for a later launch.
     if (snap.splitArt && !art) return null;
-    return { ...snap, key, bytes: art ? joinLabel(art, snap.bytes) : snap.bytes };
+    try {
+      return { ...snap, key, bytes: art ? joinLabel(art, snap.bytes) : snap.bytes };
+    } catch (error) {
+      // One damaged document must not prevent the other tabs from recovering.
+      // Keep its records untouched rather than opening a label without its art.
+      notify.error(t("Could not restore {{file}}. Its recovery copy has been kept.", { file: baseName(snap.name) }),
+        { id: `recovery:${key}`, description: errMsg(error) });
+      return null;
+    }
   }));
   return snaps.filter((s) => s !== null).sort((a, b) => a.savedAt - b.savedAt);
 }
 
-/** Whether a restored tab may take its file back, so Save writes there
- *  instead of asking where. Only when that cannot overwrite newer work: the
- *  file still exists (`modifiedAt` is null when it is gone), still has the
- *  mtime the tab recorded when it bound or saved it — so nothing wrote it
- *  since, even before the snapshot — and no open tab holds it (`openPaths`).
- *  A snapshot without that baseline never rebinds. */
-export const canRebind = (snap: RecoverySnapshot, modifiedAt: number | null, openPaths: readonly string[]) =>
-  !!snap.filePath && snap.fileModifiedAt !== undefined && modifiedAt === snap.fileModifiedAt
+/** Reconnect only the exact file last opened or saved, not the unsaved
+ *  snapshot's bytes. Both content and a known mtime must match, and no open
+ *  tab may hold the path. Legacy mtime-only snapshots still restore their
+ *  work, but Save asks where. Unknown checks never grant an overwrite target. */
+export const canRebind = (
+  snap: Pick<RecoverySnapshot, "filePath" | "fileVersion">,
+  version: FileVersion | null | undefined,
+  openPaths: readonly string[],
+) =>
+  !!snap.filePath && !!snap.fileVersion?.digest && !!version?.digest
+  && Number.isFinite(snap.fileVersion.modifiedAt) && snap.fileVersion.modifiedAt !== null
+  && version.modifiedAt === snap.fileVersion.modifiedAt && version.digest === snap.fileVersion.digest
   && !openPaths.includes(snap.filePath);

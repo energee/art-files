@@ -10,6 +10,7 @@
 // byte-identical on round-trip.
 import { strFromU8, strToU8, Unzip, UnzipInflate, type Zippable } from "fflate";
 import { t } from "@/i18n";
+import { updateZipCrc } from "./zipCrc";
 import type { Face } from "./plan";
 import type { ImportedFontId } from "./fontCatalog";
 
@@ -148,30 +149,153 @@ export async function readArchiveFile(file: File): Promise<Uint8Array> {
  *  work of inflating. Unknown files never inflate. The limits allow large
  *  print assets without an unbounded ZIP; packAssets enforces the same ones
  *  on save, so the app never writes a file it would refuse to reopen. */
-export function unpackArchive(bytes: Uint8Array): Record<string, Uint8Array> {
+export function unpackArchive(bytes: Uint8Array, include?: (name: string) => boolean): Record<string, Uint8Array> {
+  rejectArtworkFile(bytes);
+  const wanted = (name: string) =>
+    (/^(?:master|label|config)\.json$/.test(name) || assetEntry(name)) && (!include || include(name));
+  // Streaming Unzip deliberately accepts missing ZIP footers and does not
+  // verify checksums. Validate the directory before accepting any contents.
+  const expected = archiveDirectory(bytes, wanted);
   const files: Record<string, Uint8Array> = {};
+  const started = new Set<string>();
   let total = 0;
+  let readError: Error | undefined;
   const unzip = new Unzip((file) => {
-    if (!/^(?:master|label|config)\.json$/.test(file.name) && !assetEntry(file.name)) return;
+    const entry = expected.get(file.name);
+    if (!entry) return;
+    if (started.has(file.name)) throw corruptArchive();
+    started.add(file.name);
     const chunks: Uint8Array[] = [];
     let size = 0;
+    let checksum = 0;
     file.ondata = (err, chunk, final) => {
       if (err) throw err;
       size += chunk.length;
       total += chunk.length;
-      if (size > FILE_CAP || total > TOTAL_CAP || (file.originalSize !== undefined && size > file.originalSize))
-        throw tooLarge(file.name);
+      if (size > FILE_CAP || total > TOTAL_CAP || (file.originalSize !== undefined && size > file.originalSize)) {
+        readError = tooLarge(file.name);
+        throw readError;
+      }
+      checksum = updateZipCrc(checksum, chunk);
       chunks.push(chunk);
-      if (final) files[file.name] = chunks.length === 1 ? chunks[0] : concat(chunks, size);
+      if (final) {
+        if (size !== entry.size || checksum !== entry.crc) throw corruptArchive();
+        files[file.name] = chunks.length === 1 ? chunks[0] : concat(chunks, size);
+      }
     };
-    // Refuse before inflating anything when the directory already admits it.
-    if ((file.originalSize ?? 0) > FILE_CAP) throw tooLarge(file.name);
+    if (entry.size > FILE_CAP || (file.originalSize ?? 0) > FILE_CAP) {
+      readError = tooLarge(file.name);
+      throw readError;
+    }
     file.start();
   });
   unzip.register(UnzipInflate);
-  for (let at = 0; at < bytes.length; at += 65536)
-    unzip.push(bytes.subarray(at, at + 65536), at + 65536 >= bytes.length);
+  try {
+    for (let at = 0; at < bytes.length; at += 65536)
+      unzip.push(bytes.subarray(at, at + 65536), at + 65536 >= bytes.length);
+  } catch {
+    throw readError ?? corruptArchive();
+  }
+  if (Object.keys(files).length !== expected.size) throw corruptArchive();
   return files;
+}
+
+const corruptArchive = () => new Error(t("Archive is damaged or incomplete. Open a known-good copy or restore a backup."));
+
+/** A phone picker may offer every file, including artwork renamed .master.
+ * Recognize contents, never the filename or MIME type. Unknown bytes still
+ * go through the complete archive validation rather than guessing a format. */
+function rejectArtworkFile(bytes: Uint8Array): void {
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) return;
+  const header = strFromU8(bytes.subarray(0, 12), true);
+  if (header.startsWith("%PDF-"))
+    throw new Error(t("This is a PDF, not an editable Captiva document. Choose a .label file for Open Label or a .master file for Open Master."));
+  const image = header.startsWith("\x89PNG\r\n\x1a\n") || header.startsWith("\xff\xd8\xff")
+    || header.startsWith("GIF87a") || header.startsWith("GIF89a")
+    || (header.startsWith("RIFF") && header.slice(8) === "WEBP")
+    || header.startsWith("II\x2a\x00") || header.startsWith("MM\x00\x2a")
+    || header.startsWith("BM");
+  // Only inspect a short text prefix for SVG, not the entire picked file.
+  const svg = !image && /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|\/?>)/i
+    .test(strFromU8(bytes.subarray(0, 1024), true).replace(/^\xef\xbb\xbf/, ""));
+  if (image || svg)
+    throw new Error(t("This is an image, not a Captiva document. To add artwork, use Browse on an image layer. To open a document, choose a .label or .master file."));
+}
+
+/** Read only metadata here. Inflation remains streamed and bounded above,
+ * including when a damaged directory understates the uncompressed sizes. */
+function archiveDirectory(bytes: Uint8Array, wanted: (name: string) => boolean): Map<string, { size: number; crc: number }> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  function uint(at: number, length: 2 | 4 | 8): number {
+    if (at < 0 || at + length > bytes.length) throw corruptArchive();
+    if (length === 2) return view.getUint16(at, true);
+    if (length === 4) return view.getUint32(at, true);
+    const value = view.getUint32(at, true) + view.getUint32(at + 4, true) * 0x100000000;
+    if (!Number.isSafeInteger(value)) throw corruptArchive();
+    return value;
+  }
+  let end = bytes.length - 22;
+  const earliest = Math.max(0, end - 65535);
+  while (end >= earliest && (uint(end, 4) !== 0x06054b50 || end + 22 + uint(end + 20, 2) !== bytes.length)) end--;
+  if (end < earliest || uint(end + 4, 2) || uint(end + 6, 2)) throw corruptArchive();
+  let count = uint(end + 10, 2);
+  let size = uint(end + 12, 4);
+  let start = uint(end + 16, 4);
+  let directoryEnd = end;
+  if (end >= 20 && uint(end - 20, 4) === 0x07064b50) {
+    const zip64 = uint(end - 12, 8);
+    if (uint(end - 16, 4) || uint(end - 4, 4) !== 1 || uint(zip64, 4) !== 0x06064b50
+      || zip64 + 12 + uint(zip64 + 4, 8) !== end - 20
+      || uint(zip64 + 16, 4) || uint(zip64 + 20, 4)
+      || uint(zip64 + 24, 8) !== uint(zip64 + 32, 8)) throw corruptArchive();
+    count = uint(zip64 + 32, 8);
+    size = uint(zip64 + 40, 8);
+    start = uint(zip64 + 48, 8);
+    directoryEnd = zip64;
+  } else if (uint(end + 8, 2) !== count) throw corruptArchive();
+  if (start + size !== directoryEnd || count > size / 46) throw corruptArchive();
+  const entries = new Map<string, { size: number; crc: number }>();
+  let at = start;
+  for (let i = 0; i < count; i++) {
+    if (at + 46 > directoryEnd || uint(at, 4) !== 0x02014b50) throw corruptArchive();
+    const nameLength = uint(at + 28, 2);
+    const extraStart = at + 46 + nameLength;
+    const extraEnd = extraStart + uint(at + 30, 2);
+    const next = extraEnd + uint(at + 32, 2);
+    if (next > directoryEnd || uint(at + 34, 2)) throw corruptArchive();
+    let unpacked = uint(at + 24, 4);
+    let packed = uint(at + 20, 4);
+    let local = uint(at + 42, 4);
+    if (unpacked === 0xffffffff || packed === 0xffffffff || local === 0xffffffff) {
+      let extra = extraStart;
+      while (extra + 4 <= extraEnd && uint(extra, 2) !== 1) extra += 4 + uint(extra + 2, 2);
+      if (extra + 4 > extraEnd || extra + 4 + uint(extra + 2, 2) > extraEnd) throw corruptArchive();
+      const limit = extra + 4 + uint(extra + 2, 2);
+      extra += 4;
+      const wide = () => {
+        if (extra + 8 > limit) throw corruptArchive();
+        const value = uint(extra, 8);
+        extra += 8;
+        return value;
+      };
+      if (unpacked === 0xffffffff) unpacked = wide();
+      if (packed === 0xffffffff) packed = wide();
+      if (local === 0xffffffff) local = wide();
+    }
+    const nameBytes = bytes.subarray(at + 46, extraStart);
+    const name = strFromU8(nameBytes, !(uint(at + 8, 2) & 2048));
+    if (uint(local, 4) !== 0x04034b50 || local + 30 + uint(local + 26, 2) + uint(local + 28, 2) + packed > start
+      || uint(local + 26, 2) !== nameLength || uint(local + 8, 2) !== uint(at + 10, 2)) throw corruptArchive();
+    for (let n = 0; n < nameLength; n++)
+      if (bytes[local + 30 + n] !== nameBytes[n]) throw corruptArchive();
+    if (wanted(name)) {
+      if (entries.has(name)) throw corruptArchive();
+      entries.set(name, { size: unpacked, crc: uint(at + 16, 4) });
+    }
+    at = next;
+  }
+  if (at !== directoryEnd) throw corruptArchive();
+  return entries;
 }
 
 function concat(chunks: Uint8Array[], size: number): Uint8Array {

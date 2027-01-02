@@ -16,6 +16,27 @@ File → Export, the palette, `⌘E` and `⇧⌘E`:
 
 With **Settings → Export as** set to **Art + mask**, `⌘E` and `⇧⌘E` save art + mask pairs instead (see [Two-file export](#two-file-export)).
 
+## Print preflight
+
+Choose **Print Preflight…** in the toolbar on wide screens, or File → Export → **Print Preflight…** on any screen, to check the current label without writing a file. Exports run the same check automatically. **Show layer** stops the export and moves focus to the affected layer's editor. **Cancel** writes nothing.
+
+With no blocking errors, you can go straight from the standalone check to **Artwork approval…**. Opening this review doesn't approve anything. Check the label name, output settings and any recommendations before you save the proof.
+
+**Artwork approval** also checks the exact PDF being saved, not the screen preview. Each active UPC-A, EAN-13, Code 128 and QR layer with a value must decode to that value from the process artwork at both 300 and 600 dpi. Unreadable or mismatched codes prevent a new approval, even if you accepted a preflight recommendation. You can still export a regular PDF for testing. [What's in the printer ZIP](/docs/files).
+
+**Blocking errors**, such as an invalid barcode or missing referenced artwork, must be fixed before export. **Recommendations** are print risks to review with your printer. **Export anyway** accepts those risks for this export only.
+
+- Reattach missing images or turn off the affected layers. Empty optional artwork slots aren't warnings.
+- Check text below 6 pt, long words that exceed their wrap width, overlapping lines, and substituted font weights. Resolve missing fonts before printing.
+- Check barcode digit spacing, contrast and the empty border around each barcode and QR code (the quiet zone). Keep the entire border inside trim. A **Solid background** can protect against artwork underneath, but it can't hide anything drawn on top. Move overlapping layers clear.
+- Check QR web addresses against the intended product. A successful scan confirms the encoded value, not the destination. Scan a physical proof on the intended stock.
+- Aim for at least 300 ppi at the placed size. Cropping doesn't improve resolution.
+- Check bleed below 4.56 pt per side and images that reach the cut without extending through the configured bleed. The check uses image bounds, not individual transparent pixels.
+
+Where available, choose **Preview correction** to compare the original and proposed artwork. You can widen a text box, enlarge small type, increase line spacing, move a code inside trim or use dark codes on a solid light background. Choose **Back to issues** to leave the artwork alone or **Apply correction to this label** to make one undoable change. Check the layout again and restart export. Shared master defaults are unchanged.
+
+These checks use the output layout, not the zoomed preview. Your printer’s specifications take precedence.
+
 ## Illustrator export
 
 **Export Illustrator (.ai)** always writes one PDF-compatible file, even in **Art + mask** mode. Text, barcode digits and keylines become filled paths, not editable type or live strokes. Photos, raster logos, textures and uploaded masks stay embedded images. Keep the `.label` for text edits.
@@ -53,7 +74,7 @@ In a browser each output file has its own save dialog or download. Where there i
 
 Exports do not wait for the preview. They rebuild from full-size assets, preserving PDF vectors and uploaded-image resolution. **Settings → PSD resolution** controls only PSD raster resolution (default 600 DPI).
 
-If a write fails, a **Couldn't save** toast names the file and the reason. In a browser, where the mask has its own save dialog, cancelling it leaves the art file saved and offers **Export again**.
+If a write fails, a **Couldn't save** toast names the file and the reason. On desktop, Captiva finishes writing each replacement before swapping it for the previous file. This protects each file separately, **not the pair as a unit**. If the art saves but the mask fails, export both again before sending them to the printer. In a browser, cancelling the mask's save dialog leaves the art file saved and offers **Export again**.
 
 The combined PDF title is `{Name} label`. All PDF exports declare the **TrimBox** (the 8 × 5in die centred in the bleed), **BleedBox** (the whole page), and a **Producer** naming the Captiva version.
 

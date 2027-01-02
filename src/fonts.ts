@@ -22,7 +22,7 @@ import {
   FACE_WEIGHT, isImportedFontId, labelFontCss,
   type BundledFontId, type FontFamily, type FontFamilyId, type ImportedFontId,
 } from "./fontCatalog";
-import { importedFamily, importedFontId } from "./fontImport";
+import { importedFontId } from "./fontImport";
 import type { ImportedFont } from "./labelfile";
 import type { MeasureFace } from "./plan";
 import type { Assets } from "./pdf/build";
@@ -55,17 +55,23 @@ let families: ReadonlyMap<ImportedFontId, FontFamily> = new Map();
  *  file's font. */
 export async function registerImportedFont(id: ImportedFontId, font: ImportedFont): Promise<void> {
   if (await importedFontId(font) !== id) throw new Error(t("This file's font {{family}} is damaged.", { family: font.family }));
-  const known = importedFonts.get(id);
   // Same id, other bytes: only a hash collision gets here, so refuse it
   // rather than let the first font registered stand in for the second.
-  if (known) {
+  const alreadyRegistered = () => {
+    const known = importedFonts.get(id);
+    if (!known) return false;
     const same = (a: Uint8Array, b: Uint8Array) => a === b || (a.length === b.length && a.every((v, i) => v === b[i]));
     if (!(["regular", "semibold", "bold"] as const).every((f) => same(known.faces[f].bytes, font.faces[f].bytes)))
       throw new Error(t("This file's font {{family}} is damaged.", { family: font.family }));
-    return;
-  }
+    return true;
+  };
+  if (alreadyRegistered()) return;
+  const { importedFamily } = await import("./fontkit");
+  // Another tab may have registered this id while its parser was loading.
+  if (alreadyRegistered()) return;
+  const family = importedFamily(font);
   importedFonts.set(id, font);
-  families = new Map(families).set(id, importedFamily(font));
+  families = new Map(families).set(id, family);
 }
 
 /** registerImportedFont for every font a file carries. Rejects if any font is
@@ -171,9 +177,24 @@ export function loadLabelFaces(id: FontFamilyId = "poppins", others: readonly Fo
   // effect re-asks per rebuild), and the measurement canvas is reusable.
   const p: Promise<MeasureFace> = Promise.all(families.map(registerFaces)).then((): MeasureFace => {
     const ctx = unkernedContext();
+    // Planning repeats the same runs for hit boxes, plates and unchanged
+    // layers during edits. Keep exact CSS-pixel widths, never rounded ones.
+    // Bound retained strings across a long editing session.
+    const widths = new Map<string, number>();
+    let currentFont = "";
     return (text, size, face, family = id) => {
-      ctx.font = `${FACE_WEIGHT[face]} ${size}px ${labelFontCss(family)}`;
-      return ctx.measureText(text).width;
+      const font = `${FACE_WEIGHT[face]} ${size}px ${labelFontCss(family)}`;
+      const key = `${font}\n${text}`;
+      const cached = widths.get(key);
+      if (cached !== undefined) return cached;
+      if (font !== currentFont) {
+        ctx.font = font;
+        currentFont = font;
+      }
+      const width = ctx.measureText(text).width;
+      if (widths.size >= 1024) widths.clear();
+      widths.set(key, width);
+      return width;
     };
   }).catch((error) => {
     facesPromises.delete(key);

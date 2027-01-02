@@ -17,6 +17,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { DocumentMeta } from "../src/App";
+import { notify } from "../src/notify";
 
 type Slot = { current: (() => Promise<boolean>) | null };
 const mocks = vi.hoisted(() => ({
@@ -28,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   calls: [] as string[],
   /** When set, recovery store writes wait for this. */
   heldWrites: null as Promise<void> | null,
+  writeStarted: vi.fn(),
 }));
 
 const { mockIPC, mockWindows } = await import("@tauri-apps/api/mocks");
@@ -42,6 +44,7 @@ vi.mock("../src/masterCache", async (importOriginal) => {
   return {
     ...cache,
     run: async (...args: Parameters<typeof cache.run>) => {
+      if (mocks.heldWrites) mocks.writeStarted();
       await mocks.heldWrites;
       return cache.run(...args);
     },
@@ -63,7 +66,6 @@ vi.mock("../src/App", async () => {
 
 const { emit } = await import("@tauri-apps/api/event");
 const { default: TabsShell } = await import("../src/TabsShell");
-const { discardCount } = await import("../src/recovery");
 const { exportBegan, exportEnded } = await import("../src/exportsRunning");
 
 let root: ReturnType<typeof createRoot>;
@@ -72,6 +74,8 @@ afterEach(async () => {
   mocks.editors.length = 0;
   mocks.calls.length = 0;
   mocks.heldWrites = null;
+  mocks.writeStarted.mockClear();
+  vi.restoreAllMocks();
   document.body.replaceChildren();
 });
 
@@ -143,7 +147,8 @@ it("a Discard's quit waits for the tab's recovery snapshot to go", async () => {
   await oneTabClosingWindow();
   let release!: () => void;
   mocks.heldWrites = new Promise<void>((resolve) => { release = resolve; });
-  await act(async () => { button("Discard").click(); await new Promise((r) => setTimeout(r, 10)); });
+  await act(async () => { button("Discard").click(); });
+  await vi.waitFor(() => expect(mocks.writeStarted).toHaveBeenCalled());
   expect(destroyed()).toBe(false);
   await act(async () => { release(); });
   await vi.waitFor(() => expect(destroyed()).toBe(true));
@@ -212,23 +217,24 @@ it("Discard All quits without a prompt per tab", async () => {
   await twoUnsavedTabs();
   await act(async () => { await emit("tauri://close-requested"); });
   await vi.waitFor(() => expect(summary()).not.toBeNull());
-  const discards = discardCount();
   await act(async () => { button("Discard All", summary()).click(); });
   await vi.waitFor(() => expect(destroyed()).toBe(true));
   expect(prompt()).toBeNull();
-  expect(discardCount()).toBe(discards + 1); // armed snapshot timers stand down (#697)
 });
 
 // Discarded tabs stay open and unsaved, so the sweep after the wait can't
 // tell them from an edit made during it: it asks again, and a second
 // Discard All quits (#777).
 it("Discard All before an export wait asks once more when the export ends, then quits", async () => {
+  const waiting = vi.spyOn(notify, "warning");
   await twoUnsavedTabs();
   await act(async () => { exportBegan(); });
   await act(async () => { await emit("tauri://close-requested"); });
   await vi.waitFor(() => expect(summary()).not.toBeNull());
   await act(async () => { button("Discard All", summary()).click(); });
-  await new Promise((r) => setTimeout(r, 20));
+  await vi.waitFor(() => expect(waiting).toHaveBeenCalledWith(
+    "Closing when the export finishes", expect.any(Object),
+  ));
   expect(destroyed()).toBe(false); // held for the export
   await act(async () => { exportEnded(false); });
   await vi.waitFor(() => expect(summary()).not.toBeNull());

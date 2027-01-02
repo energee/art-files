@@ -2,9 +2,9 @@
 // the same ZIP layout as before (master.json / label.json + role dirs), a
 // v1 master.json refused on open, a v2 label.json handed back as `v2`
 // (it needs the master to convert), a v1 config.json handed back raw, and
-// saves that always write v3.
+// unapproved saves that still write v3, and approved saves guarded by v4.
 import { describe, expect, it } from "vitest";
-import { strToU8, zipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import {
   masterNameFromFile, packLabel, packMaster, parseLabel, serializeLabel, serializeMaster, unpackLabel, unpackMaster,
 } from "../src/model/files";
@@ -71,6 +71,44 @@ describe(".master v3 container", () => {
   });
 });
 
+describe("wrong document formats", () => {
+  it.each([
+    ["PNG", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10])],
+    ["JPEG", new Uint8Array([0xff, 0xd8, 0xff, 0xe0])],
+    ["GIF", strToU8("GIF89a")],
+    ["WebP", strToU8("RIFF1234WEBP")],
+    ["SVG", strToU8('\ufeff <?xml version="1.0"?>\n<!-- artwork --><svg xmlns="http://www.w3.org/2000/svg"/>')],
+  ])("recognizes %s content and directs artwork to an image layer", (_kind, bytes) => {
+    for (const open of [unpackMaster, unpackLabel])
+      expect(() => open(bytes)).toThrow(/image.*Browse.*image layer/);
+  });
+
+  it("distinguishes an exported PDF from an editable document", () => {
+    for (const open of [unpackMaster, unpackLabel])
+      expect(() => open(strToU8("%PDF-1.7\n"))).toThrow(/PDF.*\.label.*Open Label.*\.master.*Open Master/);
+  });
+
+  it("directs a valid document archive to the matching Open command", () => {
+    const label = packLabel({ formatVersion: 3, masterId: "lolev", enabledVariants: [], values: {} }, {});
+    expect(() => unpackMaster(label)).toThrow(/label document.*Open Label/);
+    expect(() => unpackLabel(packMaster(lolevV3(), {}))).toThrow(/master document.*Open Master/);
+    const legacy = zipSync({ "config.json": strToU8(JSON.stringify({ version: 1, ...defaultConfig() })) });
+    expect(() => unpackMaster(legacy)).toThrow(/label document.*Open Label/);
+  });
+
+  it("explains that an unrelated ZIP has no document without claiming it is damaged", () => {
+    const zip = zipSync({ "print.pdf": strToU8("%PDF-1.7\n") });
+    expect(() => unpackMaster(zip)).toThrow(/ZIP has no master document.*\.master/);
+    expect(() => unpackLabel(zip)).toThrow(/ZIP has no label document.*\.label/);
+  });
+
+  it("still identifies a truncated document as damaged rather than the wrong kind", () => {
+    const bytes = packMaster(lolevV3(), {});
+    for (const open of [unpackMaster, unpackLabel])
+      expect(() => open(bytes.subarray(0, bytes.length - 22))).toThrow(/damaged or incomplete.*backup/);
+  });
+});
+
 describe(".label v3 container", () => {
   const label: LabelFile = {
     formatVersion: 3, masterId: "lolev", masterHint: "Lolev", enabledVariants: ["collab"],
@@ -88,7 +126,7 @@ describe(".label v3 container", () => {
     expect(u.v2).toBeUndefined();
     expect(u.legacy).toBeUndefined();
     expect(u.assets.texture).toEqual({ name: "rock.png", bytes: png(1) });
-    expect(u.assets.customImages!.a1.name).toBe("m.svg");
+    expect(u.assets.customImages).toEqual({ a1: { name: "m.svg", bytes: strToU8("<svg/>") } });
   });
 
   it("a v2 label.json comes back as v2 (the master converts it)", () => {
@@ -116,12 +154,36 @@ describe(".label v3 container", () => {
   });
 
   it("refuses a label or master from a newer Captiva instead of treating it as legacy (#429)", () => {
-    expect(() => parseLabel({ formatVersion: 4, masterId: "lolev" })).toThrow(/newer version of Captiva/);
+    expect(() => parseLabel({ formatVersion: 5, masterId: "lolev" })).toThrow(/newer version of Captiva/);
     expect(() => parseLabel({ formatVersion: "3", masterId: "lolev" })).toThrow(/formatVersion/);
     expect(parseLabel({ formatVersion: 1, beerName: "x" })).toEqual({ legacy: { formatVersion: 1, beerName: "x" } });
-    expect(() => unpackLabel(zipSync({ "label.json": strToU8(JSON.stringify({ formatVersion: 4, masterId: "lolev" })) })))
+    expect(() => unpackLabel(zipSync({ "label.json": strToU8(JSON.stringify({ formatVersion: 5, masterId: "lolev" })) })))
       .toThrow(/newer version of Captiva/);
     expect(() => unpackMaster(strToU8('{"formatVersion":4}'))).toThrow(/newer version of Captiva/);
+  });
+
+  it("guards approved saves with v4 while retaining v3 approvals and leaving its input unchanged", () => {
+    const approval = { artwork: "a".repeat(64), approvedAt: 1712123400000, dpi: 300, bleedIn: 0.125,
+      cmyk: true, profile: "b".repeat(64), pair: false };
+    const approved = { ...label, approval };
+    const original = structuredClone(approved);
+    for (const formatVersion of [3, 4]) {
+      const opened = parseLabel({ ...approved, formatVersion }) as LabelFile;
+      expect(opened).toEqual(approved);
+      const packed = packLabel(opened, {});
+      expect(JSON.parse(strFromU8(unzipSync(packed)["label.json"]))).toEqual({ ...approved, formatVersion: 4 });
+      expect(unpackLabel(packed).label).toEqual(approved);
+      expect(JSON.parse(serializeLabel(opened))).toEqual({ ...approved, formatVersion: 4 });
+    }
+    expect(approved).toEqual(original);
+    const unapproved = { ...approved, approval: undefined };
+    expect(JSON.parse(serializeLabel(unapproved))).toEqual(label);
+    expect(unpackLabel(packLabel(unapproved, {})).label).toEqual(label);
+  });
+
+  it.each([3, 4])("rejects a malformed approval in format %s instead of dropping it", formatVersion => {
+    for (const approval of [null, {}, { artwork: "a".repeat(64), approvedAt: 1, dpi: 0 }])
+      expect(() => parseLabel({ ...label, formatVersion, approval })).toThrow(/approval/i);
   });
 
   it("serializeLabel writes v3 and drops nothing the file carries", () => {

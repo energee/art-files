@@ -9,16 +9,25 @@
 // boot restore that fail are simulated by mocks: no user action reaches them).
 // @vitest-environment happy-dom
 import * as nativePath from "@tauri-apps/api/path";
+import { IDBFactory } from "fake-indexeddb";
+import { masterHistory, readRevision } from "../src/masterHistory";
 import { strToU8, zipSync } from "fflate";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { defaultConfig } from "../src/defaults";
 import * as files from "../src/files";
+import * as fonts from "../src/fonts";
+import { fileVersion } from "../src/fileVersions";
 import { DEFAULT_RENDER } from "../src/settings";
+import { deferred } from "./deferred";
 import { fileDrag } from "./dom-drag";
 import { headerMessages, mountToaster, removedFlags, settle, shown, toastTitles, unmountToaster } from "./real-timer-toaster";
+import { memoryFileHandle } from "./memory-file-handle";
 import type { Command } from "../src/components/CommandMenu";
+import type * as AssetIo from "../src/assets/io";
+import type * as MasterSwitch from "../src/useMasterSwitch";
+import type * as ProjectSave from "../src/useProjectSave";
 
 const menu = vi.hoisted(() => ({
   actions: [] as Command[], renderError: null as null | ((m: string) => void),
@@ -35,6 +44,11 @@ const menu = vi.hoisted(() => ({
   remembering: false,
   /** When set, a new tab's boot restore resolves with this instead. */
   restored: null as null | Promise<unknown>,
+  assetReads: [] as Promise<unknown>[],
+  heldDecode: undefined as string | null | undefined,
+  masterToOpen: "",
+  openingMaster: null as Promise<void> | null,
+  savingProject: null as Promise<boolean> | null,
 }));
 // Written against the Lolev layers and its "lolev" id (barcode, QR, Collab),
 // so the shipped master is swapped for the Lolev fixture here. Its laurel's
@@ -45,7 +59,17 @@ vi.mock("../src/model/starterLayers", async () => {
   return {
     starterMaster: () => {
       const m = lolevMaster();
-      return { ...m, layers: m.layers.map((l) => l.id === "logo" ? { ...l, asset: "" } : l) };
+      // These races begin at the file picker, after preflight. Use a printable
+      // QR for the brewery home page, not a metallic, product-specific link.
+      for (const layer of m.layers) {
+        if (layer.kind === "image" && layer.id === "logo") layer.asset = "";
+        if (layer.kind === "qr") {
+          layer.value = "https://lolev.beer/";
+          layer.style = { fill: "#000000", layer: "white", stroke: "#FFFFFF", strokeLayer: "white", strokeWidth: 0 };
+          layer.solidBackground = true;
+        }
+      }
+      return m;
     },
   };
 });
@@ -61,10 +85,10 @@ vi.mock("../src/components/AppMenu", () => ({
 }));
 vi.mock("../src/fonts", () => ({
   importedFamilies: () => new Map(), registerImportedFonts: async () => {}, importedFontBundle: () => undefined,
-  loadLabelFaces: async () => {
+  loadLabelFaces: vi.fn(async () => {
     if (menu.fontError) throw new Error(menu.fontError);
     return (t: string, s: number) => t.length * s * 0.55;
-  },
+  }),
   labelFontCss: () => "sans-serif",
   loadFonts: async () => (await import("./fixtures")).assets.fonts,
 }));
@@ -97,6 +121,59 @@ vi.mock("../src/masters", async (importOriginal) => {
     },
   };
 });
+// Menu commands intentionally return void. Retain their real tasks rather
+// than mistaking a dispatched command for a completed save or open.
+vi.mock("../src/useProjectSave", async (importOriginal) => {
+  const projectSave = await importOriginal<typeof ProjectSave>();
+  return {
+    ...projectSave,
+    useProjectSave(...args: Parameters<typeof projectSave.useProjectSave>) {
+      const state = projectSave.useProjectSave(...args);
+      return {
+        ...state,
+        saveProject: (...saveArgs: Parameters<typeof state.saveProject>) => {
+          const saving = state.saveProject(...saveArgs);
+          menu.savingProject = saving;
+          return saving;
+        },
+      };
+    },
+  };
+});
+// Decode-race tests still stop at the visible commit instead of the full open.
+vi.mock("../src/useMasterSwitch", async (importOriginal) => {
+  const masterSwitch = await importOriginal<typeof MasterSwitch>();
+  return {
+    ...masterSwitch,
+    useMasterSwitch(...args: Parameters<typeof masterSwitch.useMasterSwitch>) {
+      const state = masterSwitch.useMasterSwitch(...args);
+      return {
+        ...state,
+        openMasterPicker: () => {
+          const opening = state.openMasterPicker();
+          menu.openingMaster = opening;
+          return opening;
+        },
+      };
+    },
+  };
+});
+vi.mock("../src/assets/io", async (importOriginal) => {
+  const io = await importOriginal<typeof AssetIo>();
+  function tracked<T>(read: (file: File) => Promise<T>) {
+    return (file: File) => {
+      const pending = read(file);
+      menu.assetReads.push(pending);
+      return pending;
+    };
+  }
+  return {
+    ...io,
+    readRaster: tracked(io.readRaster),
+    readCustomImage: tracked(io.readCustomImage),
+    readPrintMask: tracked(io.readPrintMask),
+  };
+});
 vi.mock("../src/psd/build", () => ({ buildPsd: vi.fn(async () => new Uint8Array([3])) }));
 // Destination races need the real editor's plan, but not Illustrator's outline
 // expansion. Hold a finished AI job at the same worker boundary as desktop.
@@ -109,7 +186,10 @@ vi.mock("../src/pdf/offThread", async (importOriginal) => {
   };
 });
 // The PSD plates flatten through drawPlate; here they only need a canvas.
-vi.mock("../src/canvas/draw", () => ({ drawPlate: () => undefined }));
+vi.mock(import("../src/canvas/draw"), async (original) => ({
+  ...await original(),
+  drawPlate: vi.fn(),
+}));
 // A desktop save names the file by the path the dialog returned; browsers return a
 // bare name. With `path` set, saveThrough answers as the desktop does.
 const desktopSave = vi.hoisted(() => ({
@@ -120,16 +200,27 @@ const desktopSave = vi.hoisted(() => ({
   /** The bound file's mtime on disk, and the overwrite alert's answer (#682). */
   mtime: 1,
   answer: "Cancel",
+  alerts: [] as string[],
 }));
 vi.mock("@tauri-apps/api/path", { spy: true });
 vi.mock("@tauri-apps/plugin-fs", async (importOriginal) => ({
   ...await importOriginal<typeof import("@tauri-apps/plugin-fs")>(),
   exists: async () => true,
-  stat: async () => ({ mtime: new Date(desktopSave.mtime) }),
+  readFile: async (path: string) => {
+    for (let i = desktopSave.writes.length - 1; i >= 0; i--) {
+      const saved = desktopSave.writes[i];
+      if (saved.name === path) return saved.bytes;
+    }
+    return new Uint8Array();
+  },
+  stat: async () => {
+    const mtime = desktopSave.mtime;
+    return { mtime: new Date(mtime) };
+  },
 }));
 vi.mock("@tauri-apps/plugin-dialog", async (importOriginal) => ({
   ...await importOriginal<typeof import("@tauri-apps/plugin-dialog")>(),
-  message: async () => desktopSave.answer,
+  message: async (text: string) => { desktopSave.alerts.push(text); return desktopSave.answer; },
 }));
 vi.mock("../src/files", async (importOriginal) => {
   const files = await importOriginal<typeof import("../src/files")>();
@@ -141,17 +232,24 @@ vi.mock("../src/files", async (importOriginal) => {
       desktopSave.targets.push(options.target ?? null);
       const name = options.target && "path" in options.target ? options.target.path : desktopSave.path;
       const bytes = typeof content === "function" ? content(name) : content;
+      if (await options.beforeWrite?.({ path: name }) === false) return null;
       desktopSave.writes.push({ suggested: options.name, name, bytes, target: options.target ?? null });
-      return { name, bytes, target: { path: name } };
+      // Desktop returns the version of the bytes it wrote, not an eventual
+      // stat of a destination another writer may already have changed.
+      const version = await fileVersion(bytes, desktopSave.mtime);
+      return { name, bytes, version, target: { path: name } };
     },
   };
 });
 import { DocumentEditor, type FileToOpen } from "../src/App";
+import { MasterUpdatesProvider } from "../src/masterUpdates";
+import { KnownLabelsProvider } from "../src/masterImpact";
 import { buildPsd } from "../src/psd/build";
 import { buildPdfOffThread } from "../src/pdf/offThread";
 import { lolevMaster } from "./fixtures/lolevMaster";
 import { packLabel, packMaster, unpackLabel, unpackMaster } from "../src/model/files";
 import type { ImageLayer, Master } from "../src/model/layers";
+import { resolveLayers } from "../src/model/resolveLayers";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -167,25 +265,32 @@ afterEach(async () => {
   desktopSave.writes = [];
   desktopSave.mtime = 1;
   desktopSave.answer = "Cancel";
+  desktopSave.alerts = [];
   menu.fontError = "";
   menu.promoteError = "";
   menu.restoreError = "";
   menu.holdRemember = null;
   menu.remembering = false;
   menu.restored = null;
+  menu.assetReads = [];
+  menu.heldDecode = undefined;
+  menu.masterToOpen = "";
+  menu.openingMaster = null;
+  menu.savingProject = null;
 });
 async function mount(fileToOpen: FileToOpen | null = null, twoFilePdfExport = false) {
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await mountToaster();
   const saveSlot: { current: (() => Promise<boolean>) | null } = { current: null };
+  const masterSaveSlot: typeof saveSlot = { current: null };
   const onMeta = vi.fn();
   const props = {
-    active: true, fileToOpen, onOpenSettled: vi.fn(), onMeta, saveSlot,
+    active: true, fileToOpen, onOpenSettled: vi.fn(), onMeta, saveSlot, masterSaveSlot,
     render: { ...DEFAULT_RENDER, twoFilePdfExport }, onRenderChange: vi.fn(), onOpenProject: vi.fn(),
     onNewTab: vi.fn(), onCloseTab: vi.fn(), onCheckForUpdates: vi.fn(), tabStripHost: vi.fn(),
   };
   await act(async () => root.render(createElement(DocumentEditor, props)));
-  return { saveSlot, onMeta, props };
+  return { saveSlot, masterSaveSlot, onMeta, props };
 }
 async function toggle(id: string) {
   const b = document.querySelector(`[data-layer-id="${id}"] button[aria-label$=": enabled"]`) as HTMLButtonElement;
@@ -194,18 +299,46 @@ async function toggle(id: string) {
 }
 function picker(write: (bytes: Uint8Array) => Promise<void> = async () => {}, name = "Beer.label") {
   /** The last step of a write: once it has run, the save is about to report. */
-  const close = vi.fn(async () => {});
-  const handle = { name, createWritable: vi.fn(async () => ({ write, close })) };
+  let committed = new Uint8Array();
+  let staged = committed;
+  const close = vi.fn(async () => { committed = staged; });
+  const handle = {
+    name, getFile: vi.fn(async () => new File([committed as unknown as BlobPart], name, { lastModified: 1 })),
+    createWritable: vi.fn(async () => ({
+      write: async (bytes: Uint8Array) => { await write(bytes); staged = bytes as Uint8Array<ArrayBuffer>; },
+      close, abort: async () => {},
+    })),
+  };
   const pick = vi.fn(async () => handle);
   vi.stubGlobal("showSaveFilePicker", pick);
   return { handle, pick, close };
 }
+
+/** The write callback sees staged bytes. A subsequent label save must wait
+ * for the fork to be committed and adopted by the editor. */
+async function reopenSavedMaster(handle: ReturnType<typeof picker>["handle"]) {
+  await shown(`Saved ${handle.name}`);
+  return unpackMaster(new Uint8Array(await (await handle.getFile()).arrayBuffer()));
+}
+
+/** Hold the actual write, after picker, version and overwrite checks. */
+function heldWrite(name = "Beer.master") {
+  const entered = deferred<void>();
+  const gate = deferred<void>();
+  const write = vi.fn(() => { entered.resolve(); return gate.promise; });
+  const started = async () => {
+    await entered.promise;
+    expect(write).toHaveBeenCalledOnce();
+  };
+  return { ...picker(write, name), started, finish: gate.resolve };
+}
+
 it("keeps edits made during a write dirty and refuses close-after-save (#263)", async () => {
-  let finish!: () => void;
-  picker(() => new Promise<void>((resolve) => { finish = resolve; }));
+  const { started, finish } = heldWrite("Beer.label");
   const { saveSlot, onMeta } = await mount();
   let saving!: Promise<boolean>;
   await act(async () => { saving = saveSlot.current!(); });
+  await started();
   await toggle("warning");
   let saved: boolean | undefined;
   await act(async () => { finish(); saved = await saving; });
@@ -219,7 +352,7 @@ it("reports a refused write without downloading or clearing dirty (#265)", async
   await toggle("warning");
   await act(async () => { expect(await saveSlot.current!()).toBe(false); });
   expect(onMeta.mock.lastCall?.[0]).toMatchObject({ dirty: true });
-  await shown("Could not save label: Permission refused");
+  await shown("Restore permission or use Save As");
   expect(document.querySelector("[data-sonner-toast]")!.getAttribute("data-type")).toBe("error");
   expect(download).not.toHaveBeenCalled();
 }, 30_000);
@@ -231,9 +364,9 @@ it("the same save failure twice shows one toast with the latest text", async () 
   await act(async () => { expect(await saveSlot.current!()).toBe(false); });
   await shown("Could not save label: Permission refused");
   await act(async () => { expect(await saveSlot.current!()).toBe(false); });
-  await shown("Could not save label: Disk full");
+  await shown("Could not save label: Storage is full.");
   await settle();
-  expect(toastTitles()).toEqual(["Could not save label: Disk full"]);
+  expect(toastTitles()).toEqual([expect.stringContaining("Could not save label: Storage is full.")]);
 }, 30_000);
 // A failed Save is a problem with that Save: the next one that works ends it.
 it("a save failure's toast goes when the next save succeeds", async () => {
@@ -241,7 +374,7 @@ it("a save failure's toast goes when the next save succeeds", async () => {
   picker(async () => { if (!attempts++) throw new Error("Disk full"); });
   const { saveSlot } = await mount();
   await act(async () => { expect(await saveSlot.current!()).toBe(false); });
-  await shown("Could not save label: Disk full");
+  await shown("Could not save label: Storage is full.");
   await act(async () => { expect(await saveSlot.current!()).toBe(true); });
   await vi.waitFor(() => expect(toastTitles()).toEqual([]), { timeout: 3000 });
 }, 30_000);
@@ -253,9 +386,7 @@ it("a successful save leaves an open failure's toast up", async () => {
   const failure = toastTitles();
   expect(failure).toHaveLength(1);
   await act(async () => { expect(await saveSlot.current!()).toBe(true); });
-  // Long enough for a dismissal to reach the toast: Sonner marks it removed
-  // (data-removed) before its exit finishes.
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 600)); });
+  await settle();
   expect(toastTitles()).toEqual(failure);
   expect(document.querySelector("[data-sonner-toast]")!.getAttribute("data-removed")).toBe("false");
 }, 30_000);
@@ -264,7 +395,7 @@ it("a cancelled Save As preserves the original target (#265)", async () => {
   const { saveSlot, onMeta } = await mount();
   await act(async () => { expect(await saveSlot.current!()).toBe(true); });
   pick.mockRejectedValueOnce(new DOMException("Cancelled", "AbortError"));
-  await act(async () => menu.actions.find((c) => c.id === "project-save-as")!.run());
+  await run("project-save-as");
   expect(onMeta.mock.lastCall?.[0].title).toBe("Beer");
   await toggle("warning");
   await act(async () => { expect(await saveSlot.current!()).toBe(true); });
@@ -277,7 +408,7 @@ it("an unnamed label follows its desktop filename through Open and Save As", asy
   vi.mocked(nativePath.basename).mockResolvedValueOnce("Original.label");
   vi.spyOn(files, "readNativeFile").mockResolvedValue(label);
   const { onMeta, props } = await mount({ seq: 1, path: "/labels/Original.label" });
-  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1, false));
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1));
   expect(onMeta.mock.lastCall?.[0]).toMatchObject({ title: "Original", dirty: false });
 
   desktopSave.path = "/labels/Second batch.v2.LABEL";
@@ -290,7 +421,7 @@ it("an unnamed label follows its desktop filename through Open and Save As", asy
 it("uses the filename over a filled Name layer on Open and Save As", async () => {
   const label = packLabel({ formatVersion: 3, masterId: "lolev", enabledVariants: [], values: { name: "Hazy IPA" } }, {});
   const { onMeta, props } = await mount({ seq: 1, file: new File([label as unknown as BlobPart], "draft.label") });
-  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1, false));
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1));
   expect(onMeta.mock.lastCall?.[0].title).toBe("draft");
   desktopSave.path = "/labels/final.label";
   await run("project-save-as");
@@ -302,7 +433,7 @@ it("uses the filename over a filled Name layer on Open and Save As", async () =>
 it("an open reports the tab's new meta before it settles", async () => {
   const label = packLabel({ formatVersion: 3, masterId: "lolev", enabledVariants: [], values: {} }, {});
   const { onMeta, props } = await mount({ seq: 1, file: new File([label as unknown as BlobPart], "beer.label") });
-  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1, false), { timeout: 5000 });
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1), { timeout: 5000 });
   const opened = onMeta.mock.calls.findIndex(([meta]) => !meta.dirty);
   expect(opened).toBeGreaterThanOrEqual(0);
   expect(onMeta.mock.calls[opened][0]).toMatchObject({ title: "beer", filePath: null });
@@ -310,37 +441,89 @@ it("an open reports the tab's new meta before it settles", async () => {
 }, 30_000);
 
 /** The Save Master review loads on first open (#410): wait for its row. */
-const reviewRow = (id: string) => vi.waitFor(() => {
-  const row = document.querySelector(`[data-row="${id}"]`);
-  if (!row) throw new Error(`no review row ${id}`);
+async function reviewRow(id: string) {
+  const row = await vi.waitFor(async () => {
+    await act(async () => {});
+    const row = document.querySelector(`[data-row="${id}"]`);
+    if (!row) throw new Error(`no review row ${id}`);
+    return row;
+  }, { timeout: 5000 });
+  const details = row.closest("details");
+  if (details && !details.open) {
+    await act(async () => details.querySelector("summary")!.click());
+  }
   return row;
-}, { timeout: 5000 });
+}
+
+async function addPrivateText() {
+  const previous = new Set([...document.querySelectorAll("[data-layer-id]")].map((row) => row.getAttribute("data-layer-id")));
+  const trigger = document.querySelector('[aria-label="Add layer"]') as HTMLElement;
+  await act(async () => {
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"])
+      trigger.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 }));
+    trigger.click();
+  });
+  const text = [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.trim() === "Text") as HTMLElement;
+  await act(async () => text.click());
+  const row = [...document.querySelectorAll("[data-layer-id]")].find((item) => !previous.has(item.getAttribute("data-layer-id")))!;
+  return row.getAttribute("data-layer-id")!;
+}
+
+it("Save Master As leaves an unchecked added layer private to the label", async () => {
+  const { handle } = picker(undefined, "fork.master");
+  const { saveSlot } = await mount();
+  const id = await addPrivateText();
+  await run("master-save-as");
+  const row = await reviewRow(`promote-${id}-layer`);
+  expect((row.closest("label")!.querySelector("input") as HTMLInputElement).checked).toBe(false);
+  await acceptDialog("Save Master As");
+  const { master } = await reopenSavedMaster(handle);
+  expect(master.layers.some((layer) => layer.id === id)).toBe(false);
+  const saved = await savedAssets(saveSlot);
+  expect(saved.label?.overrides?.[id]).toMatchObject({ kind: "text" });
+  expect(saved.label?.masterId).toBe(master.id);
+});
+
+it.each(["edit", "delete"] as const)("a promoted added layer preserves a later %s during the master write", async (change) => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let written: Uint8Array | undefined;
+  picker(async (bytes) => { written = bytes; await held; }, "promoted.master");
+  const { saveSlot } = await mount();
+  const id = await addPrivateText();
+  await saveMasterPromoting(`promote-${id}-layer`);
+  await vi.waitFor(() => expect(written).toBeDefined());
+  if (change === "edit") await toggle(id);
+  else {
+    const row = document.querySelector(`[data-layer-id="${id}"] [data-slot="sidebar-menu-button"]`) as HTMLElement;
+    await act(async () => row.click());
+    await act(async () => row.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true })));
+    expect(document.querySelector(`[data-layer-id="${id}"]`)).toBeNull();
+  }
+  await act(async () => release());
+  await shown("Saved promoted.master");
+  const { master } = unpackMaster(written!);
+  expect(master.layers.find((layer) => layer.id === id)).toMatchObject({ kind: "text", enabled: true });
+  const saved = await savedAssets(saveSlot);
+  const resolved = resolveLayers(master, saved.label!.enabledVariants, saved.label!.values, saved.label!.overrides);
+  expect(resolved.warnings).toEqual([]);
+  expect(saved.label?.overrides?.[id]).toMatchObject({ enabled: false });
+  expect(resolved.layers.some((layer) => layer.id === id)).toBe(false);
+});
 
 it("Save Master preserves a newer edit to a promoted field (#263)", async () => {
-  let finish!: () => void;
-  picker(() => new Promise<void>((resolve) => { finish = resolve; }));
+  const { started, finish } = heldWrite();
   const { onMeta } = await mount();
   await toggle("warning");
-  await act(async () => menu.actions.find((c) => c.id === "master-save")!.run());
-  const row = await reviewRow("promote-warning-enabled");
-  await act(async () => (row.closest("label")!.querySelector("input") as HTMLInputElement).click());
-  const save = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save Master")!;
-  await act(async () => save.click());
+  await saveMasterPromoting("promote-warning-enabled");
+  await started();
   await toggle("warning");
-  await act(async () => { finish(); await new Promise((r) => setTimeout(r, 10)); });
+  await act(async () => finish());
+  await shown("Saved Beer.master");
   expect(document.querySelector('[data-layer-id="warning"] button[aria-label$=": enabled"]')?.getAttribute("aria-pressed")).toBe("true");
   expect(onMeta.mock.lastCall?.[0]).toMatchObject({ dirty: true, edited: true });
 });
 
-/** Opens the Save Master review, ticks the warning-enabled promotion, and
- *  starts the save; returns the review's warning rows afterwards. */
-async function promoteWarning() {
-  await act(async () => menu.actions.find((c) => c.id === "master-save")!.run());
-  const row = await reviewRow("promote-warning-enabled");
-  await act(async () => (row.closest("label")!.querySelector("input") as HTMLInputElement).click());
-  const save = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save Master")!;
-  await act(async () => save.click());
-}
 const warningPressed = () =>
   document.querySelector('[data-layer-id="warning"] button[aria-label$=": enabled"]')?.getAttribute("aria-pressed");
 async function reorderName() {
@@ -351,44 +534,135 @@ async function reorderName() {
   });
 }
 
-// With no override or value to promote the review has nothing to decide:
-// Save Master writes the reordered layers without opening the review.
-it("Save Master with nothing to promote writes the changed master at once", async () => {
-  let written: Uint8Array | undefined;
-  const { pick } = picker(async (bytes) => { written = bytes; });
+it("Save Master waits for confirmation even for a change to layer order alone", async () => {
+  const { handle, pick } = picker(undefined, "Beer.master");
   await mount();
   await reorderName();
-  await act(async () => { await menu.actions.find((c) => c.id === "master-save")!.run(); await new Promise((r) => setTimeout(r, 10)); });
-  expect(document.querySelectorAll("[data-row]")).toHaveLength(0);
+  await run("master-save");
+  const save = await dialogAction("Save Master");
+  expect(pick).not.toHaveBeenCalled();
+  await act(async () => save.click());
+  const { master } = await reopenSavedMaster(handle);
   expect(pick).toHaveBeenCalledOnce();
-  expect(written).toBeDefined();
-  const { master } = unpackMaster(written!);
   expect(master.layers.filter((layer) => layer.id === "name" || layer.id === "logo").map((layer) => layer.id))
     .toEqual(["name", "logo"]);
 });
 
-// #690: Save Master has Save's shape, so an older write could land last.
-it("a second Save Master waits for the write in flight", async () => {
+// A queued fork waits for the first write, then requires explicit approval
+// before replacing the first fork's now-existing destination.
+it("a queued Save Master waits and requires approval before replacing the first fork", async () => {
   const finish: (() => void)[] = [];
   const { handle, pick } = picker(() => new Promise<void>((resolve) => { finish.push(resolve); }), "Lolev.master");
   await mount();
   await reorderName();
-  await act(async () => { menu.actions.find((c) => c.id === "master-save-as")!.run(); await new Promise((r) => setTimeout(r, 10)); });
+  await run("master-save-as");
   await vi.waitFor(() => expect(finish).toHaveLength(1));
-  await act(async () => { menu.actions.find((c) => c.id === "master-save-as")!.run(); await new Promise((r) => setTimeout(r, 10)); });
+  await run("master-save-as");
   expect(pick).toHaveBeenCalledOnce(); // the second is still waiting its turn
-  await act(async () => { finish[0](); await new Promise((r) => setTimeout(r, 10)); });
-  await vi.waitFor(() => expect(handle.createWritable).toHaveBeenCalledTimes(2));
-  await act(async () => { finish[1](); await new Promise((r) => setTimeout(r, 10)); });
+  await act(async () => finish[0]());
+  const replace = await dialogAction("Replace master");
+  expect(handle.createWritable).toHaveBeenCalledOnce();
+  const firstId = unpackMaster(new Uint8Array(await (await handle.getFile()).arrayBuffer())).master.id;
+  await act(async () => replace.click());
+  await vi.waitFor(() => expect(finish).toHaveLength(2));
+  await act(async () => finish[1]());
+  await vi.waitFor(async () => {
+    const reopened = unpackMaster(new Uint8Array(await (await handle.getFile()).arrayBuffer()));
+    expect(reopened.master.id).not.toBe(firstId);
+    expect(reopened.master.layers.filter((layer) => ["name", "logo"].includes(layer.id)).map((layer) => layer.id))
+      .toEqual(["name", "logo"]);
+  });
 }, 30_000);
 
 it("Save Master As with nothing to promote goes straight to the save dialog", async () => {
   const { pick } = picker();
   await mount();
-  await act(async () => { await menu.actions.find((c) => c.id === "master-save-as")!.run(); await new Promise((r) => setTimeout(r, 10)); });
+  await run("master-save-as");
+  await vi.waitFor(() => expect(pick).toHaveBeenCalledOnce());
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(pick).toHaveBeenCalledOnce();
+});
 
+it("protects a different master without local history, then saves to a new file without redirecting the original", async () => {
+  vi.stubGlobal("indexedDB", undefined);
+  await mount();
+  await reorderName();
+  const original = openMasterFile({ ...lolevMaster(), name: "Shared packaging", id: "original-brand" });
+  vi.stubGlobal("showSaveFilePicker", async () => original);
+  await run("master-save-as");
+  const cancel = await dialogAction("Cancel");
+  const warning = cancel.closest('[role="dialog"]')!.textContent;
+  expect(warning).toContain("Shared packaging");
+  expect(warning).toContain("original-brand");
+  expect(warning).toContain("other.master");
+  expect(warning).toContain("Labels linked to this file");
+  await act(async () => cancel.click());
+  expect(original.createWritable).not.toHaveBeenCalled();
+  expect(menu.actions.find((c) => c.id === "master-save")!.disabled).toBe(false);
+  let saved: Master | undefined;
+  picker(async (bytes) => { saved = unpackMaster(bytes).master; }, "Private.master");
+  await run("master-save-as");
+  await vi.waitFor(() => expect(saved?.name).toBe("Private"));
+  expect(saved!.layers.filter((layer) => ["name", "logo"].includes(layer.id)).map((l) => l.id)).toEqual(["name", "logo"]);
+  expect(original.createWritable).not.toHaveBeenCalled();
+});
+
+it("requires explicit replacement even when forking over the source file, and archives the old ID", async () => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  await mount();
+  const source = { ...lolevMaster(), name: "Original brand", id: "original-brand" };
+  const sourceFile = openMasterFile(source);
+  await run("master-open");
+  await vi.waitFor(() => expect(document.querySelector("#master-picker")?.textContent).toContain(source.name));
+  let saved: Master | undefined;
+  const { handle: file } = picker(async (bytes) => { saved = unpackMaster(bytes).master; }, sourceFile.name);
+  file.getFile.mockImplementation(sourceFile.getFile);
+  await run("master-save-as");
+  const confirm = await dialogAction("Replace master");
+  expect(file.createWritable).not.toHaveBeenCalled();
+  const warning = confirm.closest('[role="dialog"]')!.textContent;
+  await act(async () => confirm.click());
+  await shown("Saved other.master");
+  expect(saved!.id).not.toBe(source.id);
+  expect(warning).toContain(saved!.id);
+  const [revision] = await masterHistory(source.id);
+  expect((await readRevision(revision)).master).toMatchObject({ id: source.id, name: source.name });
+});
+
+it("releases a pending close without saving when the tab leaves the replacement prompt", async () => {
+  const { props, masterSaveSlot } = await mount();
+  await reorderName();
+  const existing = openMasterFile({ ...lolevMaster(), id: "other-brand" });
+  vi.stubGlobal("showSaveFilePicker", async () => existing);
+  let result!: Promise<boolean>;
+  await act(async () => { result = masterSaveSlot.current!(); });
+  await dialogAction("Replace master");
+  await act(async () => root.render(createElement(DocumentEditor, { ...props, active: false })));
+  await expect(result).resolves.toBe(false);
+  expect(existing.createWritable).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("refuses to replace newer bytes even under the ID that was just approved", async () => {
+  await mount();
+  const { handle } = picker(undefined, "Brand.master");
+  const existing = { ...lolevMaster(), id: "brand" };
+  const file = (name: string) => new File([packMaster({ ...existing, name }, {}) as unknown as BlobPart], handle.name, { lastModified: 1 });
+  const original = file("Original");
+  handle.getFile.mockResolvedValueOnce(original).mockResolvedValueOnce(original).mockResolvedValueOnce(original)
+    .mockResolvedValue(file("Newer edit"));
+  await run("master-save-as");
+  await acceptDialog("Replace master");
+  await shown("Could not save master: The destination changed during review. Choose the file again.");
+  expect(handle.createWritable).not.toHaveBeenCalled();
+});
+
+it("does not overwrite an unrecognized file or treat it as a new master", async () => {
+  await mount();
+  const { handle } = picker(undefined, "Brand.master");
+  handle.getFile.mockResolvedValue(new File(["not a master"], handle.name));
+  await run("master-save-as");
+  await shown("Could not save master: Cannot identify the master in this file. Choose a new file instead.");
+  expect(handle.createWritable).not.toHaveBeenCalled();
 });
 
 /** Opens the Save Master review, ticks the `ids` promotion rows, and saves. */
@@ -398,12 +672,13 @@ async function saveMasterPromoting(...ids: string[]) {
     const row = await reviewRow(id);
     await act(async () => (row.closest("label")!.querySelector("input") as HTMLInputElement).click());
   }
-  const save = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save Master")!;
+  const save = await dialogAction("Save Master");
+  await vi.waitFor(() => expect(save.disabled).toBe(false));
   await act(async () => save.click());
 }
 
-// Real timers: the success toast fades after its own 4 s (src/notify.ts).
-it("Save Master toasts Saved Lolev.master · 3 changes and it fades", async () => {
+// The shared toast lifetime is gated with fake time in toaster-dom.test.tsx.
+it("Save Master toasts Saved Lolev.master with the number of changes", async () => {
   picker(async () => {}, "Lolev.master");
   await mount();
   await toggle("warning");
@@ -415,16 +690,12 @@ it("Save Master toasts Saved Lolev.master · 3 changes and it fades", async () =
   expect(saved.getAttribute("data-type")).toBe("success");
   expect(saved.querySelector("[data-title]")!.textContent).toBe("Saved Lolev.master");
   expect(saved.querySelector("[data-description]")!.textContent).toBe("3 changes");
-  await vi.waitFor(async () => {
-    await act(async () => {});
-    expect(toastTitles()).toEqual([]);
-  }, { timeout: 15000 });
-}, 30_000); // the fade alone takes 4 s of real time; vitest's default is 5 s
+}, 30_000);
 
 it("Save Master with no changes toasts Saved with no count", async () => {
   picker(async () => {}, "Lolev.master");
   await mount();
-  await act(async () => { await menu.actions.find((c) => c.id === "master-save-as")!.run(); await new Promise((r) => setTimeout(r, 10)); });
+  await run("master-save-as");
   await shown("Saved Lolev.master");
   expect(toastTitles()).toEqual(["Saved Lolev.master"]);
   expect(document.querySelector("[data-sonner-toast] [data-description]")).toBeNull();
@@ -433,7 +704,7 @@ it("Save Master with no changes toasts Saved with no count", async () => {
 it("Save Master names the file by its base name when the desktop returns a path", async () => {
   desktopSave.path = "/Users/ted/masters/Lolev.master";
   await mount();
-  await act(async () => { await menu.actions.find((c) => c.id === "master-save-as")!.run(); await new Promise((r) => setTimeout(r, 10)); });
+  await run("master-save-as");
   await shown("Saved Lolev.master");
   expect(toastTitles()).toEqual(["Saved Lolev.master"]);
 }, 30_000);
@@ -441,11 +712,12 @@ it("Save Master names the file by its base name when the desktop returns a path"
 it("rebases dependent promotions together when a master edit lands during the write", async () => {
   await mount();
   const master = lolevMaster();
-  master.layers = master.layers.map((l) => {
-    if (l.id === "styleLine") return { ...l, y: { below: "name", gap: 4 } };
-    if (l.id === "logo") return { ...l, asset: "" };
-    return l;
-  });
+  // Keep one independent neighbour so the name can move while the
+  // dependent pair is being written.
+  master.variants = [];
+  master.layers = master.layers
+    .filter(l => ["volume", "name", "styleLine"].includes(l.id))
+    .map(l => l.id === "styleLine" ? { ...l, y: { below: "name", gap: 4 } } : l);
   const handle = openMasterFile(master);
   await run("master-open");
   const name = document.querySelector('[data-layer-id="name"] [data-slot="sidebar-menu-button"]') as HTMLElement;
@@ -458,27 +730,33 @@ it("rebases dependent promotions together when a master edit lands during the wr
   let finish!: () => void;
   const gate = new Promise<void>((resolve) => { finish = resolve; });
   const write = vi.fn(() => gate);
-  handle.createWritable.mockResolvedValue({ write, close: async () => {} });
+  handle.createWritable.mockResolvedValue({ write, close: async () => {}, abort: async () => {} });
   await saveMasterPromoting("promote-name-enabled", "promote-styleLine-enabled");
-  expect(write).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+  const order = () => [...document.querySelectorAll<HTMLElement>("[data-layer-id]")].map(row => row.dataset.layerId);
+  const original = order();
   await reorderName();
+  const reordered = order();
+  expect(reordered).not.toEqual(original);
   await act(async () => { finish(); });
   await shown("Saved other.master");
+  expect(order()).toEqual(reordered);
   expect(document.querySelector('[data-layer-id="name"] button[aria-label$=": enabled"]')?.getAttribute("aria-pressed")).toBe("false");
   expect(document.querySelector('[data-layer-id="styleLine"] button[aria-label$=": enabled"]')?.getAttribute("aria-pressed")).toBe("false");
 });
 
 it("Save Master keeps a promotion when the master is edited during the write", async () => {
-  let finish!: () => void;
-  picker(() => new Promise<void>((resolve) => { finish = resolve; }));
+  const { started, finish } = heldWrite();
   await mount();
   await toggle("warning");
-  await promoteWarning();
+  await saveMasterPromoting("promote-warning-enabled");
+  await started();
   const order = () => [...document.querySelectorAll("[data-layer-id]")].map((e) => e.getAttribute("data-layer-id")).join();
   const before = order();
   await reorderName();
   expect(order()).not.toBe(before); // the master edit landed during the write
-  await act(async () => { finish(); await new Promise((r) => setTimeout(r, 10)); });
+  await act(async () => finish());
+  await shown("Saved Beer.master");
   // The promoted "off" is still what the document draws…
   expect(warningPressed()).toBe("false");
   // …and the next review has no warning row to revert it with.
@@ -489,10 +767,16 @@ it("Save Master keeps a promotion when the master is edited during the write", a
 /** Drops `file` on the preview: the left half takes it as the texture, the
  *  right half as the mask. */
 async function dropArt(file: File, clientX = 10) {
+  const before = menu.assetReads.length;
   const e = new Event("drop", { bubbles: true, cancelable: true });
   Object.defineProperty(e, "dataTransfer", { value: { types: ["Files"], items: [{ kind: "file", type: file.type }], files: [file] } });
   Object.defineProperty(e, "clientX", { value: clientX });
-  await act(async () => { document.body.dispatchEvent(e); await new Promise((r) => setTimeout(r, 10)); });
+  await act(async () => { document.body.dispatchEvent(e); });
+  const read = menu.assetReads[before];
+  expect(read).toBeDefined();
+  if (file.name !== menu.heldDecode) {
+    await act(async () => { await Promise.allSettled([read]); });
+  }
 }
 const textureFile = (name: string) => new File([name], name, { type: "image/png" });
 /** Opens the Background well and waits until it shows `name`: the texture
@@ -545,6 +829,7 @@ it("a texture that fails to decode keeps an error toast until a good texture rep
  *  Blob, which has no name: pass null for that. */
 function gateDecoding(slow: string | null, fail = false) {
   stubDecoding([]);
+  menu.heldDecode = slow;
   class FakeBitmap { width = 10; height = 10; close() {} }
   vi.stubGlobal("ImageBitmap", FakeBitmap);
   let release!: () => void;
@@ -553,7 +838,11 @@ function gateDecoding(slow: string | null, fail = false) {
     if (((f as File).name ?? null) === slow) { await gate; if (fail) throw new Error("Invalid image"); }
     return new FakeBitmap();
   });
-  return () => act(async () => { release(); await new Promise((r) => setTimeout(r, 50)); });
+  return () => act(async () => {
+    expect(menu.assetReads.length).toBeGreaterThan(0);
+    release();
+    await Promise.allSettled(menu.assetReads);
+  });
 }
 const ownAsset = (name: string) => ({ name, bytes: new Uint8Array([1, 2, 3, 4]) });
 async function openLabel(props: Awaited<ReturnType<typeof mount>>["props"], assets: Parameters<typeof packLabel>[1]) {
@@ -561,7 +850,7 @@ async function openLabel(props: Awaited<ReturnType<typeof mount>>["props"], asse
   await act(async () => root.render(createElement(DocumentEditor, {
     ...props, fileToOpen: { seq: 1, file: new File([label as unknown as BlobPart], "beer.label") },
   })));
-  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1, false), { timeout: 15000 });
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1), { timeout: 15000 });
 }
 async function savedAssets(saveSlot: { current: (() => Promise<boolean>) | null }) {
   let written: Uint8Array | undefined;
@@ -569,6 +858,26 @@ async function savedAssets(saveSlot: { current: (() => Promise<boolean>) | null 
   await act(async () => { await saveSlot.current!(); });
   return unpackLabel(written!);
 }
+
+it("cannot write only the faster half of an artwork and mask import", async () => {
+  const release = gateDecoding("large.png");
+  const { saveSlot, masterSaveSlot } = await mount();
+  await dropArt(textureFile("large.png"));
+  await dropArt(textureFile("foil.png"), 10_000);
+  expect(document.body.textContent).toContain("Wait before saving or exporting");
+  const { pick } = picker();
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, bubbles: true }));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "e", metaKey: true, bubbles: true }));
+    await saveSlot.current?.();
+    await masterSaveSlot.current?.();
+  });
+  expect(pick).not.toHaveBeenCalled();
+  await release();
+  const { assets } = await savedAssets(saveSlot);
+  expect(assets.texture?.name).toBe("large.png");
+  expect(assets.mask?.name).toBe("foil.png");
+});
 
 it("a texture still decoding does not replace the label opened into its tab (#685)", async () => {
   const release = gateDecoding("dropped.png");
@@ -620,9 +929,8 @@ it("art dropped during the boot restore survives it", async () => {
   const last = lolevMaster();
   await act(async () => {
     restore({ master: { ...last, layers: last.layers.map((l) => l.id === "name" ? { ...l, name: "Beer name" } : l) }, assets: {} });
-    await new Promise((r) => setTimeout(r, 50));
   });
-  expect(document.querySelector('[data-layer-id="name"]')?.textContent).toContain("Beer name");
+  await vi.waitFor(() => expect(document.querySelector('[data-layer-id="name"]')?.textContent).toContain("Beer name"));
   await release();
   expect((await savedAssets(saveSlot)).assets.texture?.name).toBe("dropped.png");
 });
@@ -726,6 +1034,38 @@ it("master A's slower texture does not replace master B's (#687)", async () => {
   expect((await savedAssets(saveSlot)).assets.texture?.name).toBe("template-b.png");
 });
 
+it.each(["label", "master"] as const)("a previous master's delayed image never enters the next %s", async (destination) => {
+  const release = gateDecoding(null);
+  const { props, saveSlot } = await mount();
+  const imageId = "shared-image";
+  const master: Master = {
+    ...otherMaster("master-old"),
+    layers: lolevMaster().layers.map((layer) => layer.id === "logo" ? { ...layer, asset: imageId } : layer),
+  };
+  openMasterFile(master, { customImages: { [imageId]: ownAsset("previous-logo.png") } });
+  await run("master-open");
+  await vi.waitFor(() => expect(document.querySelector("#master-picker")?.textContent).toContain("master-old"));
+
+  if (destination === "label") {
+    const bytes = packLabel({
+      formatVersion: 3, masterId: "lolev", enabledVariants: [], values: { logo: imageId },
+    }, {});
+    await act(async () => root.render(createElement(DocumentEditor, {
+      ...props, fileToOpen: { seq: 1, file: new File([bytes as unknown as BlobPart], "next.label") },
+    })));
+    await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1));
+  } else {
+    openMasterFile({ ...master, id: "master-next", name: "Next" });
+    await run("master-open");
+    await vi.waitFor(() => expect(document.querySelector("#master-picker")?.textContent).toContain("Next"));
+  }
+
+  await release();
+  const saved = await savedAssets(saveSlot);
+  expect(saved.label?.masterId).toBe(destination === "label" ? "lolev" : "master-next");
+  expect(saved.assets.customImages?.[imageId]).toBeUndefined();
+});
+
 // #706: the open's effect ran in a render from before the restore's images
 // landed, and it runs after them on the chain. Its read is held until they
 // have rendered, as a real file read outlasts React's commit.
@@ -738,8 +1078,8 @@ it("a v1 label opened during the boot restore keeps the master's images (#706)",
   const logo = master.layers.find((l) => l.id === "logo") as ImageLayer;
   await act(async () => {
     restore({ master, assets: { customImages: { [logo.asset]: ownAsset("logo.png") } } });
-    await new Promise((r) => setTimeout(r, 50));
   });
+  await vi.waitFor(() => expect(menu.assetReads.length).toBeGreaterThan(0));
   const v1 = zipSync({ "config.json": strToU8(JSON.stringify({ version: 1, ...defaultConfig() })) });
   const file = new File([v1 as unknown as BlobPart], "old.label");
   let read!: () => void;
@@ -748,7 +1088,7 @@ it("a v1 label opened during the boot restore keeps the master's images (#706)",
   await act(async () => root.render(createElement(DocumentEditor, { ...props, fileToOpen: { seq: 1, file } })));
   await release();
   await act(async () => read());
-  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1, false), { timeout: 15000 });
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1), { timeout: 15000 });
   expect(Object.keys((await savedAssets(saveSlot)).assets.customImages ?? {})).toEqual([logo.asset]);
 });
 
@@ -764,7 +1104,7 @@ it("a texture load error does not outlive opening another label", async () => {
   await act(async () => root.render(createElement(DocumentEditor, {
     ...props, fileToOpen: { seq: 1, file: new File([label as unknown as BlobPart], "beer.label") },
   })));
-  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1, false), { timeout: 15000 });
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1), { timeout: 15000 });
   await vi.waitFor(() => expect(toastTitles()).toEqual([]), { timeout: 5_000 });
 }, 30_000);
 
@@ -949,11 +1289,15 @@ for (const [command, extension] of [["export-both", "pdf"], ["export-psds", "psd
     });
     await shown("Disk full");
     expect(toastTitles()).toEqual([expect.stringMatching(new RegExp(`^Couldn't save .+-mask\\.${extension}$`))]);
-    expect(document.body.textContent).toContain(`Saved renamed-art.${extension}. Disk full`);
+    expect(document.body.textContent).toContain(`Saved renamed-art.${extension}. Storage is full.`);
     // Toggling a plate reruns asset assembly; its success must not wipe the
     // export's error, which it did not set (#511).
+    const assembled = vi.mocked(fonts.loadLabelFaces);
+    const before = assembled.mock.calls.length;
     await toggle("mask");
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    await vi.waitFor(() => expect(assembled.mock.calls.length).toBeGreaterThan(before));
+    await act(async () => { await assembled.mock.results.at(-1)!.value; });
+    await settle();
     expect(document.body.textContent).toContain("Disk full");
   }, 30_000);
   it(`${extension}: a finished export names both saved files (#400)`, async () => {
@@ -1051,17 +1395,163 @@ it("psd: Export again after an edit builds the edited label", async () => {
 /** Stubs the browser open picker to hand back `m` packed as a .master, with
  *  a handle whose writes succeed (so it can also be Save Master's target). */
 function openMasterFile(m: Master, assets: Parameters<typeof packMaster>[1] = {}) {
-  const bytes = packMaster(m, assets);
+  menu.masterToOpen = m.name;
+  let bytes = packMaster(m, assets);
+  let staged = bytes;
   const handle = {
     name: "other.master",
-    getFile: async () => new File([bytes as unknown as BlobPart], "other.master"),
-    createWritable: vi.fn(async () => ({ write: async () => {}, close: async () => {} })),
+    getFile: async () => new File([bytes as unknown as BlobPart], "other.master", { lastModified: 1 }),
+    createWritable: vi.fn(async () => ({
+      write: async (next: Uint8Array) => { staged = next; }, close: async () => { bytes = staged; }, abort: async () => {},
+    })),
   };
   vi.stubGlobal("showOpenFilePicker", async () => [handle]);
   return handle;
 }
-const run = (id: string) => act(async () => { await menu.actions.find((c) => c.id === id)!.run(); await new Promise((r) => setTimeout(r, 10)); });
+async function run(id: string) {
+  const expectedMaster = id === "master-open" ? menu.masterToOpen : "";
+  if (expectedMaster) menu.masterToOpen = "";
+  if (id === "project-save-as") menu.savingProject = null;
+  await act(async () => { await menu.actions.find((c) => c.id === id)!.run(); });
+  if (id === "project-save-as") {
+    expect(menu.savingProject).not.toBeNull();
+    await act(async () => { await menu.savingProject; });
+  }
+  if (id === "master-open" && menu.heldDecode === undefined) {
+    await act(async () => { await menu.openingMaster; });
+  }
+  if (expectedMaster) await vi.waitFor(async () => {
+    await act(async () => {});
+    const applied = document.querySelector("#master-picker")?.textContent?.includes(expectedMaster);
+    const review = [...document.querySelectorAll('[role="dialog"] button')]
+      .some((button) => button.textContent?.trim() === "Switch master");
+    expect(applied || review).toBe(true);
+  }, { timeout: 5000 });
+}
 const reviewRows = () => document.querySelectorAll("[data-row]").length;
+
+function dialogAction(text: string) {
+  return vi.waitFor(async () => {
+    await act(async () => {});
+    const button = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find((el) => el.textContent?.trim() === text);
+    if (!button) throw new Error(`Missing dialog action: ${text}. Dialog: ${document.querySelector('[role="dialog"]')?.textContent ?? "none"}. Messages: ${toastTitles().join(" | ")}`);
+    return button;
+  }, { timeout: 5000 });
+}
+async function acceptDialog(text: string) {
+  const button = await dialogAction(text);
+  expect(button.disabled).toBe(false);
+  await act(async () => button.click());
+}
+const confirmSwitch = () => acceptDialog("Switch master");
+
+it("a sibling save is optional, preserves this tab's label edits, and can be undone", async () => {
+  const { props } = await mount();
+  const sibling = { ...props, saveSlot: { current: null }, onMeta: vi.fn(), tabStripHost: vi.fn() };
+  const view = (second: boolean) => act(async () => root.render(
+    <MasterUpdatesProvider>
+      <KnownLabelsProvider>
+        <section id="first"><DocumentEditor {...props} active={!second} /></section>
+        <section id="second"><DocumentEditor {...sibling} active={second} /></section>
+      </KnownLabelsProvider>
+    </MasterUpdatesProvider>,
+  ));
+  const enabled = (id: string) => document.querySelector<HTMLButtonElement>(
+    `#second [data-layer-id="${id}"] button[aria-label$=": enabled"]`)!;
+  await view(true);
+  await act(async () => enabled("qr").click());
+  expect(enabled("qr").getAttribute("aria-pressed")).toBe("false");
+  await view(false);
+  picker(async () => {}, "Lolev.master");
+  await toggle("warning");
+  await saveMasterPromoting("promote-warning-enabled");
+  await shown("Saved Lolev.master");
+  expect(document.querySelector("#first")?.textContent).not.toContain("Review update");
+  await view(true);
+  const review = () => [...document.querySelectorAll<HTMLButtonElement>("#second button")]
+    .find((el) => el.textContent === "Review update");
+  expect(enabled("warning").getAttribute("aria-pressed")).toBe("true");
+  // Conflict resolution should not also undo the unrelated QR edit.
+  const layer = document.querySelector<HTMLElement>('#second [data-layer-id="name"] [data-slot="sidebar-menu-button"]')!;
+  await act(async () => layer.click());
+  await act(async () => layer.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true })));
+  await act(async () => review()!.click());
+  expect((await dialogAction("Apply update")).disabled).toBe(true);
+  await acceptDialog("Cancel");
+  await pressUndo();
+  expect(enabled("qr").getAttribute("aria-pressed")).toBe("false");
+  await act(async () => review()!.click());
+  await acceptDialog("Cancel");
+  expect(enabled("warning").getAttribute("aria-pressed")).toBe("true");
+  await act(async () => review()!.click());
+  await acceptDialog("Apply update");
+  expect(enabled("warning").getAttribute("aria-pressed")).toBe("false");
+  expect(enabled("qr").getAttribute("aria-pressed")).toBe("false");
+  expect(review()).toBeUndefined();
+  await pressUndo();
+  expect(enabled("warning").getAttribute("aria-pressed")).toBe("true");
+  expect(enabled("qr").getAttribute("aria-pressed")).toBe("false");
+  expect(review()).toBeDefined();
+  await run("redo");
+  expect(enabled("warning").getAttribute("aria-pressed")).toBe("false");
+  expect(review()).toBeUndefined();
+}, 30_000);
+
+it("cancelling a switch leaves the field, the bound file and the last-used template alone", async () => {
+  const { saveSlot } = await openHidingMaster(false);
+  const cancel = await dialogAction("Cancel");
+  expect(cancel.closest('[role="dialog"]')?.textContent).toMatch(/Fields set aside.*volume/i);
+  expect(document.querySelector('[data-layer-id="volume"]')).not.toBeNull();
+  await act(async () => cancel.click());
+  expect(localStorage.getItem("labellab.lastMaster")).not.toBe("master-other");
+  const saved = await savedAssets(saveSlot);
+  expect(saved.label).toMatchObject({ masterId: "lolev", values: { volume: "16 FL OZ" } });
+});
+
+it("Undo and Redo restore master art and the original file binding, including a shared image id", async () => {
+  stubDecoding([]);
+  const { saveSlot } = await mount();
+  const load = async (id: string, byte: number) => {
+    const asset = (name: string) => ({ name: id + name, bytes: new Uint8Array([byte, 2, 3, 4]) });
+    const master = otherMaster(id);
+    const handle = openMasterFile({ ...master, layers: master.layers.map((layer) =>
+      layer.id === "logo" ? { ...layer, asset: "same" } : layer) }, {
+      texture: asset("-page.png"), mask: asset("-mask.png"), customImages: { same: asset("-logo.png") },
+    });
+    await run("master-open");
+    return handle;
+  };
+  const first = await load("first", 1);
+  await textureShown("first-page.png");
+  const second = await load("second", 7);
+  const apply = await dialogAction("Switch master");
+  expect(apply.closest('[role="dialog"]')?.textContent).toContain("first-logo.png");
+  await confirmSwitch();
+  await textureShown("second-page.png");
+  await pressUndo();
+  await textureShown("first-page.png");
+  const restored = await savedAssets(saveSlot);
+  expect(restored.assets.texture?.name).toBe("first-page.png");
+  expect(restored.assets.mask?.name).toBe("first-mask.png");
+  expect(restored.assets.customImages?.same.bytes[0]).toBe(1);
+  await run("redo");
+  let bytes!: Uint8Array;
+  const { close } = picker(async (written) => { bytes = written; });
+  await run("project-save-as");
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  const redone = unpackLabel(bytes);
+  expect(redone.assets.mask?.name).toBe("second-mask.png");
+  expect(redone.assets.customImages?.same.bytes[0]).toBe(7);
+  await pressUndo();
+  await toggle("warning");
+  await saveMasterPromoting("promote-warning-enabled");
+  await shown("Saved other.master");
+  const reopened = unpackMaster(new Uint8Array(await (await first.getFile()).arrayBuffer()));
+  expect(reopened.master.layers.find(layer => layer.id === "warning")?.enabled).toBe(false);
+  expect(reopened.assets.customImages?.same.bytes[0]).toBe(1);
+  expect(second.createWritable).not.toHaveBeenCalled();
+}, 30_000);
 
 const aiWrites = () => desktopSave.writes.filter((write) => write.name.endsWith(".ai"));
 async function exportAi(command = "export-ai") {
@@ -1138,7 +1628,7 @@ it("ai: opening another unsaved label forgets the previous label's destination",
   desktopSave.path = "/Exports/Ancienne bière.ai";
   await exportAi();
   await act(async () => root.render(createElement(DocumentEditor, { ...props, fileToOpen: aiLabel("Nouvelle bière") })));
-  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1, false));
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1));
   desktopSave.path = "/Exports/Nouvelle bière.ai";
   await exportAi();
   await exportAi();
@@ -1177,7 +1667,7 @@ it("ai: an old build completing after Open cannot plant its target on the replac
   const { props } = await mount();
   const release = await holdAi();
   await act(async () => root.render(createElement(DocumentEditor, { ...props, fileToOpen: aiLabel("Bière suivante") })));
-  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1, false));
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1));
   desktopSave.path = "/Exports/Ancienne bière.ai";
   await act(async () => { release(); });
   await vi.waitFor(() => expect(aiWrites()).toHaveLength(1));
@@ -1216,11 +1706,11 @@ it("ai: closing a tab during its build leaves the new tab's destination and toas
 }, 30_000);
 
 it("Open Master during a Save Master write keeps the opened master, its baseline and its save target", async () => {
-  let finish!: () => void;
-  const { pick, close } = picker(() => new Promise<void>((resolve) => { finish = resolve; }));
+  const { pick, close, started, finish } = heldWrite();
   await mount();
   await toggle("warning");
-  await promoteWarning();
+  await saveMasterPromoting("promote-warning-enabled");
+  await started();
   const other = openMasterFile({ ...lolevMaster(), id: "master-other", name: "Other" });
   await run("master-open");
   await act(async () => finish());
@@ -1228,7 +1718,7 @@ it("Open Master during a Save Master write keeps the opened master, its baseline
   await vi.waitFor(() => expect(close).toHaveBeenCalled(), { timeout: 5_000 });
   await settle();
   // The finished write must not pull the doc back to the saved master…
-  expect(document.querySelector("#master-picker")?.textContent).toContain("Other");
+  await vi.waitFor(() => expect(document.querySelector("#master-picker")?.textContent).toContain("Other"));
   expect(document.body.textContent).not.toContain("Could not");
   // …nor announce a save of the master the document left.
   expect(toastTitles()).toEqual([]);
@@ -1236,8 +1726,12 @@ it("Open Master during a Save Master write keeps the opened master, its baseline
   await run("master-save");
   expect(reviewRows()).toBe(1);
   // …nor steal Other's save target: saving it writes to the file it came from.
+  const row = await reviewRow("promote-warning-enabled");
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("other.master");
+  await act(async () => row.closest("label")!.querySelector("input")!.click());
   const save = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save Master")!;
-  await act(async () => { save.click(); await new Promise((r) => setTimeout(r, 10)); });
+  await act(async () => save.click());
+  await shown("Saved other.master");
   expect(pick).toHaveBeenCalledOnce();
   expect(other.createWritable).toHaveBeenCalledOnce();
 }, 30_000);
@@ -1250,12 +1744,12 @@ it("Open Master while a Save Master records its file keeps the opened master's b
   await toggle("warning");
   let release!: () => void;
   menu.holdRemember = new Promise<void>((resolve) => { release = resolve; });
-  await promoteWarning();
+  await saveMasterPromoting("promote-warning-enabled");
   await vi.waitFor(() => expect(menu.remembering).toBe(true), { timeout: 5_000 });
   openMasterFile({ ...lolevMaster(), id: "master-other", name: "Other" });
   await run("master-open");
-  await act(async () => { release(); await new Promise((r) => setTimeout(r, 10)); });
-  expect(document.querySelector("#master-picker")?.textContent).toContain("Other");
+  await act(async () => release());
+  await vi.waitFor(() => expect(document.querySelector("#master-picker")?.textContent).toContain("Other"));
   expect(onMeta.mock.lastCall?.[0]).toMatchObject({ masterUnsaved: false });
   // Nothing to save: it is not diffed against the master the save just wrote.
   expect(menu.actions.find((c) => c.id === "master-save")!.disabled).toBe(true);
@@ -1272,13 +1766,13 @@ it("the benched-values toast survives the master's texture loading (#11)", async
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage() {} } as never);
   vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) => cb(new Blob(["png"])));
   const label = packLabel({ formatVersion: 3, masterId: "lolev", enabledVariants: [], values: { volume: "16 FL OZ" } }, {});
-  await mount({ seq: 1, file: new File([label as unknown as BlobPart], "beer.label") });
-  await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+  const { props } = await mount({ seq: 1, file: new File([label as unknown as BlobPart], "beer.label") });
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1));
   const base = lolevMaster();
   openMasterFile({ ...base, id: "master-other", name: "Other", layers: base.layers.filter((l) => l.id !== "volume") },
     { texture: { name: "art.png", bytes: new Uint8Array([137, 80, 78, 71]) } });
   await run("master-open");
-  // Opening a master that hides a filled value switches at once.
+  await confirmSwitch();
   await shown("volume");
   // Its texture then loads, which the Background well shows once it has; the
   // toast is not the texture's to clear.
@@ -1304,34 +1798,36 @@ it("a master switch just after an edit is its own undo step (#702)", async () =>
   await toggle("qr");
   openMasterFile({ ...lolevMaster(), id: "master-other", name: "Other" });
   await run("master-open");
-  expect(document.querySelector("#master-picker")?.textContent).toContain("Other");
+  await vi.waitFor(() => expect(document.querySelector("#master-picker")?.textContent).toContain("Other"));
   await pressUndo();
   expect(document.querySelector("#master-picker")?.textContent).toContain("Lolev");
   expect(qrPressed()).toBe("false");
 }, 30_000);
 
 it("a Save Master landing just after an edit is its own undo step (#702)", async () => {
-  let finish!: () => void;
-  picker(() => new Promise<void>((resolve) => { finish = resolve; }));
+  const { started, finish } = heldWrite();
   await mount();
   await toggle("warning");
   vi.spyOn(performance, "now").mockReturnValue(performance.now() + 10_000);
-  await promoteWarning();
+  await saveMasterPromoting("promote-warning-enabled");
+  await started();
   await toggle("qr");
-  await act(async () => { finish(); await new Promise((r) => setTimeout(r, 10)); });
+  await act(async () => finish());
+  await shown("Saved Beer.master");
   await pressUndo();
   expect(qrPressed()).toBe("false");
 }, 30_000);
 
 /** A label filling `volume`, and a master without that layer to open over it. */
-async function openHidingMaster() {
+async function openHidingMaster(apply = true) {
   const label = packLabel({ formatVersion: 3, masterId: "lolev", enabledVariants: [], values: { volume: "16 FL OZ" } }, {});
-  const { onMeta } = await mount({ seq: 1, file: new File([label as unknown as BlobPart], "beer.label") });
-  await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+  const { onMeta, saveSlot, props } = await mount({ seq: 1, file: new File([label as unknown as BlobPart], "beer.label") });
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1));
   const base = lolevMaster();
   const handle = openMasterFile({ ...base, id: "master-other", name: "Other", layers: base.layers.filter((l) => l.id !== "volume") });
   await run("master-open");
-  return { ...handle, onMeta };
+  if (apply) await confirmSwitch();
+  return { ...handle, onMeta, saveSlot };
 }
 
 // A second switch replaces the first one's toast rather than stacking beside it.
@@ -1339,24 +1835,24 @@ it("two quick master switches leave one Switched toast", async () => {
   const label = packLabel({
     formatVersion: 3, masterId: "lolev", enabledVariants: [], values: { volume: "16 FL OZ", abv: "5%" },
   }, {});
-  await mount({ seq: 1, file: new File([label as unknown as BlobPart], "beer.label") });
-  await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+  const { props } = await mount({ seq: 1, file: new File([label as unknown as BlobPart], "beer.label") });
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1));
   const base = lolevMaster();
   openMasterFile({ ...base, id: "master-other", name: "Other", layers: base.layers.filter((l) => l.id !== "volume") });
   await run("master-open");
+  await confirmSwitch();
   await shown("Switched to “Other”");
   openMasterFile({ ...base, id: "master-third", name: "Third", layers: base.layers.filter((l) => l.id !== "abv") });
   await run("master-open");
+  await confirmSwitch();
   await shown("Switched to “Third”");
   await settle();
   expect(toastTitles()).toEqual(["Switched to “Third”"]);
 }, 30_000);
 
-// No confirm card: the switch is one undoable step, and the toast offers the undo.
 it("Open Master over hidden values offers Undo, which restores them", async () => {
-  const { onMeta } = await openHidingMaster();
-  expect(document.querySelector("#master-picker-preview")).toBeNull();
-  expect(document.querySelector("#master-picker")?.textContent).toContain("Other");
+  const { onMeta, saveSlot } = await openHidingMaster();
+  await vi.waitFor(() => expect(document.querySelector("#master-picker")?.textContent).toContain("Other"));
   expect(localStorage.getItem("labellab.lastMaster")).toBe("master-other");
   expect(document.querySelector('[data-layer-id="volume"]')).toBeNull();
   // The toast names the master, what was set aside, and carries the Undo.
@@ -1366,12 +1862,11 @@ it("Open Master over hidden values offers Undo, which restores them", async () =
   expect(toast.querySelector("[data-description]")!.textContent).toContain("volume");
   expect(toast.textContent).not.toContain("Note:");
   const undo = [...toast.querySelectorAll("button")].find((b) => b.textContent === "Undo")!;
-  onMeta.mockClear();
   await act(async () => undo.click());
   expect(document.querySelector("#master-picker")?.textContent).toContain("Lolev");
   expect(document.querySelector('[data-layer-id="volume"]')).not.toBeNull();
-  // Like ⌘Z, the undo is an edit: the tab reads as changed.
-  expect(onMeta.mock.lastCall?.[0]).toMatchObject({ dirty: true });
+  expect(onMeta.mock.lastCall?.[0]).toMatchObject({ dirty: true, masterUnsaved: false });
+  expect((await savedAssets(saveSlot)).label).toMatchObject({ masterId: "lolev", values: { volume: "16 FL OZ" } });
 }, 30_000);
 
 // The undo is the switch's own: once the document has moved on, its Undo could
@@ -1382,7 +1877,7 @@ it("the Switched toast is dismissed once the label is edited", async () => {
   await toggle("warning");
   await vi.waitFor(() => expect(toastTitles()).toEqual([]), { timeout: 5_000 });
   // The edit stands; nothing undid the switch.
-  expect(document.querySelector("#master-picker")?.textContent).toContain("Other");
+  await vi.waitFor(() => expect(document.querySelector("#master-picker")?.textContent).toContain("Other"));
   expect(warningPressed()).toBe("false");
 }, 30_000);
 
@@ -1399,7 +1894,7 @@ it("the Undo of a Switched toast that is leaving does nothing", async () => {
   // Not gone yet: otherwise a click here would reach no handler and prove nothing.
   expect(undo.isConnected).toBe(true);
   await act(async () => undo.click());
-  expect(document.querySelector("#master-picker")?.textContent).toContain("Other");
+  await vi.waitFor(() => expect(document.querySelector("#master-picker")?.textContent).toContain("Other"));
   expect(document.querySelector('[data-layer-id="volume"]')).toBeNull();
   expect(warningPressed()).toBe("false");
 }, 30_000);
@@ -1459,43 +1954,46 @@ it("Open Master reports a file that is not a master as an error toast", async ()
   stubMasterBytes(new TextEncoder().encode("not a master"));
   await mount();
   await run("master-open");
-  await shown("Could not open master: ");
+  await shown("Could not open other.master: ");
   expect(document.querySelector("[data-sonner-toast]")!.getAttribute("data-type")).toBe("error");
   expect(document.querySelector("#master-picker")?.textContent).toContain("Lolev");
 }, 30_000);
 
 it("Open Master leaves a collapsed sidebar collapsed", async () => {
   const label = packLabel({ formatVersion: 3, masterId: "lolev", enabledVariants: [], values: { volume: "16 FL OZ" } }, {});
-  await mount({ seq: 1, file: new File([label as unknown as BlobPart], "beer.label") });
-  await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+  const { props } = await mount({ seq: 1, file: new File([label as unknown as BlobPart], "beer.label") });
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1));
   const sidebar = () => document.querySelector('[data-slot="sidebar"]')!.getAttribute("data-state");
   act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "b", metaKey: true, bubbles: true, cancelable: true })); });
   expect(sidebar()).toBe("collapsed");
   const base = lolevMaster();
   openMasterFile({ ...base, id: "master-other", name: "Other", layers: base.layers.filter((l) => l.id !== "volume") });
   await run("master-open");
+  await confirmSwitch();
   expect(sidebar()).toBe("collapsed");
 });
 
 it("Open Master over hidden values binds Save Master to the opened file", async () => {
   const other = await openHidingMaster();
-  expect(document.querySelector("#master-picker")?.textContent).toContain("Other");
+  await vi.waitFor(() => expect(document.querySelector("#master-picker")?.textContent).toContain("Other"));
   await toggle("warning");
   await run("master-save");
+  const row = await reviewRow("promote-warning-enabled");
+  await act(async () => row.closest("label")!.querySelector("input")!.click());
   const save = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save Master")!;
-  await act(async () => { save.click(); await new Promise((r) => setTimeout(r, 10)); });
+  await act(async () => save.click());
+  await shown("Saved other.master");
   expect(other.createWritable).toHaveBeenCalledOnce();
 });
 
 // #682: a bound file changed since this tab last saw it (another tab's Save
 // Master, a cloud sync) stops for the alert instead of being overwritten.
-const settled = () => act(async () => { await new Promise((r) => setTimeout(r, 10)); });
 async function savedLabelThenChangedOnDisk() {
   desktopSave.path = "/Users/ted/labels/Beer.label";
   const { saveSlot } = await mount();
-  await act(async () => { await saveSlot.current!(); });
-  await settled(); // the bind's stat lands
+  await act(async () => { expect(await saveSlot.current!()).toBe(true); });
   expect(desktopSave.targets).toEqual([null]);
+  expect(desktopSave.writes).toHaveLength(1);
   desktopSave.mtime = 2;
   await toggle("warning");
   return saveSlot;
@@ -1504,9 +2002,10 @@ async function savedMasterThenChangedOnDisk() {
   desktopSave.path = "/Users/ted/masters/Lolev.master";
   await mount();
   await reorderName();
-  await run("master-save");
-  await settled();
+  await saveMasterPromoting();
+  await shown("Saved Lolev.master");
   expect(desktopSave.targets).toEqual([null]);
+  expect(desktopSave.writes).toHaveLength(1);
   desktopSave.mtime = 2;
   await reorderName();
 }
@@ -1516,56 +2015,89 @@ it("a label changed on disk stays unwritten when the alert is cancelled (#682)",
   let saved: boolean | undefined;
   await act(async () => { saved = await saveSlot.current!(); });
   expect(saved).toBe(false);
+  expect(desktopSave.alerts).toHaveLength(1);
   expect(desktopSave.targets).toHaveLength(1);
+  expect(desktopSave.writes).toHaveLength(1);
 });
 
 it("a label changed on disk is rewritten only on Overwrite, then saves quietly (#682)", async () => {
   const saveSlot = await savedLabelThenChangedOnDisk();
   desktopSave.answer = "Overwrite";
-  await act(async () => { await saveSlot.current!(); });
-  await settled();
+  await act(async () => { expect(await saveSlot.current!()).toBe(true); });
   expect(desktopSave.targets).toEqual([null, { path: "/Users/ted/labels/Beer.label" }]);
+  expect(desktopSave.writes).toHaveLength(2);
+  expect(unpackLabel(desktopSave.writes[1].bytes).label?.overrides?.warning).toMatchObject({ enabled: false });
   desktopSave.answer = "Cancel"; // the new mtime is the baseline now: no alert
   await toggle("warning");
-  await act(async () => { await saveSlot.current!(); });
+  await act(async () => { expect(await saveSlot.current!()).toBe(true); });
   expect(desktopSave.targets).toHaveLength(3);
+  expect(desktopSave.writes).toHaveLength(3);
+  expect(desktopSave.alerts).toHaveLength(1);
 });
 
 it("Save As from the alert takes a label through the dialog (#682)", async () => {
   const saveSlot = await savedLabelThenChangedOnDisk();
   desktopSave.answer = "Save As…";
-  await act(async () => { await saveSlot.current!(); });
+  await act(async () => { expect(await saveSlot.current!()).toBe(true); });
   expect(desktopSave.targets).toEqual([null, null]);
+  expect(desktopSave.alerts).toHaveLength(1);
+  expect(desktopSave.writes).toHaveLength(2);
+  expect(unpackLabel(desktopSave.writes[1].bytes).label?.overrides?.warning).toMatchObject({ enabled: false });
 });
 
 it("an unchanged label saves with no alert (#682)", async () => {
   desktopSave.path = "/Users/ted/labels/Beer.label";
   const { saveSlot } = await mount();
   await act(async () => { await saveSlot.current!(); });
-  await settled();
   await toggle("warning");
-  await act(async () => { await saveSlot.current!(); }); // answer stays Cancel
+  await act(async () => { expect(await saveSlot.current!()).toBe(true); }); // answer stays Cancel
   expect(desktopSave.targets).toHaveLength(2);
+  expect(desktopSave.writes).toHaveLength(2);
+  expect(desktopSave.alerts).toEqual([]);
 });
 
 it("a master changed on disk stays unwritten when the alert is cancelled (#682)", async () => {
   await savedMasterThenChangedOnDisk();
-  await run("master-save");
+  await saveMasterPromoting();
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(desktopSave.alerts).toHaveLength(1);
+  });
   expect(desktopSave.targets).toHaveLength(1);
+  expect(desktopSave.writes).toHaveLength(1);
 });
 
 it("a master changed on disk is rewritten on Overwrite (#682)", async () => {
   await savedMasterThenChangedOnDisk();
   desktopSave.answer = "Overwrite";
-  await run("master-save");
+  await saveMasterPromoting();
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(desktopSave.writes).toHaveLength(2);
+  });
   expect(desktopSave.targets).toEqual([null, { path: "/Users/ted/masters/Lolev.master" }]);
+  expect(desktopSave.alerts).toHaveLength(1);
+  expect(unpackMaster(desktopSave.writes[1].bytes).master.id).toBe(unpackMaster(desktopSave.writes[0].bytes).master.id);
 });
 
-it("Save As from the alert forks the master through the dialog (#682)", async () => {
+it("Save As from the changed-file alert still protects the original master path (#682)", async () => {
   await savedMasterThenChangedOnDisk();
+  const original = unpackMaster(desktopSave.writes[0].bytes).master;
   desktopSave.answer = "Save As…";
-  await run("master-save");
+  await saveMasterPromoting();
+  const confirm = await dialogAction("Replace master");
+  expect(confirm.closest('[role="dialog"]')!.textContent).toContain(desktopSave.path);
+  expect(desktopSave.alerts).toHaveLength(1);
   expect(desktopSave.targets).toEqual([null, null]);
+  expect(desktopSave.writes).toHaveLength(1);
+  await act(async () => confirm.click());
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(desktopSave.writes).toHaveLength(2);
+  });
+  const replacement = unpackMaster(desktopSave.writes[1].bytes).master;
+  expect(replacement.id).not.toBe(original.id);
+  expect(replacement.layers.map((layer) => layer.id)).not.toEqual(original.layers.map((layer) => layer.id));
 });
 
 // The master's art only fills slots the label left empty, so art the label
@@ -1574,7 +2106,7 @@ it("Open Master keeps art the label already has", async () => {
   stubDecoding([]);
   const label = packLabel({ formatVersion: 3, masterId: "lolev", enabledVariants: [], values: { volume: "16 FL OZ" } }, {});
   const { props, saveSlot } = await mount({ seq: 1, file: new File([label as unknown as BlobPart], "beer.label") });
-  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1, false));
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1));
   const art = textureFile("mine.png");
   await dropArt(art);
   await textureShown(art.name);
@@ -1583,6 +2115,7 @@ it("Open Master keeps art the label already has", async () => {
   openMasterFile({ ...base, id: "master-other", name: "Other", layers: base.layers.filter((l) => l.id !== "volume") },
     templateArt("master-art.png"));
   await run("master-open");
+  await confirmSwitch();
   await vi.waitFor(() => expect(document.querySelector("#master-picker")?.textContent).toContain("Other"));
 
   // Preview decodes also use createImageBitmap. Check the artwork Save actually keeps (#767).
@@ -1592,23 +2125,18 @@ it("Open Master keeps art the label already has", async () => {
 });
 
 it("a promotion whose layer is deleted during the write doesn't cost the others", async () => {
-  let finish!: () => void;
-  picker(() => new Promise<void>((resolve) => { finish = resolve; }));
+  const { started, finish } = heldWrite();
   await mount();
   await toggle("warning");
   await toggle("storeCold");
-  await act(async () => menu.actions.find((c) => c.id === "master-save")!.run());
-  for (const id of ["promote-warning-enabled", "promote-storeCold-enabled"]) {
-    const row = document.querySelector(`[data-row="${id}"]`)!;
-    await act(async () => (row.closest("label")!.querySelector("input") as HTMLInputElement).click());
-  }
-  const save = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save Master")!;
-  await act(async () => save.click());
+  await saveMasterPromoting("promote-warning-enabled", "promote-storeCold-enabled");
+  await started();
   const warning = document.querySelector('[data-layer-id="warning"] [data-slot="sidebar-menu-button"]') as HTMLElement;
   await act(async () => warning.click());
   await act(async () => { warning.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true })); });
   expect(document.querySelector('[data-layer-id="warning"]')).toBeNull();
-  await act(async () => { finish(); await new Promise((r) => setTimeout(r, 10)); });
+  await act(async () => finish());
+  await shown("Saved Beer.master");
   expect(document.body.textContent).not.toContain("Unknown layer");
   // Store cold's promotion still stands in the document, so the next review
   // can't offer to revert it — only the deletion the user really made.
@@ -1617,25 +2145,113 @@ it("a promotion whose layer is deleted during the write doesn't cost the others"
   expect(document.querySelector('[data-row*="storeCold"]')).toBeNull();
 });
 
+async function checkFile(key: string) {
+  const row = await reviewRow(key);
+  await act(async () => row.closest("label")!.querySelector("input")!.click());
+}
+
+it("only a successful overwrite archives the displaced master, never the label's private artwork", async () => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  stubDecoding([]);
+  await mount();
+  const original = lolevMaster();
+  original.id = "record-this-file";
+  original.name = "Recorded version";
+  original.layers = original.layers.map((layer) => layer.id === "logo" ? { ...layer, asset: "" } : layer);
+  const file = openMasterFile(original);
+  const before = new Uint8Array(await (await file.getFile()).arrayBuffer());
+  await run("master-open");
+  await vi.waitFor(() => expect(document.body.textContent).toContain(original.name));
+  await dropArt(textureFile("label-only.png"));
+  await toggle("warning");
+  file.createWritable.mockRejectedValueOnce(new Error("Write denied"));
+  await saveMasterPromoting("promote-warning-enabled");
+  await shown("Could not save master: Write denied");
+  expect(await masterHistory(original.id)).toEqual([]);
+  await saveMasterPromoting("promote-warning-enabled");
+  await shown("Saved other.master");
+  const [entry] = await masterHistory(original.id);
+  const restored = await readRevision(entry);
+  expect(restored.master.layers.find((layer) => layer.id === "warning")?.enabled).toBe(true);
+  expect(restored.assets.texture).toBeUndefined();
+  expect(restored.bytes).toEqual(before);
+  const current = unpackMaster(new Uint8Array(await (await file.getFile()).arrayBuffer()));
+  expect(current.master.layers.find(layer => layer.id === "warning")?.enabled).toBe(false);
+});
+
+it("Promote all label changes shares the chosen properties, not the label's background or mask", async () => {
+  stubDecoding([]);
+  const { saveSlot } = await mount();
+  await dropArt(textureFile("private.png"));
+  await dropArt(textureFile("private-mask.png"), 10_000);
+  await toggle("warning");
+  await toggle("storeCold");
+  const { handle } = picker(undefined, "Shared.master");
+  await saveMasterPromoting("all");
+  const saved = await reopenSavedMaster(handle);
+  expect(saved.master.layers.find((layer) => layer.id === "warning")?.enabled).toBe(false);
+  expect(saved.assets.texture).toBeUndefined();
+  expect(saved.assets.mask).toBeUndefined();
+  const local = await savedAssets(saveSlot);
+  expect(local.assets.texture?.name).toBe("private.png");
+  expect(local.assets.mask?.name).toBe("private-mask.png");
+});
+
+it("Save Master As retains the saved background and shares only the approved new mask", async () => {
+  stubDecoding([]);
+  const { saveSlot } = await mount();
+  const original = templateArt("template.png");
+  openMasterFile(otherMaster("old"), original);
+  await run("master-open");
+  await textureShown("template.png");
+  await dropArt(textureFile("private.png"));
+  await dropArt(textureFile("shared-mask.png"), 10_000);
+  const { handle, pick } = picker(undefined, "Fork.master");
+  await run("master-save-as");
+  await reviewRow("page:texture");
+  expect(pick).not.toHaveBeenCalled();
+  await checkFile("page:mask");
+  await acceptDialog("Save Master As");
+  const fork = await reopenSavedMaster(handle);
+  expect(fork.master.id).not.toBe("old");
+  expect(fork.assets.texture).toEqual(original.texture);
+  expect(fork.assets.mask?.bytes).toEqual(new TextEncoder().encode("shared-mask.png"));
+  expect((await savedAssets(saveSlot)).assets.texture?.name).toBe("private.png");
+});
+it("clearing an inherited background requires its own confirmation before removing it from a master", async () => {
+  stubDecoding([]);
+  await mount();
+  openMasterFile(otherMaster("source"), templateArt("keep.png"));
+  await run("master-open");
+  await textureShown("keep.png");
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Remove Texture"]')!.click());
+  const { handle } = picker(undefined, "Copy.master");
+  await run("master-save-as");
+  const removal = await reviewRow("page:texture");
+  expect(removal.closest("label")!.textContent).toContain("Remove keep.png");
+  expect(removal.closest("label")!.querySelector("input")!.checked).toBe(false);
+  await checkFile("page:texture");
+  await acceptDialog("Save Master As");
+  expect((await reopenSavedMaster(handle)).assets.texture).toBeUndefined();
+});
 /** A .label handle whose `logo` value is `logo`, with `assets` embedded. */
 function logoLabel(logo: string, assets: Parameters<typeof packLabel>[1] = {}, enabledVariants: string[] = []) {
   const bytes = packLabel({ formatVersion: 3, masterId: lolevMaster().id, enabledVariants, values: { logo } }, assets);
-  return { seq: 1, handle: { name: "a.label", getFile: async () => new File([bytes as unknown as BlobPart], "a.label") } as unknown as FileSystemFileHandle };
+  return { seq: 1, handle: memoryFileHandle("a.label", { bytes }) as unknown as FileSystemFileHandle };
 }
 /** Opens the review via `cmd`, ticks the logo image promotion, saves, and
  *  resolves with the bytes written. */
-async function promoteLogo(cmd: string, written: () => Uint8Array | undefined) {
-  await vi.waitFor(() => expect(document.querySelector('[data-layer-id="logo"]')).not.toBeNull());
+async function promoteLogo(cmd: string, written: () => Uint8Array | undefined, image: string) {
+  const action = cmd === "master-save-as" ? "Save Master As" : "Save Master";
   await run(cmd);
-  const row = await vi.waitFor(() => {
-    const r = document.querySelector('[data-row="promote-logo-asset-value"]');
-    expect(r, [...document.querySelectorAll("[data-row]")].map((e) => e.getAttribute("data-row")).join()).not.toBeNull();
-    return r!;
+  await checkFile("promote-logo-asset-value");
+  expect((await dialogAction(action)).disabled).toBe(true);
+  await checkFile(`custom:${image}`);
+  await acceptDialog(action);
+  return vi.waitFor(() => {
+    expect(written(), document.querySelector('[role="dialog"] [role="alert"]')?.textContent ?? undefined).toBeDefined();
+    return written()!;
   });
-  await act(async () => (row.closest("label")!.querySelector("input") as HTMLInputElement).click());
-  const save = [...document.querySelectorAll("button")].find((b) => /^Save Master/.test(b.textContent?.trim() ?? "") && b.closest("[role=dialog]"))!;
-  await act(async () => save.click());
-  return vi.waitFor(() => { expect(written()).toBeDefined(); return written()!; });
 }
 
 // Save Master bundles a promoted image's bytes. A variant stores only the
@@ -1649,22 +2265,63 @@ it.each([
   vi.stubGlobal("createImageBitmap", async () => ({ width: 10, height: 5, close() {} }));
   const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 5"><rect width="10" height="5"/></svg>');
   let written: Uint8Array | undefined;
-  picker(async (b) => { written = b; });
-  await mount(logoLabel("img1", { customImages: { img1: { name: "script.svg", bytes: svg } } }, variants));
-  const { master, assets } = unpackMaster(await promoteLogo(cmd, () => written));
+  picker(async (b) => { written = b; }, "Artwork.master");
+  const { props } = await mount(logoLabel("img1", { customImages: { img1: { name: "script.svg", bytes: svg } } }, variants));
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1));
+  const { master, assets } = unpackMaster(await promoteLogo(cmd, () => written, "img1"));
   expect(target(master)).toMatchObject({ asset: "img1" });
   expect(assets.customImages?.img1?.name).toBe("script.svg");
   expect(assets.customImages?.img1?.bytes).toEqual(svg);
 });
 
-// A label whose value names an image its zip lacks: the promotion still
-// writes the id, but no save can carry bytes that don't exist — say so, in a
-// toast of its own that stays until closed.
-it("an image with no file to save warns in its own toast", async () => {
+it.each([
+  { cmd: "master-save", variants: [] as string[] },
+  { cmd: "master-save", variants: ["collab"] },
+  { cmd: "master-save-as", variants: [] as string[] },
+])("blocks a new missing image promotion before a write ($cmd, $variants)", async ({ cmd, variants }) => {
+  const { pick, handle } = picker();
+  await mount(logoLabel("ghost", {}, variants));
+  await run(cmd);
+  await checkFile("promote-logo-asset-value");
+  const save = await dialogAction(cmd === "master-save-as" ? "Save Master As" : "Save Master");
+  expect(save.disabled).toBe(true);
+  expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain("Image ghost used by");
+  await act(async () => save.click());
+  expect(pick).not.toHaveBeenCalled();
+  expect(handle.createWritable).not.toHaveBeenCalled();
+});
+
+it("keeps a close-requested master save open when a selected image has no bytes", async () => {
+  const { pick, handle } = picker();
+  const { masterSaveSlot } = await mount(logoLabel("ghost"));
+  let saved!: Promise<boolean>;
+  await act(async () => { saved = masterSaveSlot.current!(); });
+  await checkFile("promote-logo-asset-value");
+  expect((await dialogAction("Save Master")).disabled).toBe(true);
+  expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain("Image ghost used by");
+  expect(pick).not.toHaveBeenCalled();
+  expect(handle.createWritable).not.toHaveBeenCalled();
+  await acceptDialog("Cancel");
+  expect(await saved).toBe(false);
+});
+
+async function openLegacyMissingImageMaster() {
+  await mount();
+  const legacy = lolevMaster();
+  legacy.layers = legacy.layers.map((layer) => layer.id === "logo" ? { ...layer, asset: "ghost" } : layer);
+  openMasterFile(legacy);
+  await run("master-open");
+}
+
+// An unchanged missing image in an older master remains a warning for an
+// unrelated save, not permission to introduce another broken reference.
+it("an unchanged legacy image with no file to save warns in its own toast", async () => {
+  await openLegacyMissingImageMaster();
   let written: Uint8Array | undefined;
   picker(async (b) => { written = b; }, "Lolev.master");
-  await mount(logoLabel("ghost"));
-  await promoteLogo("master-save", () => written);
+  await run("master-save-as");
+  await vi.waitFor(() => expect(written).toBeDefined());
+  expect(unpackMaster(written!).master.layers.find((layer) => layer.id === "logo")).toMatchObject({ asset: "ghost" });
   await shown("1 image in Lolev.master has no file to save");
   const toasts = [...document.querySelectorAll("[data-sonner-toast]")];
   const warning = toasts.find((li) => li.getAttribute("data-type") === "warning")!;
@@ -1673,8 +2330,23 @@ it("an image with no file to save warns in its own toast", async () => {
   const saved = toasts.find((li) => li.getAttribute("data-type") === "success")!;
   expect(saved.querySelector("[data-title]")!.textContent).toBe("Saved Lolev.master");
   expect(saved.textContent).not.toContain("no file");
-  expect(toasts).toHaveLength(2);
 }, 30_000);
+
+it("rejects a stale master save when the label changes while its picker is open", async () => {
+  await mount();
+  let choose!: (file: FileSystemFileHandle) => void;
+  const promise = new Promise<FileSystemFileHandle>((resolve) => { choose = resolve; });
+  const pick = vi.fn(() => promise);
+  const createWritable = vi.fn(async () => ({ write: vi.fn(), close: vi.fn() }));
+  vi.stubGlobal("showSaveFilePicker", pick);
+  await run("master-save-as");
+  expect(pick).toHaveBeenCalledOnce();
+  await toggle("warning");
+  await act(async () => choose({ name: "stale.master", createWritable } as unknown as FileSystemFileHandle));
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent)
+    .toContain("The label or master changed. Review it again."));
+  expect(createWritable).not.toHaveBeenCalled();
+});
 
 // A render error belongs to the tab whose preview failed: it shows while that
 // tab is in front, goes when it is not, and comes back with it. A frame that
@@ -1762,10 +2434,9 @@ const bothArtErrors = [MASK_FAILED, TEXTURE_FAILED];
 // (stale-label-ids-dom, recovery-open-dom); this is the image's.
 it("closing the tab dismisses its missing-image warning", async () => {
   const warning = "1 image in Lolev.master has no file to save";
-  let written: Uint8Array | undefined;
-  picker(async (b) => { written = b; }, "Lolev.master");
-  await mount(logoLabel("ghost"));
-  await promoteLogo("master-save", () => written);
+  await openLegacyMissingImageMaster();
+  picker(async () => {}, "Lolev.master");
+  await run("master-save-as");
   await shown(warning);
   await act(async () => root.unmount());
   // The Saved toast fades on its own, so only the warning is looked for.
@@ -1787,8 +2458,8 @@ it("a Save Master write that fails shows the load-error toast", async () => {
   picker(async () => { throw new Error("Disk full"); }, "Lolev.master");
   await mount();
   await run("master-save-as");
-  await shown("Could not save master: Disk full");
-  expect(toastTitles()).toEqual(["Could not save master: Disk full"]);
+  await shown("Could not save master: Storage is full.");
+  expect(toastTitles()).toEqual([expect.stringContaining("Could not save master: Storage is full.")]);
   expect(toastTypes()).toEqual(["error"]);
 }, 30_000);
 
@@ -1815,25 +2486,10 @@ it("a label file read that was aborted reports nothing", async () => {
   const getFile = vi.fn(async () => { throw new DOMException("Aborted", "AbortError"); });
   const { props } = await mount({ seq: 1, handle: { name: "gone.label", getFile } as unknown as FileSystemFileHandle });
   // The open ends after its third read; any report would land a tick later.
-  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1, false), { timeout: 15000 });
+  await vi.waitFor(() => expect(props.onOpenSettled).toHaveBeenCalledWith(1), { timeout: 15000 });
   expect(getFile).toHaveBeenCalledTimes(3);
   await settle();
   expect(toastTitles()).toEqual([]);
-}, 30_000);
-
-// The retry loop reports its own failures; this is the open's outer catch,
-// reached when reading the recovery snapshot again (for the new tab's key) fails.
-it("a recovered snapshot that cannot be read again reports it", async () => {
-  const bytes = packLabel({ formatVersion: 3, masterId: "lolev", enabledVariants: [], values: {} }, {});
-  const file = new File([bytes as unknown as BlobPart], "alpha.label");
-  let reads = 0;
-  file.arrayBuffer = async () => {
-    if (reads++) throw new Error("snapshot unreadable");
-    return bytes.slice().buffer as ArrayBuffer;
-  };
-  await mount({ seq: 1, file, recovered: "old:1" });
-  await shown("Could not open label: snapshot unreadable");
-  expect(toastTitles()).toEqual(["Could not open label: snapshot unreadable"]);
 }, 30_000);
 
 // With no file picker (the browser fallback) Open Master clicks a hidden input.
@@ -1898,10 +2554,6 @@ const typeInto = (el: HTMLInputElement, text: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, text);
   el.dispatchEvent(new Event("input", { bubbles: true }));
 });
-const pressSave = (from: Element) => act(async () => {
-  from.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, bubbles: true, cancelable: true }));
-  await new Promise((r) => setTimeout(r, 10));
-});
 const selectLayer = async (id: string) => {
   await act(async () => (document.querySelector(`[data-layer-id="${id}"] [data-slot="sidebar-menu-button"]`) as HTMLElement).click());
 };
@@ -1927,22 +2579,29 @@ const openFillHex = async () => {
 };
 const recordingPicker = () => {
   const written: Uint8Array[] = [];
-  picker(async (bytes) => { written.push(bytes as unknown as Uint8Array); });
-  return written;
+  const { close } = picker(async bytes => { written.push(bytes); });
+  const pressSave = async (from: Element) => {
+    const next = written.length + 1;
+    await act(async () => {
+      from.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, bubbles: true, cancelable: true }));
+    });
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(next));
+  };
+  return { written, pressSave };
 };
-const savedLabel = (written: Uint8Array[]) => JSON.stringify(unpackLabel(written.at(-1)!).label);
 
 it("⌘S from a ChoiceBox saves what the field shows (#684)", async () => {
-  const written = recordingPicker();
+  const { written, pressSave } = recordingPicker();
   await mount();
   const box = await openStyleChoice();
   await typeInto(box, "Hazy IPA");
   await pressSave(box);
-  expect(savedLabel(written)).toContain("Hazy IPA");
+  expect(unpackLabel(written.at(-1)!).label?.values.styleLine)
+    .toEqual([expect.objectContaining({ text: "Hazy IPA" })]);
 });
 
 it("⌘S with a draft on a clean tab saves it, though the command started disabled (#684)", async () => {
-  const written = recordingPicker();
+  const { written, pressSave } = recordingPicker();
   const { onMeta } = await mount();
   const box = await openStyleChoice();
   await pressSave(document.body);
@@ -1950,44 +2609,49 @@ it("⌘S with a draft on a clean tab saves it, though the command started disabl
   await typeInto(box, "Hazy IPA");
   await pressSave(box);
   expect(written).toHaveLength(2);
-  expect(savedLabel(written)).toContain("Hazy IPA");
+  expect(unpackLabel(written.at(-1)!).label?.values.styleLine)
+    .toEqual([expect.objectContaining({ text: "Hazy IPA" })]);
 });
 
 it("⌘S from the layer name box saves the typed name (#684)", async () => {
-  const written = recordingPicker();
+  const { written, pressSave } = recordingPicker();
   await mount();
   await selectLayer("styleLine");
   const name = await field('input[id="styleLine-name"]');
   await typeInto(name, "Renamed layer");
   await pressSave(name);
-  expect(savedLabel(written)).toContain("Renamed layer");
+  expect(unpackLabel(written.at(-1)!).label?.overrides?.styleLine)
+    .toMatchObject({ name: "Renamed layer" });
 });
 
 it("⌘S from a hex box saves a 3-digit colour that only commits on blur (#684)", async () => {
-  const written = recordingPicker();
+  const { written, pressSave } = recordingPicker();
   await mount();
   await selectLayer("styleLine");
   const hex = await openFillHex();
   await typeInto(hex, "#abc");
   await pressSave(hex);
-  expect(savedLabel(written).toLowerCase()).toContain("#aabbcc");
+  expect(unpackLabel(written.at(-1)!).label?.overrides?.styleLine)
+    .toMatchObject({ style: { fill: expect.stringMatching(/^#aabbcc$/i) } });
 });
 
 // The Style section skips the render the first edit causes (#715); the hex
 // box's commit must still land on top of that edit.
 it("⌘S from a hex box keeps an edit made after the box last rendered (#684, #715)", async () => {
-  const written = recordingPicker();
+  const { written, pressSave } = recordingPicker();
   await mount();
   await typeInto(await openStyleChoice(), "Hazy IPA");
   const hex = await openFillHex();
   await typeInto(hex, "#abc");
   await pressSave(hex);
-  expect(savedLabel(written)).toContain("Hazy IPA");
-  expect(savedLabel(written).toLowerCase()).toContain("#aabbcc");
+  expect(unpackLabel(written.at(-1)!).label?.values.styleLine)
+    .toEqual([expect.objectContaining({ text: "Hazy IPA" })]);
+  expect(unpackLabel(written.at(-1)!).label?.overrides?.styleLine)
+    .toMatchObject({ style: { fill: expect.stringMatching(/^#aabbcc$/i) } });
 });
 
 it("⌘S leaves focus in a field with nothing to commit (#684)", async () => {
-  recordingPicker();
+  const { pressSave } = recordingPicker();
   await mount();
   const box = await openStyleChoice();
   await act(async () => box.focus());

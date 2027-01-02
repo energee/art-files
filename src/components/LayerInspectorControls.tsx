@@ -4,7 +4,7 @@
 // dropdowns and segmented controls offer, and the `Ctx` each section of
 // LayerInspector.tsx receives. Split out of LayerInspector.tsx (#433); see
 // that file's header for the patch contract these controls write through.
-import { useState, type ComponentProps, type ReactNode } from "react";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "@/i18n";
 import {
   ChevronDown, Undo2, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart,
@@ -23,7 +23,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { BadgeSlot, NumberRoot, ScrubField, UnitInput } from "./ScrubField";
-import { decimalsOf, PT_STEP, roundToStep } from "@/numeric";
+import { decimalsOf, MODULE_STEP_PT, PT_STEP, roundDecimal, roundToStep } from "@/numeric";
 import { unitPt, type LengthUnit } from "@/rulers";
 
 export type Patch = DeepPartial<Layer>;
@@ -32,6 +32,7 @@ export type Patch = DeepPartial<Layer>;
  *  and a scrub or arrow press moves in halves — fine enough to land a snap,
  *  coarse enough to cross the label. */
 export const PT = { step: PT_STEP, dragStep: 0.5 } as const;
+export const MODULE_WIDTH = { min: 0.01, max: 10, step: MODULE_STEP_PT, dragStep: 0.05 } as const;
 
 // The model stays in PDF points; only dimensional controls convert for display,
 // into the app's one length unit (rulers.ts unitPt).
@@ -42,6 +43,10 @@ export const PT = { step: PT_STEP, dragStep: 0.5 } as const;
  *  width) rounds to 0.00 in the field while the layer holds a real one; an
  *  inch needs four, and a 600 DPI pixel (0.12pt) two. */
 const DISPLAY_STEP: Record<LengthUnit, number> = { in: 0.0001, mm: 0.001, pt: PT_STEP, px: 0.01 };
+// Module and stroke widths need two more places to round-trip through units.
+const FINE_DISPLAY_STEP: Record<LengthUnit, number> = { in: 0.000001, mm: 0.00001, pt: 0.0001, px: 0.0001 };
+const displayStep = (unit: LengthUnit, step: number) =>
+  (step < PT_STEP ? FINE_DISPLAY_STEP : DISPLAY_STEP)[unit];
 
 /** A field's reading back to points at the model's `step` — the one
  *  conversion both committing a value and choosing its display go through. */
@@ -64,11 +69,13 @@ export function displayValue(points: number, unit: LengthUnit, step: number): nu
   if (unit === "pt") return roundToStep(points, step);
   const exact = points / unitPt(unit);
   const stored = roundToStep(points, step);
-  for (let d = 0; d < decimalsOf(DISPLAY_STEP[unit]); d++) {
-    const shown = Number(exact.toFixed(d));
+  const fine = displayStep(unit, step);
+  const digits = decimalsOf(fine);
+  for (let d = 0; d < digits; d++) {
+    const shown = roundDecimal(exact, d);
     if (toPoints(shown, unit, step) === stored) return shown;
   }
-  return roundToStep(exact, DISPLAY_STEP[unit]);
+  return roundToStep(exact, fine);
 }
 
 /** A point-valued field's bounds, steps and shown value in its display unit
@@ -77,12 +84,12 @@ export function displayValue(points: number, unit: LengthUnit, step: number): nu
 function unitProps(p: { unit: LengthUnit; value: number; min: number; max: number; step: number; dragStep?: number }) {
   if (p.unit === "pt") return { value: displayValue(p.value, "pt", p.step), min: p.min, max: p.max, step: p.step, dragStep: p.dragStep };
   const scale = 1 / unitPt(p.unit);
-  const fine = DISPLAY_STEP[p.unit];
+  const fine = displayStep(p.unit, p.step);
   return {
     value: displayValue(p.value, p.unit, p.step), min: p.min * scale, max: p.max * scale,
     // The pt drag step converted, so an arrow press moves the same physical
     // distance in every unit (never below the unit's display precision).
-    step: fine,
+    step: fine, convertToPoints: true,
     dragStep: Math.max(fine, roundToStep((p.dragStep ?? p.step) * scale, fine)),
   };
 }
@@ -110,9 +117,9 @@ export function Heading(props: {
 }) {
   const { more } = props;
   return (
-    <div className="group/reset mb-2 mt-7 flex items-center justify-between touch:min-h-tap">
-      <h2 className="text-xs font-medium text-foreground">{props.children}</h2>
-      <span className="flex items-center gap-1.5">
+    <div className="group/reset mb-2 mt-7 flex items-center justify-between gap-2 touch:min-h-tap">
+      <h2 className="min-w-0 text-xs font-medium wrap-anywhere text-foreground">{props.children}</h2>
+      <span className="flex shrink-0 items-center gap-1.5">
         {props.control}
         {more && (
           <Button variant="ghost" size="icon-xs" aria-label={more.label} title={more.label}
@@ -145,7 +152,7 @@ export function Row(props: { badge?: ReactNode; children: ReactNode }) {
 export function FieldPair(props: { children: [ReactNode, ReactNode] }) {
   return (
     <div className={cn(
-      "grid grid-cols-2 items-center gap-3 touch:grid-cols-1 touch:gap-2",
+      "grid min-w-0 grid-cols-2 items-center gap-3 max-[360px]:grid-cols-1 touch:grid-cols-1 touch:gap-2",
       "[&>*]:flex-wrap [&>*]:gap-1 [&_label]:[overflow-wrap:anywhere]",
       "[&>*>span]:ml-auto [&_span:empty]:hidden",
     )}>
@@ -160,9 +167,9 @@ export function FieldPair(props: { children: [ReactNode, ReactNode] }) {
  *  and a wider gap there, so that hit area stops short of the reset beside it. */
 export function Field(props: { id?: string; label: string; badge?: ReactNode; children: ReactNode }) {
   return (
-    <div className="group/reset flex items-center justify-between gap-2 touch:min-h-tap">
-      <Label htmlFor={props.id} className="text-xs text-muted-foreground">{props.label}</Label>
-      <span className="flex items-center gap-1.5 touch:gap-3">
+    <div className="group/reset flex flex-wrap items-center justify-between gap-2 touch:min-h-tap">
+      <Label htmlFor={props.id} className="min-w-0 text-xs wrap-anywhere text-muted-foreground">{props.label}</Label>
+      <span className="ml-auto flex max-w-full items-center gap-1.5 touch:gap-3">
         <BadgeSlot badge={props.badge} />
         {props.children}
       </span>
@@ -188,14 +195,16 @@ export function Badge(props: {
   paths: readonly string[];
   overridden: Overridden;
   label: string;
-  onReset: (path: string, source: "variant" | "label") => void;
+  onReset: (path: string, source: "variant" | "label", variantId?: string) => void;
 }) {
   const { t } = useTranslation();
   const label = t(props.label);
-  const who = props.overridden.variantName ?? t("A variant");
+  const variantPath = props.paths.find((p) => props.overridden.variant.has(p));
+  const contributor = variantPath ? props.overridden.variantSources?.[variantPath] : undefined;
+  const who = contributor?.name ?? props.overridden.variantName ?? t("A variant");
   const marks = ([
     { source: "variant", cls: "text-info-text", title: t("{{who}} sets {{label}}. Click to reset it in the master.", { who, label }),
-      aria: t("Reset {{label}} to the master", { label }),
+      aria: t("Reset {{label}} in {{who}}", { label, who }),
       path: props.paths.find((p) => props.overridden.variant.has(p)) },
     { source: "label", cls: "text-muted-foreground hover:text-foreground", title: t("Reset {{label}}", { label }),
       aria: t("Reset {{label}} to this label's master value", { label }),
@@ -215,7 +224,9 @@ export function Badge(props: {
           )}
           title={m.title}
           aria-label={m.aria}
-          onClick={() => props.onReset(m.path!, m.source)}
+          onClick={() => m.source === "variant" && contributor
+            ? props.onReset(m.path!, m.source, contributor.id)
+            : props.onReset(m.path!, m.source)}
         >
           <Undo2 aria-hidden="true" className="size-3" />
         </button>
@@ -255,16 +266,16 @@ export function BlankableField(props: {
   );
 }
 
-/** A labelled switch row. The Switch carries the accessible name itself
- *  (aria-label) so the row reads the same to AT whether or not the wrapping
- *  label associates with base-ui's button. */
+/** A labelled switch row. The label activates the switch as well as naming
+ *  it; useId keeps repeated inspector sections independently addressable. */
 export function SwitchRow(props: {
   label: string; checked: boolean; badge?: ReactNode; onChange: (on: boolean) => void;
 }) {
+  const id = useId();
   return (
-    <Field label={props.label} badge={props.badge}>
+    <Field id={id} label={props.label} badge={props.badge}>
       <Switch
-        aria-label={props.label}
+        id={id} aria-label={props.label}
         checked={props.checked}
         onCheckedChange={(on) => props.onChange(on === true)}
       />

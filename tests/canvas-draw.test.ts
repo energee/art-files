@@ -4,7 +4,7 @@
 // covered by the print-geometry goldens. Plans come from planLayers over the Lolev
 // master with deterministic fake metrics.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { drawPlate, releasePageLayers } from "../src/canvas/draw";
+import { drawPlate, releasePreviewLayers } from "../src/canvas/draw";
 import type { SoftProof } from "../src/softProof";
 import { planLayers, type PlacedLayer, type PlacedPage } from "../src/planLayers";
 import type { MeasureFace, PlacedBarcode } from "./legacy/planShared";
@@ -128,15 +128,20 @@ describe("drawPlate", () => {
     const { ctx, log } = fakeCtx();
     drawPlate(ctx, plan(withPages), { images: { msk: bitmap } }, "mask", FONT);
     const firstText = log.findIndex((c) => c.op === "fillText");
-    expect(log.findIndex((c) => c.op === "drawImage")).toBeLessThan(firstText);
-    expect(log.some((c, i) => c.op === "set:fillStyle" && c.args[0] === MASK_BLUE_HEX && i < log.findIndex((x) => x.op === "drawImage"))).toBe(false);
+    const image = log.findIndex((c) => c.op === "drawImage");
+    expect(image).toBeGreaterThan(-1);
+    expect(log[image].args[0]).toBe(bitmap);
+    expect(image).toBeLessThan(firstText);
+    expect(log.some((c, i) => c.op === "set:fillStyle" && c.args[0] === MASK_BLUE_HEX && i < image)).toBe(false);
   });
 
   it("art mode draws the background page item before any element, and never the mask", () => {
     const { ctx, log } = fakeCtx();
-    drawPlate(ctx, plan(withPages), { images: { tex: bitmap, msk: bitmap } }, "art", FONT);
+    const maskBitmap = { width: 200, height: 100 } as unknown as CanvasImageSource;
+    drawPlate(ctx, plan(withPages), { images: { tex: bitmap, msk: maskBitmap } }, "art", FONT);
     const imgs = log.filter((c) => c.op === "drawImage");
     expect(imgs).toHaveLength(1);
+    expect(imgs[0].args[0]).toBe(bitmap);
     expect(log.findIndex((c) => c.op === "drawImage")).toBeLessThan(log.findIndex((c) => c.op === "fillText"));
     // Cover-fit to the page width; a square bitmap overhangs top and bottom.
     const [, x, y, w] = imgs[0].args as number[];
@@ -251,6 +256,15 @@ describe("drawPlate", () => {
     drawPlate(repaint.ctx, items, assets, "mask", FONT);
     expect(repaint.log.filter((op) => op.op === "drawImage").map((op) => op.args[0])).toEqual(drawn);
     expect(scratch).toHaveLength(5);
+
+    releasePreviewLayers(assets);
+    for (const canvas of drawn) expect(canvas).toMatchObject({ width: 0 });
+    const resumed = fakeCtx();
+    drawPlate(resumed.ctx, items, assets, "mask", FONT);
+    const fresh = resumed.log.filter((op) => op.op === "drawImage").map((op) => op.args[0]);
+    expect(fresh).toHaveLength(drawn.length);
+    for (const canvas of fresh) expect(canvas).toMatchObject({ width: 4, height: 2 });
+    expect(fresh.at(-1)).toBe(fresh[0]);
   });
 
   it("does not draw a missing independent mask even when it is inverted", () => {
@@ -310,6 +324,28 @@ describe("drawPlate", () => {
     expect(scratch.log.filter((x) => x.op === "set:fillStyle").at(-1)!.args[0]).toBe("#112233");
     // The new fill repaints the same scratch rather than allocating another.
     expect(createElement).toHaveBeenCalledTimes(1);
+    releasePreviewLayers({ images: { c: bmp } });
+    expect(scratchCanvas.width).toBe(0);
+    draw("#112233");
+    expect(scratchCanvas.width).toBe(100);
+    expect(fills()).toBe(3);
+  });
+
+  it("releases derived page layers for proof canvases without clearing their source pixels", () => {
+    const scratch = fakeCtx();
+    const canvas = { width: 0, height: 0, getContext: () => scratch.ctx };
+    vi.stubGlobal("document", { createElement: () => canvas });
+    const original = { width: 4, height: 2 } as ImageBitmap;
+    const proof = { width: 4, height: 2 } as HTMLCanvasElement;
+    const assets = { images: { tex: original }, proofImages: { tex: proof } };
+    for (let paint = 0; paint < 2; paint++) drawPlate(fakeCtx().ctx, [{
+      kind: "page", id: "page", role: "background", asset: "tex", x: 0, y: 0, w: PAGE.w, h: PAGE.h,
+    }], assets, "art", FONT);
+    expect(canvas.width).toBeGreaterThan(0);
+    releasePreviewLayers(assets);
+    expect(canvas).toMatchObject({ width: 0, height: 0 });
+    expect(proof).toMatchObject({ width: 4, height: 2 });
+    expect(original).toMatchObject({ width: 4, height: 2 });
   });
 
   it("proofs vector, text and barcode paints without changing the mask plate", () => {
@@ -550,23 +586,56 @@ describe("cached page-art layer (#412)", () => {
   const drawn = (log: { op: string; args: unknown[] }[]) =>
     log.filter((x) => x.op === "drawImage").map((x) => x.args[0]);
 
-  it("paints the texture once and composites it on later repaints", () => {
+  it("paints a first background directly, then reuses a cached layer during repeated edits", () => {
     const layers = stubDocument();
     const tex = freshBitmap();
     const first = fakeCtx();
     drawPlate(first.ctx, plan(withPages), { images: { tex } }, "art", FONT);
-    const second = fakeCtx();
-    drawPlate(second.ctx, plan(withPages), { images: { tex } }, "art", FONT);
-    // The texture was resampled exactly once, into the one cached layer.
-    expect(layers).toHaveLength(1);
+    expect(layers).toHaveLength(0);
+    expect(drawn(first.log)).toEqual([tex]);
+    const second = fakeCtx(), third = fakeCtx();
+    for (const plate of [second, third]) drawPlate(plate.ctx, plan(withPages), { images: { tex } }, "art", FONT);
     expect(drawn(layers[0].log)).toEqual([tex]);
-    // Both plates composite that layer instead of the texture, before any text.
-    for (const { log } of [first, second]) {
-      expect(drawn(log)).toHaveLength(1);
-      expect(drawn(log)[0]).not.toBe(tex);
+    for (const { log } of [first, second, third]) {
       expect(log.findIndex((x) => x.op === "drawImage")).toBeLessThan(log.findIndex((x) => x.op === "fillText"));
     }
-    expect(drawn(second.log)[0]).toBe(drawn(first.log)[0]);
+    expect(drawn(second.log)[0]).not.toBe(tex);
+    expect(drawn(third.log)[0]).toBe(drawn(second.log)[0]);
+  });
+
+  it("keeps the warm edit raster across one-shot 3D sizes without retaining larger intermediates", () => {
+    const layers = stubDocument();
+    const tex = freshBitmap();
+    const assets = { images: { tex } };
+    const paint = (width: number) => {
+      const plate = fakeCtx();
+      plate.ctx.canvas.width = width;
+      drawPlate(plate.ctx, plan(withPages), assets, "art", FONT);
+      return drawn(plate.log)[0];
+    };
+    paint(1440);
+    const warm = paint(1440);
+    expect(paint(1200)).toBe(tex);
+    expect(paint(2340)).toBe(tex);
+    expect(paint(1440)).toBe(warm);
+    expect(layers).toHaveLength(1);
+    expect((warm as HTMLCanvasElement).width).toBe(1440);
+    releasePreviewLayers(assets);
+    expect((warm as HTMLCanvasElement).width).toBe(0);
+    expect(paint(1440)).toBe(tex);
+  });
+
+  it("never clears earlier artwork for a background that is not first in the display list", () => {
+    stubDocument();
+    const tex = freshBitmap();
+    const p = plan(withPages);
+    const pageIndex = p.findIndex(r => r.kind === "page" && r.role === "background");
+    const [page] = p.splice(pageIndex, 1);
+    p.push(page);
+    const plate = fakeCtx();
+    drawPlate(plate.ctx, p, { images: { tex } }, "art", FONT);
+    expect(plate.log.some(entry => entry.op === "clearRect")).toBe(false);
+    expect(drawn(plate.log)[0]).not.toBe(tex);
   });
 
   it("paints the layer in PAGE space at plate scale and blits it 1:1 at the origin", () => {
@@ -574,6 +643,7 @@ describe("cached page-art layer (#412)", () => {
     const tex = freshBitmap();
     const { ctx, log } = fakeCtx();
     const p = plan(withPages);
+    drawPlate(fakeCtx().ctx, p, { images: { tex } }, "art", FONT);
     drawPlate(ctx, p, { images: { tex } }, "art", FONT);
     // The layer: the plate's own scale, no bleed shift, then the cover-fit rect.
     const page = p.find((r): r is PlacedPage => r.kind === "page" && r.role === "background")!;
@@ -607,6 +677,8 @@ describe("cached page-art layer (#412)", () => {
     const tex = freshBitmap();
     const assets = { images: { tex }, onPageLost: vi.fn() };
     const paint = () => {
+      // A single paint stays direct; repeated edits establish a cached layer.
+      drawPlate(fakeCtx().ctx, plan(withPages), assets, "art", FONT);
       const plate = fakeCtx();
       drawPlate(plate.ctx, plan(withPages), assets, "art", FONT);
       return drawn(plate.log)[0] as HTMLCanvasElement;
@@ -616,7 +688,7 @@ describe("cached page-art layer (#412)", () => {
     expect(assets.onPageLost).toHaveBeenCalledOnce();
     const restored = paint();
     expect(restored).not.toBe(lost);
-    releasePageLayers(assets);
+    releasePreviewLayers(assets);
     expect(restored.width).toBe(0);
     restored.dispatchEvent(new Event("contextlost"));
     expect(assets.onPageLost).toHaveBeenCalledOnce();

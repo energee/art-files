@@ -140,13 +140,13 @@ it("One Can / Four-Pack are View commands, live only in the Can view", async () 
   } finally { await unmount(); }
 });
 
-it("the zoom readout's % sits inside its bordered control", async () => {
+it("the percent sign labels the editable zoom value", async () => {
   const { container, unmount } = await mountEditor();
   try {
     const zoom = container.querySelector('[aria-label="Zoom percentage"]')!;
     const control = zoom.closest("label")!;
     expect(control).not.toBeNull();
-    expect(control.className).toContain("border");
+    expect(control.control).toBe(zoom);
     expect(control.textContent).toBe("%");
   } finally { await unmount(); }
 });
@@ -187,6 +187,9 @@ it("the Lighting angle survives a reload, and a bad stored value falls back to 0
 it("the status bar carries no DPI readout", async () => {
   const { container, unmount } = await mountEditor();
   try {
-    expect([...container.querySelectorAll("button")].some((b) => /DPI/.test(b.textContent ?? ""))).toBe(false);
+    const toolbar = container.querySelector('[aria-label="View mode"]')!.parentElement!;
+    expect(toolbar.querySelector('[aria-label="Zoom percentage"]')).not.toBeNull();
+    expect(toolbar.textContent).not.toMatch(/\bDPI\b/i);
+    expect(toolbar.querySelector('[aria-label*="DPI" i], [title*="DPI" i]')).toBeNull();
   } finally { await unmount(); }
 });

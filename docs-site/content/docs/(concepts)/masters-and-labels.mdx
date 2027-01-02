@@ -15,11 +15,23 @@ What you see is the resolved label: master layers, plus enabled variant diffs, p
 ## What writes where
 
 - **Fills** (name, ABV, UPC, logos you drop) belong to the label.
-- **Property edits** (move, resize, colour, type) also belong to the label, as overrides. They do not rewrite the template until you promote them.
-- **Structure** (add, remove, reorder, rename a layer; new variant; guides; master name) writes the master in this session, and shows up when you save the master.
+- **Property edits** (rename a layer, move, resize, colour, type) also belong to the label, as overrides. They do not rewrite the template until you promote them.
+- **Add layer** saves a new layer in the `.label`. If you're switched to a variant, the new layer belongs to that variant instead.
+- **Template structure** (remove or reorder master layers, add a variant, change guides or the master name) writes the master in this session, and shows up when you save the master.
 - **Fill contract** (field label, placeholder, choices, number suffix, barcode symbology on a text-as-code field) is template vocabulary. Master.
 
-You can fill beers all day without drifting the brand. File → Save Master… is the gate.
+These are the rules while editing a label. Use **Edit Master…** when the change belongs to the template itself.
+
+## Design a master
+
+Choose **File → Edit Master…** or **Master actions → Edit Master…**. The preview shows the shared artwork and defaults without this label's filled values, renamed layers or private images. **Open Master…** is different: it proposes switching the label to another master.
+
+1. Choose **Base master** or a variant. This choice affects only the designer. **New Variant** here creates a version without enabling it on the label.
+2. Pick a layer on the preview or in **Master layer**. Drag unlocked artwork, adjust the properties, set default content or change **Template field settings**. Use the layer menu for hidden and empty layers. **Reset to Master** removes a variant's changes to an inherited layer.
+3. Check **Label** and **Mask**. **Back to label** keeps the draft without writing a file. Use **Undo** to reverse edits.
+4. Choose **Save Master…** to review the shared changes. This review cannot promote private label content. To share a new image or other label edit, return to the label and open **Save Master…** there.
+
+Saving a shared default doesn't overwrite an existing label's own value. For example, if this release already has a name, changing the master’s default name won't replace it.
 
 ## Master picker
 
@@ -27,38 +39,131 @@ Top of the left sidebar. It shows which master and version this label uses, and 
 
 - This label's master comes first, then its **variants as versions**, with a check mark on the one you're editing. Switch a version and a later Save Master or promotion lands in that variant, not the base master.
 - **Other masters** lists the rest of the library. When two masters share a name, each shows its file name and the day it was last used on this computer. The built-in Starter master reads **Built in**; a master opened in the browser reads **No file**.
-- **New Variant** sits at the foot of the menu (also in the `⌘K` palette).
-- **Save Master…** appears at the end of the picker's row while the master itself has unsaved changes, such as a layer added, removed or reordered. It reads **Save Variant…** while a variant is the version.
+- **Master actions** (`…`) beside the picker opens a master file, saves the current master or saves a new copy. It also lets you create a variant, or rename or delete the selected variant.
+- A pink save icon appears beside the picker when the master itself has unsaved changes. It runs **Save Master…**, called **Save Variant…** while editing a variant.
 
-Moving, restyling or filling a layer is a label override that `⌘S` saves; it doesn't bring up Save Master. To promote overrides into the master, use File → Save Master…, which stays enabled while the label has any.
+Moving, restyling, renaming or filling a layer is a label edit that `⌘S` saves. It does not turn on the pink save icon. To share one of those changes, use **Master actions** → **Save Master…** or the same command in File.
+
+### Master Library
+
+Open **File → Master Library…** or choose it under **Master actions**. Search by name, location or master ID. You can combine words and leave out accents. Use the thumbnail, last-used date and matching ID to distinguish similarly named files. Browsing doesn't change your label.
+
+Use the arrow keys, `Home` or `End` to move through the list and `Enter` to select a master for inspection. Expand the location under its name to check the full path and master ID.
+
+Check the shared size, bleed, layers and variants. Preview a variant without applying it. The preview shows the shared design, not private edits from your open label. Switch between **Label**, **Mask** and **Rendered**. Choose **Enlarge artwork** to inspect details and **Fit artwork** to return.
+
+Move between details, health, revisions and usage without switching the current label. Step to an older or newer revision, then go back to your search or scan without starting over. Leaving a restore confirmation cancels it.
+
+- **Duplicate** creates a separate `.master` with a new ID. It doesn't copy private artwork from the current label, switch the label or overwrite another file. For a master with unsaved template changes, use **Save Master As…** to review the changes first.
+- **Save name** changes the display name inside the master, not its filename or a layer on this label. The browser needs writable file access to rename in place.
+- **Locate file…** reconnects a moved file. Choose the original master: a file with a different ID won't be substituted.
+
+### Finding labels that use a master
+
+In **Master Library**, choose **Master usage… → Choose usage folder**. Select the project folder that contains your `.label` and `.master` files. Captiva groups saved labels by master ID, including subfolders. Search by name, path or ID, or select **Usage issues only**.
+
+- **Outdated saved path** means a matching ID was found elsewhere. **Path points to another ID** means the file at the saved location now identifies a different master.
+- **Missing in folder** is limited to the folder you checked. **Unknown or outside folder** means the scan can't tell whether the master is missing. Duplicate IDs and files that can't be read are flagged separately.
+- The scan reads saved file information, not open edits. It doesn't check artwork, change files, update your library or follow links to other folders. Browsers can check only the files the folder picker supplies. If the scan is incomplete, choose a smaller folder.
+
+Each scan covers up to 1,000 project files, 10,000 folder entries, 32 nested folder levels or 512 MiB of file data, whichever comes first. **Cancel** discards partial results. Choose the folder again to refresh the results after moving or saving files.
+
+For an outdated or redirected path with exactly one readable matching ID, choose **Review relink…**. Compare the original path, proposed relative path and master ID. Confirm to create a **new copy** of the label. The original label, master and library stay unchanged. Save the copy beside the original; in a browser, move the downloaded copy there before opening it. If the files move or change, scan again. Do not guess between duplicate IDs.
+
+Choose **Selected master** to see just that master's dependencies, or **All usage** to return to the folder results. This filter doesn't scan any new locations. **Back** returns to the library with your search and selection intact.
+
+### Restoring a saved master
+
+Choose **Revision history** in the library. The list shows earlier versions replaced on this device, newest first. Select a date to compare that revision against the **saved file**, not your unsaved edits. Choose a variant to check edits that don't appear in the base design. If a variant exists on only one side, the other side shows the base master.
+
+Review the affected labels before you choose **Restore revision… → Replace master**. If the file has changed since the comparison opened, close history and review it again.
+
+Restoring keeps the same master ID. The replaced version goes into history first, so you can restore it again. Open labels keep their edits and can review the update separately. Other labels can change the next time they open. **Save independent copy…** gives the revision its own ID instead, without replacing the shared file.
+
+If the original is unavailable, locate it first or save an independent copy. In a browser without file access, restoring updates the local library copy and downloads the restored master. It doesn't replace the original on disk.
+
+History isn't a backup. It holds at most 10 previous saves per master and 64 in total, within 256 MiB shared across masters. It includes embedded images and fonts. **Clear history…** permanently deletes this master's local revisions, not its file. Removing a library entry doesn't erase history. Clearing app or browser storage can. Keep separate copies of important files.
+
+### Checking a master
+
+Under **Master health**, choose **Check this master** to inspect the selected template. Check the reported layer or variant for missing artwork, broken references or a missing font. An empty optional slot isn't a missing file. The check doesn't apply the template or repair it automatically.
+
+Use **Check files…** to inspect `.master` files together, including files you can't open normally. A duplicate ID means that two files claim to be the same template, even if their names differ. If they should be independent, use **Duplicate** or **Save Master As…** instead of copying a file in Finder. The check covers only the files you select; it doesn't scan folders.
+
+For a file with problems, choose **Stage repairs…**. Use **Relink image…** for missing artwork, choose a replacement font or import one, and **Retarget** a broken reference to an enabled layer or **Detach reference**. Replacing a page image affects every layer using that slot. Detaching keeps a numeric Y position, or uses 0 for a relative position. Check the result before printing.
+
+Review the staged changes. **Save repaired copy…** becomes available once the problems are resolved. Choose a new filename: the repaired master gets its own ID, and neither the original nor the open label changes. **Discard repairs** drops the staged changes. Files with unsupported or unreadable data may require the original artwork or a backup.
 
 ### Switching masters
 
-Picking another master switches this label to it at once:
+When switching would replace unsaved template edits or hide your work, compare the current and proposed label before choosing **Switch master**. Check the fields, variants, layers and artwork listed below the previews. Cancel leaves the current label and save destination alone.
 
-- Filled fields or variants the new master can't show move to the bench.
-- A **Switched to “…”** toast names them and offers **Undo**. Undo, or `⌘Z`, puts the label back on its old master with everything it had.
-- Art the switch filled into an empty texture, mask or image slot stays after Undo. Clear it by hand if you don't want it.
+- Unmatched fields and variants move to the bench. They return when you switch to a compatible master.
+- The label's own artwork wins over template artwork. Inherited artwork follows the new master.
+- **Undo** or `⌘Z` restores the old master, label, background, mask and layer images together, including images that share an ID with different artwork in the other master.
 
 ### Removing a master from the library
 
-The **×** on a master's row, or Delete on the highlighted row, removes it from the library on this computer. The `.master` file stays where it is, and **Undo** puts it back. A remembered master whose file has been deleted, with no saved copy, is dropped from the library when you pick it.
+In **Master Library**, select a master and choose **Remove from library**. The `.master` file stays where it is, and **Undo** puts the entry back. Picking a master never deletes its file.
 
 ## Save Master
 
-File → **Save Master…** (or **Save Master As…**) writes the template. When this label has nothing to promote, it writes straight away (Save Master As goes straight to the save dialog), and a toast says **Saved lolev.master** with *3 changes* under it. An image the master can't carry (the label names it, but its file is missing) gets a warning toast of its own.
+File → **Save Master…** opens a review before writing the template. Check the destination and shared changes first. Expand **Label-only unless selected** to choose any private edits that should become defaults. Closing the section keeps your choices and shows the selected count.
 
-When the label has overrides or filled values that could go into the master, a review opens first:
+Choose **Compare** next to an affected label to see it before and after the proposed save. **Open tab** includes unsaved edits. **Recent file** uses the saved version, including its private artwork. Captiva loads that artwork only when you request a comparison. If the saved label changed since the check, close the review and reopen **Save Master**.
 
-- Structural rows (added, removed, reordered, renamed), as a plain list: they are already in the master. Moving one layer lists that layer alone, not every layer it passed
+Under **Show visual comparison**, choose **Template defaults** to see the shared design alone, or **Compare a .label file…** to check a saved label outside the list. Choose a label linked to this master. Comparing it doesn't open a tab, change the file, add it to Recents or include it in the automatic count.
+
+Tick or untick changes and compare again. Your chosen label stays selected even when its own values, artwork or overrides prevent a visible change.
+
+Switch both previews together: **Label** shows the artwork, **Mask** shows the white-ink plate and **Rendered** shows the simulated metallic finish. **Inspect comparison** opens a larger view with the same controls. These views are also available when switching masters or reviewing an update from another tab.
+
+Choose **Side by side**, **Wipe** (drag the divider or adjust the position slider) or **Difference overlay**. Magenta marks changed pixels, including transparency. Differences compare preview pixels aligned at the top left, not full-resolution print files. Zoom and pan move both sides together. Pinch or Ctrl/⌘-scroll to zoom, drag or use the arrow keys to pan, and press Home to fit.
+
+**Save Master As…** can write a separate copy directly when there are no choices to make. Saving is blocked if a change introduces a missing image, damaged font or broken reference. Select the required file, undo the change or repair the master. An existing missing image can still produce a warning when saving unrelated edits to the same master.
+
+Check the master and variant at the top of the review. When saving back to a known file, its name appears here too. The review separates **Shared master changes** from **Label-only unless selected**. The footer shows how many optional edits will stay on this label:
+
+- Structural changes already in the master, as a plain list. Moving one layer lists that layer alone, not every layer it passed
 - Fill-contract edits, listed the same way
 - This label's overrides and values, each with a tick, so you can **promote** them into the master (or the version the picker names)
+- Whole label-only layers, including pasted layers, each with an unchecked **Include whole layer in master** option. Checking one includes its design and current content in the selected master version. Approve any new image or imported font separately. Unchecked layers stay private to this label.
 
-One tick can promote everything. Confirm, and the `.master` file writes. Save Master As mints a new master id, rebinds this document onto it, and writes the new file.
+Nothing is promoted automatically. Renaming a layer stays a label edit unless you explicitly select that change in the review. Whole-layer promotion preserves this label's appearance and stacking order: its complete local layer snapshot stays in the label, including when you disable the target variant or switch masters. Save the label too to keep that local appearance after reopening.
 
-Save Master writes back to the file this master was opened from or last saved to. Undo back past Open Master, a library pick, or Save Master As, and Save Master asks where to save instead of reusing the other master's file.
+Under **Label-only unless selected**, check just the edits you want other labels to inherit. **Select all label changes** includes layer renames and filled values, **not files**. In **Artwork and fonts**, check each background, mask, image or font you want to share. For example, check a new mask but leave a beer-specific background unchecked to keep the master's previous background. Clearing a well doesn't remove the master's file unless you check its removal. Choose **Show visual comparison** to review the result before saving.
 
-File → **Open Master…** loads a template from disk and adds it to the library. It also switches this label to it at once, like picking it in the master picker, with the same toast and the same Undo and ⌘Z. Save Master then writes to the opened file. The desktop app remembers the real path, so a restart finds it. The browser keeps copies of the 20 masters you most recently opened, saved or used, so a reload does not sneak you back to shipped Lolev. A master you haven't touched in 20 others is dropped from the browser; open its file again to bring it back. A browser can also clear what a site has stored, for example after some days without a visit, and the library goes with it. Keep your `.master` files. Where the browser has no save dialog, Save Master downloads the master.
+If a change needs a new file, check the file marked **Required** or undo that change. The count includes both edits and files. If there are only label edits, select at least one change to save back to the master. **Save Master As** can make a new copy with no label edits or files selected.
+
+### Affected existing labels
+
+The review estimates which known labels change when they next load this master. It uses the selected promotions, not every available checkbox. A label's own filled values and overrides can shield it from a change. A variant-only promotion affects labels with that variant enabled, not base-only labels.
+
+- **Open tab** uses that tab's current edits. Saving the master offers other tabs using it a **Review update** action. Nothing changes in those tabs until you choose **Apply update**. Local label edits stay in place. If the tab has unsaved edits to the master itself, undo those edits or save a separate copy first.
+- On desktop, **Recent file** uses saved contents from already-known recent paths and open tabs' saved paths. If an open file's saved contents match the open tab, it is listed only once. If they differ, the saved file and current tab can have different impact.
+- A matching **unsaved tab**, including Untitled, is listed separately. It is not an existing saved label file.
+- Labels belonging to other master IDs are excluded. Their names and contents are not shown. The estimate does not follow master hints to discover other files.
+- Missing, inaccessible, unsupported legacy or invalid recent files are counted as unchecked, not declared unaffected. Browser recent paths cannot be read without a handle; no permission prompt is opened.
+- The automatic estimate doesn't scan folders. Choose **Check linked labels in a folder…** to include saved files outside this list.
+- The estimate compares resolved layer settings and values, dimensions, guides, default font and the actual image and font data in use. Replacing an image or font under the same ID counts when the label inherits it. A label carrying its own copy is protected. This isn't a pixel comparison.
+
+### Validate a folder before saving
+
+In **Save Master**, finish choosing shared changes and files, then choose **Check linked labels in a folder…**. Select the folder containing the saved labels. Captiva checks labels linked to this master ID against the proposed template, using each label's own variants, values, artwork and fonts. No label is opened or rewritten.
+
+**Affected** means the design changes, not that the label has failed. Read the errors and advisories separately for lost references, missing assets, text fit and print issues. Choose **Show visual comparison** on a result to see the difference. **Unchecked** files are not a pass. Cancel discards partial results. Changing the proposal invalidates the check; select the folder again.
+
+This optional check doesn't certify a print run or block a save because another label needs work. Use **Master Library → Master usage…** to locate or repair links instead.
+
+### Save a separate master
+
+**Save Master As** creates a new master ID. Choose a new filename to switch only the current label and keep the original file available to other labels.
+
+If the chosen file contains a different master ID, Captiva shows both names and IDs before writing. This includes saving a new copy over its own original. **Cancel** keeps the file and this label's edits intact. Choose **Replace master** only if labels linked to that path should be able to pick up the replacement. If the destination changes during review, choose it again. Captiva won't replace a file it can't identify as a master. A browser that only downloads files can't inspect the destination, so save the download under a new name.
+
+Save Master writes back to the file this master was opened from or last saved to. Undoing a switch restores the previous save destination when available. Otherwise Save Master asks where to save instead of reusing the other master's file.
+
+File → **Open Master…** loads a template from disk. It follows the same review and Undo rules as the master picker and adds the accepted master to the library. Save Master then writes to the opened file. The desktop app remembers the real path, so a restart finds it. The browser keeps copies of the 20 masters you most recently opened, saved or used, so a reload does not sneak you back to shipped Lolev. A master you haven't touched in 20 others is dropped from the browser; open its file again to bring it back. A browser can also clear what a site has stored, for example after some days without a visit, and the library goes with it. Keep your `.master` files. Where the browser has no save dialog, Save Master downloads the master.
 
 Opening a label reads that master file. If the file was saved again over the same path (Save Master As writes a new id), the label follows the file. It does not reopen an older copy remembered from the id the label still names. Saving the label records the new id.
 

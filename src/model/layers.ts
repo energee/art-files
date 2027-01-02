@@ -15,7 +15,7 @@ import type { Style, StyledLine } from "../types";
 import type { Anchor } from "./position";
 import type { CustomLine, GuideTarget } from "./guideAnchor";
 import { FONT_FAMILIES, type FontFamilyId } from "../fontCatalog";
-import { deepMerge, type DeepPartial } from "./merge";
+import { deepMerge, stripNulls, type DeepPartial } from "./merge";
 import { normalizeFill } from "../layout";
 import { t } from "@/i18n";
 
@@ -232,6 +232,9 @@ export interface QrLayer extends LayerBase {
   /** Resolve-time only: the unexpanded `value` template — see BarcodeLayer. */
   format?: string;
   size: number;
+  /** Opaque stroke-colour backing including the four-module quiet zone.
+   * Absent preserves the original module-halo rendering. */
+  solidBackground?: boolean;
   qrStyle: "square" | "rounded" | "dots";
   ecLevel?: "L" | "M" | "Q" | "H";
   style: Style;
@@ -273,9 +276,22 @@ export interface Master {
   variants: Variant[];
 }
 
+/** The record travels with this label. The separately saved proof contains
+ * the exact PDF bytes, not a link to mutable assets or a shared master. */
+export interface PrintApproval {
+  approvedAt: number;
+  artwork: string;
+  dpi: number;
+  bleedIn: number;
+  cmyk: boolean;
+  profile?: string;
+  pair: boolean;
+}
+
 export interface LabelFile {
   formatVersion: 3;
   masterId: string;
+  approval?: PrintApproval;
   /** The master file this label was saved against, relative to the label
    *  (`./x.master`, `../lib/x.master`) since #428; older saves hold an
    *  absolute path. Read through masters.ts hintPath + hintTrusted. */
@@ -350,6 +366,7 @@ function styleProblem(s: Record<string, unknown>, complete: boolean): string | u
  *  replace the layer's whole, so they must be complete. Normalizes in place
  *  like styleProblem, so the stored diff is what prints. */
 export function patchProblem(p: Record<string, unknown>): string | undefined {
+  if (p.solidBackground != null && typeof p.solidBackground !== "boolean") return t("has invalid solidBackground");
   const mask = maskProblem(p);
   if (mask) return mask;
   if (p.guideX != null && !validGuide(p.guideX, "x")) return t("has invalid guideX");
@@ -433,6 +450,7 @@ export function validateLayer(l: Layer, ctx: string, importedFonts?: ReadonlySet
   } else {
     if (typeof l.value !== "string") fail(typed("qr", t("missing value")));
     if (typeof l.size !== "number") fail(typed("qr", t("missing size")));
+    if (l.solidBackground !== undefined && typeof l.solidBackground !== "boolean") fail(typed("qr", t("has invalid solidBackground")));
   }
   if (l.choices !== undefined) {
     if (!Array.isArray(l.choices)) fail(detail(t("has invalid choices")));
@@ -530,10 +548,9 @@ export function parseMaster(json: unknown, importedFonts?: ReadonlySet<string>):
       const problem = patchProblem(patch as Record<string, unknown>);
       if (problem) fail(t("variant \"{{variant}}\" layer \"{{id}}\" {{problem}}", { variant: v.id, id, problem }));
       const i = merged.findIndex((l) => l.id === id);
-      const layer = i >= 0 ? deepMerge(merged[i], patch) : { ...patch, id } as Layer;
-      // A variant can promote a label's cleared optional guide.
-      if (patch.guideX === null) delete layer.guideX;
-      if (patch.guideY === null) delete layer.guideY;
+      const layer = i >= 0 ? deepMerge(merged[i], patch) : { ...structuredClone(patch), id } as Layer;
+      // Validate what the variant actually draws, including cleared fields.
+      stripNulls(layer as unknown as Record<string, unknown>, patch);
       if (layer.id !== id) fail(t("variant \"{{variant}}\" cannot change layer id \"{{id}}\"", { variant: v.id, id }));
       validateLayer(layer, t("variant \"{{id}}\"", { id: v.id }), importedFonts);
       if (i >= 0) merged[i] = layer;

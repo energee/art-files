@@ -56,17 +56,46 @@ for macOS and signs the Windows installer once its signing secrets are set
 ad-hoc signed and Windows builds unsigned. Release process (version lockstep,
 changelog, updater keys, GitHub Release) is `.agents/release-steward.md`.
 
+## Check a release candidate
+
+Use disposable copies, an isolated profile and the [operator acceptance checklist](docs/release-acceptance.md).
+Do not run the publishing workflow to test a candidate.
+
+- `node scripts/upgrade-compatibility.mjs` exercises tagged `.master` and `.label` writers/readers in both directions. It requires local release tags and uses the installed dependencies. Review `report.json` for refusals and data loss on downgrade, not just the exit code.
+- On macOS, `node scripts/soak.mjs start --hours 8` detaches a quiet native WebKit run. Leave this login active. System sleep and display-off time extend the wall-clock duration. Stop only that run with `node scripts/soak.mjs stop REPORT_DIRECTORY`.
+- `node scripts/soak-report.mjs REPORT_DIRECTORY` summarizes a cycle run: usable time, verified output consistency, observed preview and export latencies, and attributed memory trends. Exit 2 means still running, 1 means unsuccessful or insufficient evidence, and 0 means the recorded run met the overnight criteria. A pass covers that prepared build, not later changes, native save dialogs or press output.
+
 ## Headless generate
 
 ```bash
 npm run generate -- beer.master values.json ./out
 npm run -s generate -- beer.master --inspect
+npm run generate -- beer.master batch.csv --check
+npm run generate -- beer.master batch.csv ./out --preset print
 ```
 
-Full flags and batch JSON:
+Full flags, export presets and CSV or JSON batches:
 [Headless generate](docs-site/content/docs/(reference)/generate.mdx). The legacy
 texture/mask/config argv, kept for golden re-baselines, is in
 [`docs/goldens.md`](docs/goldens.md).
+
+## Check a printer handoff
+
+Check **finished PDFs** against a separate job specification, not values copied
+from the PDF. With Poppler and Ghostscript installed, use a new output folder:
+
+```bash
+npx tsx scripts/verify-print.ts --help  # intent JSON, units and example
+npx tsx scripts/verify-print.ts --combined final.pdf --spec intent.json --out evidence
+npx tsx scripts/verify-print.ts --art art.pdf --mask mask.pdf --spec pair.json --out pair-evidence
+```
+
+Review `report.json` and the rendered plates. Specify expected trim, bleed,
+ink coverage and each code's exact value, orientation and region including
+quiet zones. List **every permitted process ink**: an unlisted plate with
+ink fails verification. Use zero minimum coverage for an optional ink.
+`barcodes: []` requests no scan checks. A pass doesn't certify
+press colour, stock, physical scans or printer acceptance.
 
 ## CMYK for the printer
 

@@ -6,13 +6,20 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { FileToOpen } from "../src/App";
+import { deferred } from "./deferred";
 
 const mocks = vi.hoisted(() => ({
-  dropped: [] as string[], opened: [] as unknown[], tauri: false, mtime: 0 as number | null, statFails: false,
+  dropped: [] as string[], opened: [] as FileToOpen[], activeOpen: null as FileToOpen | null,
+  tauri: false, mtime: 0 as number | null, statFails: false,
+  digest: "a".repeat(64), checking: null as null | (() => Promise<void>),
   snaps: [] as Record<string, unknown>[], openProject: null as null | (() => void),
 }));
 const MASTER = { edited: new Uint8Array([2]), base: new Uint8Array([3]) };
-const ALPHA = { key: "old:1", name: "alpha.label", bytes: new Uint8Array([1]), savedAt: 5, filePath: "/w/alpha.label", fileModifiedAt: 4, master: MASTER };
+const ALPHA = {
+  key: "old:1", name: "alpha.label", bytes: new Uint8Array([1]), savedAt: 5,
+  filePath: "/w/alpha.label", fileModifiedAt: 4, fileVersion: { digest: "a".repeat(64), modifiedAt: 4 }, master: MASTER,
+};
 vi.mock("../src/recovery", async (importOriginal) => ({
   canRebind: (await importOriginal<typeof import("../src/recovery")>()).canRebind,
   recoveryKey: (id: number) => `now:${id}`,
@@ -22,16 +29,18 @@ vi.mock("../src/recovery", async (importOriginal) => ({
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => mocks.tauri, invoke: vi.fn(async () => null) }));
 vi.mock("../src/files", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/files")>(),
-  nativeModifiedAt: async () => {
+  targetVersion: async () => {
+    if (mocks.checking) await mocks.checking();
     if (mocks.statFails) throw new Error("forbidden path");
-    return mocks.mtime;
+    return { digest: mocks.digest, modifiedAt: mocks.mtime };
   },
   openThrough: async () => ({ path: "/w/alpha.label" }),
 }));
 vi.mock("../src/components/DesktopUpdater", () => ({ DesktopUpdater: () => null }));
 vi.mock("../src/App", () => ({
-  DocumentEditor: (p: { fileToOpen: unknown; onOpenProject: () => void }) => {
+  DocumentEditor: (p: { active: boolean; fileToOpen: FileToOpen | null; onOpenProject: () => void }) => {
     if (p.fileToOpen) mocks.opened.push(p.fileToOpen);
+    if (p.active) mocks.activeOpen = p.fileToOpen;
     mocks.openProject = p.onOpenProject;
     return null;
   },
@@ -45,8 +54,11 @@ let root: Root;
 beforeEach(async () => {
   mocks.dropped.length = 0;
   mocks.opened.length = 0;
+  mocks.activeOpen = null;
   mocks.tauri = false;
   mocks.statFails = false;
+  mocks.digest = ALPHA.fileVersion.digest;
+  mocks.checking = null;
   mocks.snaps = [ALPHA];
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -101,8 +113,7 @@ it("Escape hides the dialog but keeps the snapshots", async () => {
   await act(async () => {
     dialog()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   });
-  await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
-  expect(dialog()).toBeNull();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
   expect(mocks.dropped).not.toContain("old:1");
 });
 
@@ -113,6 +124,26 @@ it("on desktop, Restore hands the original path back, rebinding only an untouche
   mocks.mtime = 4;
   await press("Restore");
   expect(mocks.opened[0]).toMatchObject({ recoveredPath: { path: "/w/alpha.label", rebind: true } });
+});
+
+it("on desktop, a same-time content replacement is not rebound", async () => {
+  mocks.tauri = true;
+  mocks.mtime = 4;
+  mocks.digest = "b".repeat(64);
+  await press("Restore");
+  expect(mocks.opened[0]).toMatchObject({ recoveredPath: { rebind: false } });
+});
+
+it("on desktop, legacy snapshots still open but never reconnect from mtime alone", async () => {
+  await act(async () => { root.unmount(); });
+  mocks.snaps = [{ ...ALPHA, fileVersion: undefined }];
+  root = createRoot(container);
+  await act(async () => { root.render(createElement(TabsShell)); });
+  mocks.tauri = true;
+  mocks.mtime = 4;
+  await press("Restore");
+  expect(mocks.opened[0]).toMatchObject({ recovered: "old:1", recoveredPath: { rebind: false } });
+  expect(mocks.dropped).not.toContain("old:1");
 });
 
 it("on desktop, a file written after the snapshot is not rebound", async () => {
@@ -136,8 +167,21 @@ it("on desktop, a failed stat opens the tab without rebinding", async () => {
   mocks.tauri = true;
   mocks.statFails = true;
   await press("Restore");
-  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   expect(mocks.opened[0]).toMatchObject({ recovered: "old:1", recoveredPath: { path: "/w/alpha.label", rebind: false } });
+});
+
+it("rechecks pending path claims after a delayed recovery content check", async () => {
+  mocks.tauri = true;
+  mocks.mtime = 4;
+  const gate = deferred<void>();
+  const checking = vi.fn(() => gate.promise);
+  mocks.checking = checking;
+  await press("Restore");
+  expect(checking).toHaveBeenCalledOnce();
+  await act(async () => { mocks.openProject!(); });
+  await act(async () => { gate.resolve(); });
+  const restored = mocks.opened.find((o) => o.recovered === "old:1");
+  expect(restored).toMatchObject({ recoveredPath: { rebind: false } });
 });
 
 // Audit: until the restored tab's open lands, its queued rebind path still
@@ -146,9 +190,13 @@ it("on desktop, opening the file a restore is rebinding focuses that tab", async
   mocks.tauri = true;
   mocks.mtime = 4;
   await press("Restore");
-  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-  await act(async () => { mocks.openProject!(); await new Promise((r) => setTimeout(r, 0)); });
-  expect(mocks.opened.some((o) => (o as { path?: string }).path === "/w/alpha.label")).toBe(false);
+  expect(mocks.opened[0]).toMatchObject({ recovered: "old:1", recoveredPath: { rebind: true } });
+  const panels = document.querySelectorAll('[role="tabpanel"]').length;
+  expect(panels).toBeGreaterThan(0);
+  await act(async () => { mocks.openProject!(); });
+  expect(document.querySelectorAll('[role="tabpanel"]')).toHaveLength(panels);
+  expect(mocks.activeOpen).toMatchObject({ recovered: "old:1", recoveredPath: { rebind: true } });
+  expect(mocks.opened.some((o) => o.path === "/w/alpha.label")).toBe(false);
 });
 
 it("on desktop, two snapshots of one file rebind only the first", async () => {
@@ -169,9 +217,7 @@ it("on desktop, two snapshots of one file rebind only the first", async () => {
   mocks.tauri = true; // after mount, like the tests above: the shell's window wiring stays off
   mocks.mtime = 4;
   await press("Restore All");
-  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   // The mock editor records every render, so key the opens by snapshot.
-  const rebind = new Map((mocks.opened as { recovered: string; recoveredPath: { rebind: boolean } }[])
-    .map((o) => [o.recovered, o.recoveredPath.rebind]));
+  const rebind = new Map(mocks.opened.map((o) => [o.recovered, o.recoveredPath?.rebind]));
   expect([...rebind]).toEqual([["old:1", true], ["old:2", false]]);
 });

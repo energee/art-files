@@ -11,12 +11,14 @@ import { act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_RENDER } from "../src/settings";
+import * as fonts from "../src/fonts";
 import { readImportedFont } from "../src/fontImport";
 import type { ImportedFont } from "../src/labelfile";
 import { packLabel, packMaster, unpackLabel, unpackMaster } from "../src/model/files";
 import type { LabelFile, Layer, TextLayer } from "../src/model/layers";
 import { lolevMaster } from "./fixtures/lolevMaster";
 import { mountToaster, shown, unmountToaster } from "./real-timer-toaster";
+import { memoryFileHandle } from "./memory-file-handle";
 
 const snaps = vi.hoisted(() => [] as import("../src/recovery").RecoverySnapshot[]);
 const arts = vi.hoisted(() => [] as (import("../src/recovery").SnapshotArt | undefined)[]);
@@ -42,7 +44,7 @@ vi.mock("../src/fonts", async (importOriginal) => ({
 }));
 
 const { DocumentEditor } = await import("../src/App");
-const { importedFamilies } = await import("../src/fonts");
+const { importedFamilies } = fonts;
 
 const svn = () => readImportedFont([{
   name: "SVN-Poppins-Bold.ttf", bytes: new Uint8Array(readFileSync("tests/fixtures/fonts/SVN-Poppins-Bold.ttf")),
@@ -60,6 +62,7 @@ afterEach(async () => {
   root = container = undefined;
   await unmountToaster();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   snaps.length = 0;
   arts.length = 0;
 });
@@ -71,23 +74,23 @@ async function open(fileToOpen: ComponentProps<typeof DocumentEditor>["fileToOpe
   document.body.appendChild(container);
   root = createRoot(container);
   const saveSlot: { current: (() => Promise<boolean>) | null } = { current: null };
+  const masterSaveSlot: typeof saveSlot = { current: null };
   const onOpenSettled = vi.fn();
   const onMeta = vi.fn();
   const props: ComponentProps<typeof DocumentEditor> = {
-    active: true, fileToOpen, onOpenSettled, onMeta, saveSlot,
+    active: true, fileToOpen, onOpenSettled, onMeta, saveSlot, masterSaveSlot,
     render: { ...DEFAULT_RENDER }, onRenderChange: vi.fn(), onOpenProject: vi.fn(), onNewTab: vi.fn(),
     onCloseTab: vi.fn(), onCheckForUpdates: vi.fn(), tabStripHost: vi.fn(), recoveryKey: "now:2",
   };
   await act(async () => { root!.render(createElement(DocumentEditor, props)); });
   await vi.waitFor(() => expect(onOpenSettled).toHaveBeenCalled(), { timeout: 10_000 });
-  return { saveSlot, container };
+  return { saveSlot, masterSaveSlot, container };
 }
 
 /** Save through a stubbed browser save picker; resolves to the bytes written. */
 async function save(saveSlot: { current: (() => Promise<boolean>) | null }): Promise<Uint8Array> {
   let written: Uint8Array | undefined;
-  const writable = { write: async (b: Uint8Array) => { written = b; }, close: async () => {} };
-  vi.stubGlobal("showSaveFilePicker", async () => ({ name: "beer.label", createWritable: async () => writable }));
+  vi.stubGlobal("showSaveFilePicker", async () => memoryFileHandle("beer.label", { write: (bytes) => { written = bytes; } }));
   await act(async () => { expect(await saveSlot.current!()).toBe(true); });
   return written!;
 }
@@ -103,6 +106,62 @@ it("saves a label's imported font under the same id and bytes it opened with", a
   expect((reopened.label?.overrides?.name as Partial<TextLayer>).fontFamily).toBe(id);
   expect(Object.keys(reopened.assets.fonts ?? {})).toEqual([id]);
   expect(bytesOf(reopened.assets.fonts![id])).toEqual(bytesOf(font));
+}, 30_000);
+
+it("requires approval for a new master font and embeds its actual faces on approval", async () => {
+  const { id, font } = await svn();
+  const bytes = packLabel(labelWith({ name: { fontFamily: id } }), { fonts: { [id]: font } });
+  const { masterSaveSlot } = await open({ seq: 1, file: file(bytes) });
+  let written: Uint8Array | undefined;
+  vi.stubGlobal("showSaveFilePicker", async () => memoryFileHandle("type.master", { write: (bytes) => { written = bytes; } }));
+  let saved!: Promise<boolean>;
+  await act(async () => { saved = masterSaveSlot.current!(); });
+  const input = (key: string) => document.querySelector(`[data-row="${key}"]`)?.closest("label")?.querySelector("input");
+  await vi.waitFor(() => expect(input("promote-name-fontFamily")).toBeTruthy());
+  await act(async () => input("promote-name-fontFamily")!.click());
+  const submit = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+    .find((button) => button.textContent === "Save Master")!;
+  expect(submit.disabled).toBe(true);
+  const approval = input(`font:${id}`)!;
+  expect(approval.checked).toBe(false);
+  expect(approval.closest("label")?.textContent).toContain(font.family);
+  await act(async () => approval.click());
+  await vi.waitFor(() => expect(submit.disabled).toBe(false));
+  await act(async () => submit.click());
+  expect(await saved).toBe(true);
+  const reopened = unpackMaster(written!);
+  expect(reopened.master.layers.find((layer) => layer.id === "name")).toMatchObject({ fontFamily: id });
+  expect(bytesOf(reopened.assets.fonts![id])).toEqual(bytesOf(font));
+}, 30_000);
+
+it("blocks invalid approved font bytes in the review without opening a save target", async () => {
+  const { id, font } = await svn();
+  const bytes = packLabel(labelWith({ name: { fontFamily: id } }), { fonts: { [id]: font } });
+  const { masterSaveSlot } = await open({ seq: 1, file: file(bytes) });
+  const broken = { name: "broken.ttf", bytes: new Uint8Array([1, 2, 3]) };
+  vi.spyOn(fonts, "importedFontBundle").mockReturnValue({
+    [id]: { family: font.family, faces: { regular: broken, semibold: broken, bold: broken } },
+  });
+  const pick = vi.fn();
+  vi.stubGlobal("showSaveFilePicker", pick);
+  let saved!: Promise<boolean>;
+  await act(async () => { saved = masterSaveSlot.current!(); });
+  const input = (key: string) => document.querySelector(`[data-row="${key}"]`)?.closest("label")?.querySelector("input");
+  await vi.waitFor(() => expect(input("promote-name-fontFamily")).toBeTruthy());
+  await act(async () => input("promote-name-fontFamily")!.click());
+  await act(async () => input(`font:${id}`)!.click());
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent)
+    .toContain("not a TTF or OTF font file"));
+  const submit = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+    .find((button) => button.textContent === "Save Master")!;
+  expect(submit.disabled).toBe(true);
+  await act(async () => submit.click());
+  expect(pick).not.toHaveBeenCalled();
+  expect(importedFamilies().get(id)?.label).toBe(font.family);
+  const cancel = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+    .find((button) => button.textContent === "Cancel")!;
+  await act(async () => cancel.click());
+  expect(await saved).toBe(false);
 }, 30_000);
 
 it("leaves out of the save a font whose last layer was removed", async () => {

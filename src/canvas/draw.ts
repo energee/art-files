@@ -87,28 +87,26 @@ const path2ds = (paths: readonly string[]): Path2D[] => {
 /** The page art resampled once at plate resolution, per bitmap (#412).
  *  The texture and mask are static between keystrokes, but drawImage from a
  *  full-size upload into a 600-DPI plate was a full resample on every repaint;
- *  now a repaint is a 1:1 blit of this layer. One entry per bitmap, repainted
- *  when the cover-fit rect or the plate's pixel size changes (a zoom re-raster,
- *  or the 3D view drawing the same bitmap at texture size). Keyed on the
+ *  now a repeated repaint is a 1:1 blit of this layer. One entry per bitmap;
+ *  a first background paint bypasses it, and a repeated cover-fit rect and
+ *  raster size replaces it. One-shot 3D sizes keep the warm 2D layer. Keyed on the
  *  bitmap's identity, so a source must never be redrawn in place (see
  *  CanvasAssets). WeakMap so a replaced upload's layer goes with it. */
 interface PageLayer { key: string; canvas: HTMLCanvasElement }
 const pageLayerCache = new WeakMap<object, PageLayer>();
-/** Release plate-sized backing stores without blanking the displayed frame. */
-export function releasePageLayers(assets: CanvasAssets) {
-  for (const image of Object.values(assets.images ?? {})) {
-    if (!image) continue;
-    const layer = pageLayerCache.get(image);
-    if (!layer) continue;
-    pageLayerCache.delete(image);
-    layer.canvas.width = 0;
-  }
-}
+const pendingPageLayers = new WeakMap<object, string>();
 
-function pageLayer(bmp: CanvasImageSource, r: PlacedPage, w: number, h: number, onLost?: () => void): HTMLCanvasElement {
-  const key = `${r.x},${r.y},${r.w},${r.h},${w},${h}`;
+function pageLayer(bmp: CanvasImageSource, r: PlacedPage, w: number, h: number, smoothing: boolean, onLost?: () => void, defer = false): HTMLCanvasElement | null {
+  const key = `${r.x},${r.y},${r.w},${r.h},${w},${h},${smoothing}`;
   let hit = pageLayerCache.get(bmp);
   if (!hit || hit.key !== key) {
+    // A first import or a transient 3D/zoom resolution needs no retained
+    // intermediate. Keep the warm 2D layer until another size repeats.
+    if (defer && pendingPageLayers.get(bmp) !== key) {
+      pendingPageLayers.set(bmp, key);
+      return null;
+    }
+    pendingPageLayers.delete(bmp);
     // Reuse this bitmap's canvas on a re-key: assigning width/height clears it
     // and swaps its backing store now, where a fresh canvas per zoom settle
     // would leave the old plate-sized one waiting on GC.
@@ -117,12 +115,14 @@ function pageLayer(bmp: CanvasImageSource, r: PlacedPage, w: number, h: number, 
       canvas.addEventListener("contextlost", () => {
         if (pageLayerCache.get(bmp)?.canvas !== canvas) return;
         pageLayerCache.delete(bmp);
+        pendingPageLayers.delete(bmp);
         onLost();
       }, { once: true });
     }
     canvas.width = w;
     canvas.height = h;
     const lc = canvas.getContext("2d")!;
+    lc.imageSmoothingEnabled = smoothing;
     const scale = w / L.PAGE.w;
     lc.setTransform(scale, 0, 0, scale, 0, 0);
     lc.drawImage(bmp, r.x, r.y, r.w, r.h);
@@ -148,7 +148,7 @@ const ink = (mode: Mode, fill: Fill, layer: Style["layer"], proof?: CanvasAssets
  *  redraws neither. Cache the resolved display color so a proof/profile
  *  switch invalidates the art tint even when its document fill is unchanged. */
 type TintCanvas = HTMLCanvasElement | OffscreenCanvas;
-const tintCaches: Record<Mode, WeakMap<ImageBitmap, { color: string; canvas: TintCanvas }>> =
+const tintCaches: Record<Mode, WeakMap<CanvasImageSource, { color: string; canvas: TintCanvas }>> =
   { art: new WeakMap(), mask: new WeakMap() };
 function tinted(bmp: ImageBitmap, color: string, mode: Mode): TintCanvas {
   const tintCache = tintCaches[mode];
@@ -160,7 +160,35 @@ function tinted(bmp: ImageBitmap, color: string, mode: Mode): TintCanvas {
 }
 
 /** Keep all four print-mask variants separate from ordinary bitmap tints. */
-const printMaskCache = new WeakMap<ImageBitmap, Map<number, TintCanvas>>();
+const printMaskCache = new WeakMap<CanvasImageSource, Map<number, TintCanvas>>();
+const layerCaches = [pageLayerCache, tintCaches.art, tintCaches.mask];
+
+/** Drop only derived backing stores. The displayed plate and decoded sources
+ *  stay usable until the replacement frame commits, even if decoding fails. */
+export function releasePreviewLayers(assets: CanvasAssets) {
+  releaseImageLayers(assets.images);
+  releaseImageLayers(assets.proofImages);
+}
+
+function releaseImageLayers(images: CanvasAssets["images"]) {
+  for (const id in images) {
+    const image = images[id];
+    if (!image) continue;
+    pendingPageLayers.delete(image);
+    for (const cache of layerCaches) {
+      const layer = cache.get(image);
+      if (!layer) continue;
+      cache.delete(image);
+      layer.canvas.width = layer.canvas.height = 0;
+    }
+    const masks = printMaskCache.get(image);
+    if (masks) {
+      printMaskCache.delete(image);
+      for (const canvas of masks.values()) canvas.width = canvas.height = 0;
+    }
+  }
+}
+
 function printMaskBitmap(bmp: ImageBitmap, effect: "metallic" | "white", invert: boolean): TintCanvas {
   let variants = printMaskCache.get(bmp);
   if (!variants) printMaskCache.set(bmp, (variants = new Map()));
@@ -286,9 +314,21 @@ export function drawPlate(
         c.translate(-L.BLEED_SHIFT, -L.BLEED_SHIFT);
         c.drawImage(bmp, r.x, r.y, r.w, r.h);
       } else {
-        // The layer is already at plate resolution in PAGE space: blit 1:1.
+        const layer = pageLayer(bmp, r, c.canvas.width, c.canvas.height, c.imageSmoothingEnabled,
+          assets.onPageLost, r === plan[0] && r.role === "background");
         c.setTransform(1, 0, 0, 1, 0, 0);
-        c.drawImage(pageLayer(bmp, r, c.canvas.width, c.canvas.height, assets.onPageLost), 0, 0);
+        if (layer) c.drawImage(layer, 0, 0);
+        else {
+          // Only the first background can bypass the cache. Sample onto
+          // transparent pixels, then put white behind it, just as the cached
+          // layer does. Sampling straight onto white changes alpha rounding.
+          c.clearRect(0, 0, c.canvas.width, c.canvas.height);
+          c.setTransform(scale, 0, 0, scale, 0, 0);
+          c.drawImage(bmp, r.x, r.y, r.w, r.h);
+          c.globalCompositeOperation = "destination-over";
+          c.fillStyle = L.WHITE_HEX;
+          c.fillRect(0, 0, L.PAGE.w, L.PAGE.h);
+        }
       }
       c.restore();
     } else if (r.kind === "image") {

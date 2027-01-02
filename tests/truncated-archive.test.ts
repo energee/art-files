@@ -11,5 +11,7 @@ it("rejects an archive truncated partway through an asset", () => {
     "label.json": new TextEncoder().encode("{}"),
     "texture/art.png": [texture, { level: 0 }],
   });
+  // The intact counterpart must open with all its pixels, not just metadata.
+  expect(Buffer.from(unpackArchive(bytes)["texture/art.png"]).equals(texture)).toBe(true);
   expect(() => unpackArchive(bytes.subarray(0, 200_000))).toThrow();
 });

@@ -24,9 +24,9 @@ import { labelGuides, strokeSpec, lineRuns, rotatedRuns, justifiedRotatedRuns,
 
 /** Which collab logo slots hold art: the
  *  renderers skip an empty slot, so its text must not be planned either. */
-export interface CollabSlots { left: boolean; center: boolean }
+interface CollabSlots { left: boolean; center: boolean }
 
-export interface PlanOpts {
+interface PlanOpts {
   /** Elements to omit entirely (the layers-panel eyes, and the in-place
    *  editor's session element from Phase 3 on). Layout is untouched:
    *  skipping never reflows neighbours. */

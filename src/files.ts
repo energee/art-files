@@ -1,8 +1,12 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { isAbort, openPicker, savePicker, writeHandle } from "./filePickers";
+import type { DirEntry, FileInfo } from "@tauri-apps/plugin-fs";
+import { isAbort, labelFilter, openPicker, savePicker, writeHandle } from "./filePickers";
+import { fileVersion, type FileBaseline, type FileVersion } from "@/fileVersions";
 import { t } from "@/i18n";
-import { baseName } from "@/lib/utils";
+import { baseName, errMsg } from "@/lib/utils";
 import { COARSE } from "@/usePhoneLayout";
+import { saveArtifactPath } from "@/saveArtifacts";
+import { acquireSaveLock } from "@/nativeSaveLock";
 // files.ts — native desktop file-dialog and file I/O boundary. All
 // @tauri-apps/plugin-* imports stay here so the app's native surface is
 // visible in one place. Open and save both live here; the capability
@@ -20,6 +24,25 @@ export async function readNativeFile(path: string): Promise<Uint8Array> {
   return readFile(path);
 }
 
+/** Directory operations have no permanent filesystem glob. Their scope comes
+ * only from the explicit recursive directory dialog used by usage review. */
+export async function openNativeDirectory(title: string): Promise<string | null> {
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const selected = await open({ directory: true, recursive: true, multiple: false, canCreateDirectories: false, title });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function readNativeDirectory(path: string): Promise<DirEntry[]> {
+  const { readDir } = await import("@tauri-apps/plugin-fs");
+  return readDir(path);
+}
+
+/** Unlike stat, lstat describes the link itself so scans can refuse it. */
+export async function nativeLinkInfo(path: string): Promise<FileInfo> {
+  const { lstat } = await import("@tauri-apps/plugin-fs");
+  return lstat(path);
+}
+
 /** When a desktop file was last written (ms since the epoch), or null when it
  *  no longer exists. Crash recovery records it when a tab binds or saves a
  *  file, and rebinds a restored tab only to a file still carrying that mtime
@@ -31,23 +54,46 @@ export async function nativeModifiedAt(path: string): Promise<number | null> {
   return (await stat(path)).mtime?.getTime() ?? null;
 }
 
+export async function targetVersion(target: FileTarget): Promise<FileVersion | null> {
+  if ("path" in target) {
+    if (!await nativeExists(target.path)) return null;
+    return fileVersion(await readNativeFile(target.path), await nativeModifiedAt(target.path));
+  }
+  const file = await target.handle.getFile();
+  return fileVersion(new Uint8Array(await file.arrayBuffer()), file.lastModified);
+}
+
+function sameVersion(a: FileVersion | null, b: FileVersion | null): boolean {
+  return a === b || !!a && !!b && a.digest === b.digest
+    && (a.modifiedAt === null || b.modifiedAt === null || a.modifiedAt === b.modifiedAt);
+}
+
+function destinationChanged(): Error {
+  return new Error(t("The destination changed during review. Choose the file again."));
+}
+
 /** What a Save does with a bound file that may have changed under it. */
 type OverwriteChoice = "overwrite" | "save-as" | "cancel";
 
 /** Before a Save rewrites `path` in place, compare it with `seen`, the mtime
  *  this tab last read or wrote. Tabs hold their own copy of a master, and a
  *  sync tool can rewrite a label, so a blind write would erase that work
- *  (#682). With no baseline, a missing file or a failed stat there is nothing
- *  to protect, and any real problem surfaces in the write.
+ *  (#682). A missing file has nothing to protect. A failed stat must stop
+ *  the save: write access does not prove that newer work is safe to replace.
  *
  *  A native alert, so it can sit over the close prompt's Save without two
  *  modals fighting for focus. NSAlert's first button answers Return, so that
  *  is Save As; Overwrite is never the accidental choice. A custom button
  *  returns its label, and anything else means cancel. */
-export async function confirmOverwrite(path: string, seen: number | undefined): Promise<OverwriteChoice> {
-  if (seen === undefined) return "overwrite";
-  const now = await nativeModifiedAt(path).catch(() => null);
-  if (now === null || now === seen) return "overwrite";
+export async function confirmOverwrite(path: string, seen: FileBaseline): Promise<{ choice: OverwriteChoice; version: FileVersion | null }> {
+  const now = await targetVersion({ path }).catch((error: unknown) => {
+    throw new Error(t("Could not check whether {{file}} changed. Restore access or use Save As to save a separate copy. {{error}}", {
+      file: baseName(path), error: errMsg(error),
+    }));
+  });
+  const unchanged = typeof seen === "number" ? now?.modifiedAt === seen
+    : seen !== undefined && sameVersion(now, seen);
+  if (now === null || unchanged) return { choice: "overwrite", version: now };
   const saveAs = t("Save As…");
   const overwrite = t("Overwrite");
   const answer = await (await import("@tauri-apps/plugin-dialog")).message(
@@ -57,8 +103,13 @@ export async function confirmOverwrite(path: string, seen: number | undefined): 
       buttons: { yes: saveAs, no: overwrite, cancel: t("Cancel") },
     },
   );
-  if (answer === overwrite) return "overwrite";
-  return answer === saveAs ? "save-as" : "cancel";
+  if (answer === overwrite) {
+    // An alert can remain open while a sync tool or another window saves.
+    // The approval covers the version shown, never a later replacement.
+    if (!sameVersion(now, await targetVersion({ path }))) throw destinationChanged();
+    return { choice: "overwrite", version: now };
+  }
+  return { choice: answer === saveAs ? "save-as" : "cancel", version: now };
 }
 
 /** Whether a desktop file exists. Scoped by fs:allow-exists (.label, .master
@@ -141,15 +192,27 @@ export async function fileAsset(file: File): Promise<{ name: string; bytes: Uint
  *  it to the runtime scope for the rest of the session (so a remembered
  *  export path can be rewritten); a reused `target.path` (Finder/argv opens,
  *  remembered masters), an export pair's mask beside its art file, and the
- *  atomic-save temp beside a .label/.master are writable only through the
- *  globs in
- *  src-tauri/capabilities/default.json. Dynamic imports keep both plugins out
+ *  document helpers are writable through the globs in
+ *  src-tauri/capabilities/default.json. An export lease grants its one staged
+ *  sibling only after checking the chosen destination. Dynamic imports keep both plugins out
  *  of the browser's initial chunk. */
 export async function saveThrough(
   content: Uint8Array | ((name: string) => Uint8Array),
-  options: FileOptions & { name: string; type: string; target?: FileTarget | null },
+  options: FileOptions & {
+    name: string;
+    type: string;
+    target?: FileTarget | null;
+    /** Exact version approved/read by the caller. Null means a new file.
+     *  Checked again under the writer lock and immediately before commit. */
+    expectedVersion?: FileVersion | null;
+    /** The dialog-chosen art file authorizing this pair's exact mask sibling. */
+    pairedWith?: string;
+    /** Return false to cancel after inspecting the destination. Errors
+     *  abort the save, never falling back to a download. */
+    beforeWrite?: (target: FileTarget) => Promise<void | boolean>;
+  },
   download: (bytes: Uint8Array, name: string, type: string) => void,
-): Promise<{ name: string; bytes: Uint8Array; target?: FileTarget } | null> {
+): Promise<{ name: string; bytes: Uint8Array; target?: FileTarget; version?: FileVersion } | null> {
   let target: FileTarget | undefined;
   let name = options.name;
   try {
@@ -175,38 +238,155 @@ export async function saveThrough(
   // AbortError means cancellation only while choosing a destination. A
   // browser can also reject createWritable or the write with AbortError.
   const bytes = typeof content === "function" ? content(name) : content;
-  if (target && "path" in target) await writeNative(target.path, bytes);
-  else if (target && "handle" in target) await writeHandle(target.handle, bytes);
-  else download(bytes, name, options.type);
-  return { name, bytes, target };
+  let version: FileVersion | undefined;
+  try {
+    if (target && "path" in target) {
+      const destination = target;
+      const saved = await withNativeWriter(destination.path, async (sync, temp) => {
+        // The native lease checks an export's destination and grants only its
+        // staged sibling before any export filesystem operation can run.
+        const expected = options.expectedVersion === undefined ? await targetVersion(destination) : options.expectedVersion;
+        const verify = async () => {
+          if (!sameVersion(expected, await targetVersion(destination))) throw destinationChanged();
+        };
+        await verify();
+        if (await options.beforeWrite?.(destination) === false) return false;
+        version = await writeNativeAtomic(destination.path, bytes, verify, sync, temp, /\.(label|master)$/i.test(name));
+        return true;
+      }, options.pairedWith);
+      if (!saved) return null;
+    } else if (target && /\.(label|master)$/i.test(name)) {
+      const destination = target;
+      const expected = options.expectedVersion === undefined ? await targetVersion(destination) : options.expectedVersion;
+      const verify = async () => {
+        if (!sameVersion(expected, await targetVersion(destination))) throw destinationChanged();
+      };
+      const write = async () => {
+        await verify();
+        if (await options.beforeWrite?.(destination) === false) return false;
+        // Review/cancellation must not request write permission or open a
+        // stream. Revalidate AFTER acquiring the exclusive stream as well.
+        await writeHandle(destination.handle, bytes, verify, verify);
+        version = await fileVersion(bytes, (await destination.handle.getFile()).lastModified);
+        return true;
+      };
+      // Handles have no stable path key. One origin-wide document lock
+      // covers different handle objects/windows, including browsers that
+      // predate createWritable's exclusive mode and ignore that option.
+      const saved = typeof navigator !== "undefined" && navigator.locks
+        ? await navigator.locks.request("label-lab:document-save", write) : await write();
+      if (!saved) return null;
+    } else {
+      if (target && await options.beforeWrite?.(target) === false) return null;
+      if (target) await writeHandle(target.handle, bytes);
+      else download(bytes, name, options.type);
+    }
+  } catch (error) {
+    const detail = errMsg(error);
+    if ((error instanceof DOMException && error.name === "QuotaExceededError") || /ENOSPC|no space left|disk full/i.test(detail)) {
+      throw new Error(t("Storage is full. Free space or use Save As to choose another drive. Your edits are still open. {{error}}", { error: detail }));
+    }
+    if ((error instanceof DOMException && error.name === "NotAllowedError") || /EACCES|EPERM|permission denied|access denied/i.test(detail)) {
+      throw new Error(t("Write access was denied. Restore permission or use Save As to choose another location. Your edits are still open. {{error}}", { error: detail }));
+    }
+    throw error;
+  }
+  return { name, bytes, target, ...version && { version } };
 }
 
-/** Write a desktop save. .label/.master paths go through the atomic temp +
- *  rename; exports (PDF, PSD, AI) are written directly, because the
- *  dialog scopes only the exact file it returned and the capability globs
- *  cover only .label/.master and `-mask.pdf`/`-mask.psd` (no rename/remove),
- *  so a temp beside an export would be forbidden. */
-async function writeNative(path: string, bytes: Uint8Array): Promise<void> {
-  if (/\.(label|master)$/i.test(path)) return writeNativeAtomic(path, bytes);
-  await (await import("@tauri-apps/plugin-fs")).writeFile(path, bytes);
+/** Usage repair creates a sibling only. Exclusive creation protects existing
+ * labels, including the source, from a stale picker or an overwrite choice.
+ * Build after the dialog so callers can recheck reviewed bytes before writing. */
+export async function saveNativeLabelCopy(name: string, build: () => Promise<Uint8Array>): Promise<string | null> {
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  const path = await save({ defaultPath: name, filters: [labelFilter()] });
+  if (!path) return null;
+  const normalized = (value: string) => {
+    const slashes = value.replace(/\\/g, "/");
+    return /^(?:[a-z]:|\/\/)/i.test(slashes) ? slashes.toLowerCase() : slashes;
+  };
+  const parent = (value: string) => normalized(value.slice(0, Math.max(value.lastIndexOf("/"), value.lastIndexOf("\\"))));
+  if (!/\.label$/i.test(path) || parent(path) !== parent(name)) {
+    throw new Error(t("Save the repaired copy as a new .label in the original label folder."));
+  }
+  const bytes = await build();
+  return withNativeWriter(path, async () => {
+    await (await import("@tauri-apps/plugin-fs")).writeFile(path, bytes, { createNew: true });
+    return path;
+  });
+}
+
+export class SaveBusy extends Error {
+  async offerCopy(): Promise<boolean> {
+    const copy = t("Save As…");
+    const answer = await (await import("@tauri-apps/plugin-dialog")).message(this.message, {
+      kind: "warning", buttons: { ok: copy, cancel: t("Cancel") },
+    });
+    return answer === copy;
+  }
+}
+
+/** Never infer abandonment from age. The native process holds an OS lock
+ * through the prompt, version recheck, write and rename. */
+async function withNativeWriter<T>(path: string,
+  write: (sync: (temp: string) => Promise<void>, temp: string) => Promise<T>, pairedWith?: string): Promise<T | null> {
+  const temp = saveArtifactPath(path, crypto.randomUUID());
+  const lease = await acquireSaveLock(saveArtifactPath(path, "lock"), temp, pairedWith);
+  const file = baseName(path);
+  if (!lease) throw new SaveBusy(t("Another save may be using {{file}}. Wait for it to finish or use Save As to keep a separate copy.", { file }));
+  try {
+    if (lease.interrupted) {
+      const resume = t("Resume save");
+      const answer = await (await import("@tauri-apps/plugin-dialog")).message(
+        t("An earlier save of {{file}} was interrupted. Save your current edits? Captiva will check the original again before replacing it.", { file }),
+        { kind: "warning", buttons: { ok: resume, cancel: t("Cancel") } },
+      );
+      if (answer !== resume) return null;
+    }
+    return await write(lease.sync, temp);
+  } finally {
+    try { await lease.lock.close(); } catch { /* A committed file must not be reported as a failed write. */ }
+  }
 }
 
 /** Write `bytes` beside `path` as `<stem>.saving-<random>.<ext>`, then rename
  *  it over `path`, so a crash or full disk mid-write never truncates the
- *  only copy. (plugin-fs exposes no fsync, so the temp's bytes are not
- *  forced to disk before the rename; power loss is not fully covered.) The temp keeps the extension so the .label/.master capability globs
- *  cover it; the random suffix plus `createNew` (O_EXCL) means a pre-planted
- *  file or symlink at the temp path fails the write instead of being
- *  followed. A failed write or rename removes the temp (best effort) and
- *  rethrows. */
-async function writeNativeAtomic(path: string, bytes: Uint8Array): Promise<void> {
-  const { writeFile, rename, remove } = await import("@tauri-apps/plugin-fs");
-  const temp = path.replace(/(\.[^./\\]+)?$/, `.saving-${crypto.randomUUID()}$1`);
+ *  only copy. Flush the staged bytes before replacement so delayed storage
+ *  errors also leave the original untouched. This does not guarantee survival
+ *  of power loss or storage hardware failure. Document temps keep their existing
+ *  extension scope; export leases grant only their exact staged sibling. The random suffix plus
+ *  `createNew` (O_EXCL) means a pre-planted
+ *  file or symlink at the temp path fails the open instead of being
+ *  followed. Only a successful exclusive open establishes ownership:
+ *  cleanup must never delete a colliding file. */
+async function writeNativeAtomic(path: string, bytes: Uint8Array, verify: () => Promise<void>,
+  sync: (temp: string) => Promise<void>, temp: string, recordVersion: boolean): Promise<FileVersion | undefined> {
+  const { open, rename, remove, stat } = await import("@tauri-apps/plugin-fs");
+  const file = await open(temp, { write: true, createNew: true });
+  let closed = false;
   try {
-    await writeFile(temp, bytes, { createNew: true });
+    let at = 0;
+    while (at < bytes.length) {
+      const written = await file.write(bytes.subarray(at));
+      if (written <= 0 || written > bytes.length - at) {
+        throw new Error(t("The file write stopped before all bytes were saved. Try again or use Save As."));
+      }
+      at += written;
+    }
+    await file.close();
+    closed = true;
+    await sync(temp);
+    // Capture OUR baseline before the rename releases the destination to
+    // another writer; a later stat(path) can accidentally adopt their save.
+    const version = recordVersion ? await fileVersion(bytes, (await stat(temp)).mtime?.getTime() ?? null) : undefined;
+    await verify();
     await rename(temp, path);
+    return version;
   } catch (error) {
-    try { await remove(temp); } catch { /* temp may not exist */ }
+    if (!closed) {
+      try { await file.close(); } catch { /* preserve the write or close failure */ }
+    }
+    try { await remove(temp); } catch { /* cleanup is best effort */ }
     throw error;
   }
 }

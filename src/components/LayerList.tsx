@@ -29,7 +29,7 @@ import { isMacOS, shortcutLabel } from "@/keys";
 import { gestureIds, modsOf, type SelectMods } from "@/selection";
 import { Eye, EyeOff, GripVertical, Lock, LockOpen, Plus } from "lucide-react";
 import { KIND_ICONS, layerIcon, PlateStack } from "./icons";
-import { memo, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AddLayerKind } from "@/model/layers";
 import { rowDraws, type LayerRow } from "@/model/rows";
 import { useRowHovered, type LayerHover } from "./layerHover";
@@ -170,6 +170,7 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
     variantTitle = t(key, { name: row.variant.name });
   }
   const [renaming, setRenaming] = useState(false);
+  const restoreRenameFocus = useRef(false);
   useImperativeHandle(isSelected && !multi ? p.renameSelected : null, () => () => setRenaming(true), []);
   // The menu's Rename opens the rename box in the tap itself (so a phone's
   // keyboard can come up), and tells the closing menu to leave focus there:
@@ -183,6 +184,12 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
   useEffect(() => {
     if (isSelected) itemRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [isSelected]);
+  useLayoutEffect(() => {
+    if (!renaming && restoreRenameFocus.current) {
+      restoreRenameFocus.current = false;
+      itemRef.current?.querySelector<HTMLElement>(NAME_BUTTON)?.focus();
+    }
+  }, [renaming]);
 
   const commitRename = (value: string) => {
     const next = value.trim();
@@ -213,9 +220,10 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
   // Unmodified Enter opens a single nonimage layer's value; the other keys
   // keep their existing selection-wide remove and reorder behavior.
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (!isSelected || e.target !== e.currentTarget) return;
+    if (!isSelected || e.target !== e.currentTarget || e.defaultPrevented
+      || e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter" && canEditContent && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey
-      && !e.repeat && !e.nativeEvent.isComposing) {
+      && !e.repeat) {
       e.preventDefault();
       e.stopPropagation();
       p.onEditContent?.(id);
@@ -286,9 +294,11 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
           )}
         >
           <SidebarMenuButton
+            render={renaming ? <div /> : undefined}
+            tabIndex={renaming ? -1 : undefined}
             size="sm"
             isActive={isSelected}
-            aria-pressed={isSelected}
+            aria-pressed={renaming ? undefined : isSelected}
             {...(!renaming ? dragHandlers : {})}
             // Rename lives on the button, not the name span: pointerdown's
             // setPointerCapture (the drag) retargets the follow-up dblclick to
@@ -326,10 +336,15 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
                 onContextMenu={stop}
                 onBlur={(e) => commitRename(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") commitRename(e.currentTarget.value);
-                  else if (e.key === "Escape") setRenaming(false);
                   // The row's own shortcuts must not see a typed name.
                   e.stopPropagation();
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === "Enter" || e.key === "Escape") {
+                    e.preventDefault();
+                    restoreRenameFocus.current = true;
+                    if (e.key === "Enter") commitRename(e.currentTarget.value);
+                    else setRenaming(false);
+                  }
                 }}
                 className="min-w-0 flex-1 rounded-sm border border-sidebar-border bg-transparent px-1 text-xs outline-none"
               />
@@ -429,7 +444,12 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
             finalFocus as a function returns every other close's focus to the
             row's name button, even one that had already moved elsewhere. */}
         <DropdownMenuContent className="min-w-48"
-          finalFocus={() => { const back = !renamePicked.current; renamePicked.current = false; return back; }}>
+          finalFocus={() => {
+            const keepRenameFocus = renamePicked.current;
+            renamePicked.current = false;
+            if (keepRenameFocus) return false;
+            return itemRef.current?.querySelector<HTMLElement>(NAME_BUTTON) ?? false;
+          }}>
           {touch && !p.selecting && <DropdownMenuItem onClick={p.onStartSelecting}>{t("Select")}</DropdownMenuItem>}
           {!multi && <DropdownMenuItem onClick={() => { renamePicked.current = true; setRenaming(true); }}>
             {t("Rename")}<DropdownMenuShortcut>{shortcutLabel("⌘R")}</DropdownMenuShortcut>
@@ -445,17 +465,17 @@ function Row({ row, isSelected, multi, atFront, atBack, dragHandlers, dropEdge, 
           </DropdownMenuItem>}
           <DropdownMenuSeparator />
           <DropdownMenuItem disabled={atFront} onClick={() => p.onReorder(id, 1)}>
-            {t("Bring Forward")}<DropdownMenuShortcut>⌥↑</DropdownMenuShortcut>
+            {t("Bring Forward")}<DropdownMenuShortcut>{shortcutLabel("⌥↑")}</DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuItem disabled={atBack} onClick={() => p.onReorder(id, -1)}>
-            {t("Send Backward")}<DropdownMenuShortcut>⌥↓</DropdownMenuShortcut>
+            {t("Send Backward")}<DropdownMenuShortcut>{shortcutLabel("⌥↓")}</DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           {/* ponytail: enabled by the clicked row's own override; a selection
               whose other rows hold one resets through one of those rows. */}
           <DropdownMenuItem disabled={!row.overridden} onClick={() => p.onReset(id)}>{t("Reset to Master")}</DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onClick={() => p.onRemove(id)}>
+          <DropdownMenuItem variant="destructive" onClick={removeSelected}>
             {t("Remove")}<DropdownMenuShortcut>⌫</DropdownMenuShortcut>
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -608,7 +628,7 @@ function LayerListView(props: LayerListProps): React.JSX.Element {
               <button
                 type="button"
                 data-add-layer aria-label={t("Add layer")}
-                className="flex items-center gap-0.5 rounded-sm px-1 text-[11px] touch:min-h-tap text-sidebar-foreground/70 hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+                className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs touch:min-h-tap text-primary-text hover:bg-primary-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
               >
                 <Plus className="size-3" /> {t("Add layer")}
               </button>
@@ -659,7 +679,11 @@ function LayerListView(props: LayerListProps): React.JSX.Element {
             />
           ))}
         </SidebarMenu>
-        {shown.length === 0 && <p className="px-2 py-2 text-[11px] text-sidebar-foreground/50">{t("No layers.")}</p>}
+        {shown.length === 0 && (
+          <p className="mx-2 my-1 rounded-lg border border-dashed px-3 py-5 text-center text-xs text-muted-foreground">
+            {t("No layers.")} {t("Choose Add layer to get started.")}
+          </p>
+        )}
       </SidebarGroupContent>
     </SidebarGroup>
   );
@@ -671,12 +695,21 @@ function LayerListView(props: LayerListProps): React.JSX.Element {
  *  whose only change is content or geometry it never shows. Everything the
  *  list reads off a row belongs here, or it goes stale until something listed
  *  changes. */
-const shownRows = (rows: LayerRow[]) =>
-  JSON.stringify(rows.map(({ layer, variant, variantOverridden, overridden, labelOnly }) => [
-    layer.id, layer.name, layer.kind, layer.kind === "image" && layer.role, layer.enabled, layer.locked,
-    variant, variantOverridden, overridden, labelOnly,
-  ]));
-const shownInvalid = (invalid?: ReadonlyMap<string, string>) => JSON.stringify(invalid ? [...invalid] : null);
+function sameRows(before: LayerRow[], after: LayerRow[]) {
+  if (before.length !== after.length) return false;
+  for (let i = 0; i < before.length; i++) {
+    const a = before[i], b = after[i];
+    if (a === b) continue;
+    const left = a.layer, right = b.layer;
+    if (left.id !== right.id || left.name !== right.name || left.kind !== right.kind
+      || left.enabled !== right.enabled || left.locked !== right.locked
+      || (left.kind === "image" && right.kind === "image" && left.role !== right.role)
+      || a.variant?.id !== b.variant?.id || a.variant?.name !== b.variant?.name
+      || a.variant?.enabled !== b.variant?.enabled || !!a.variantOverridden !== !!b.variantOverridden
+      || a.overridden !== b.overridden || a.labelOnly !== b.labelOnly) return false;
+  }
+  return true;
+}
 
 /** Re-renders only when something it draws changes, so typing in the
  *  inspector (#605) and moving a layer (#716) skip it. Callers pass stable
@@ -684,8 +717,13 @@ const shownInvalid = (invalid?: ReadonlyMap<string, string>) => JSON.stringify(i
 export const LayerList = memo(LayerListView, (a, b) => {
   const keys = Object.keys(a) as (keyof LayerListProps)[];
   return keys.length === Object.keys(b).length && keys.every((k) => {
-    if (k === "rows") return shownRows(a.rows) === shownRows(b.rows);
-    if (k === "invalid") return shownInvalid(a.invalid) === shownInvalid(b.invalid);
-    return a[k] === b[k];
+    if (a[k] === b[k]) return true;
+    if (k === "rows") return sameRows(a.rows, b.rows);
+    if (k === "invalid") {
+      if (a.invalid?.size !== b.invalid?.size) return false;
+      if (a.invalid) for (const [id, warning] of a.invalid) if (b.invalid?.get(id) !== warning) return false;
+      return true;
+    }
+    return false;
   });
 });

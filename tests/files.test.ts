@@ -1,20 +1,26 @@
 // files.test.ts — Tauri native save/open dialogs and path reuse.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, readFile as readDisk, rename as renameDisk, rm, unlink, writeFile as writeDisk } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { packLabel, unpackLabel } from "@/model/files";
 
 const save = vi.fn();
 const open = vi.fn();
 const writeFile = vi.fn();
+const openFile = vi.fn();
 const readFile = vi.fn();
 const rename = vi.fn();
 const remove = vi.fn();
 const exists = vi.fn();
 const stat = vi.fn();
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save, open }));
-vi.mock("@tauri-apps/plugin-fs", () => ({ writeFile, readFile, rename, remove, exists, stat }));
+vi.mock("@tauri-apps/plugin-fs", () => ({ open: openFile, writeFile, readFile, rename, remove, exists, stat }));
 /** Matches the random `<stem>.saving-<uuid>.<ext>` temp path writeNativeAtomic uses. */
 const temp = (stem: string, ext: string) => expect.stringMatching(new RegExp(`^${stem}\\.saving-[0-9a-f-]{36}\\.${ext}$`));
 let tauri = false;
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => tauri }));
+vi.mock("@/nativeSaveLock", () => import("./native-save-lock"));
 
 import { nativeModifiedAt, openNativeFile, openThrough, readTarget, saveThrough } from "@/files";
 
@@ -51,9 +57,19 @@ describe("native file saving", () => {
     tauri = true;
     save.mockReset();
     writeFile.mockReset();
+    openFile.mockReset();
+    openFile.mockImplementation(async (path: string) => ({
+      write: async (bytes: Uint8Array) => {
+        await writeFile(path, bytes, { createNew: true });
+        return bytes.length;
+      },
+      close: async () => {},
+    }));
     rename.mockReset();
     remove.mockReset();
     download.mockReset();
+    exists.mockResolvedValue(false);
+    stat.mockResolvedValue({ mtime: new Date(1) });
   });
   afterEach(() => { tauri = false; });
 
@@ -61,7 +77,7 @@ describe("native file saving", () => {
     const bytes = new Uint8Array([1, 2, 3]);
     save.mockResolvedValue("/labels/Labradorite.label");
 
-    await expect(saveThrough(bytes, options, download)).resolves.toEqual({
+    await expect(saveThrough(bytes, options, download)).resolves.toMatchObject({
       name: "/labels/Labradorite.label", bytes, target: { path: "/labels/Labradorite.label" },
     });
 
@@ -71,6 +87,7 @@ describe("native file saving", () => {
     });
     expect(writeFile).toHaveBeenCalledWith(temp("/labels/Labradorite", "label"), bytes, { createNew: true });
     expect(rename).toHaveBeenCalledWith(temp("/labels/Labradorite", "label"), "/labels/Labradorite.label");
+    expect(rename.mock.calls[0][0]).toBe(writeFile.mock.calls[0][0]);
   });
 
   it("reuses an existing Save path without opening another dialog", async () => {
@@ -82,6 +99,17 @@ describe("native file saving", () => {
     expect(save).not.toHaveBeenCalled();
     expect(writeFile).toHaveBeenCalledWith(temp("/labels/existing", "label"), bytes, { createNew: true });
     expect(rename).toHaveBeenCalledWith(temp("/labels/existing", "label"), "/labels/existing.label");
+  });
+
+  it("leaves the selected desktop master intact when its replacement is declined", async () => {
+    save.mockResolvedValue("/labels/Brand.master");
+    const result = await saveThrough(new Uint8Array([7]), {
+      ...options, name: "New.master", beforeWrite: async () => false,
+    }, download);
+    expect(result).toBeNull();
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(rename).not.toHaveBeenCalled();
+    expect(download).not.toHaveBeenCalled();
   });
 
   it("treats a cancelled dialog as no save", async () => {
@@ -120,9 +148,39 @@ describe("native file saving", () => {
     expect(remove).toHaveBeenCalledWith(writeFile.mock.calls[0][0]);
   });
 
-  // The dialog scopes only the exact file it returned and the capability
-  // globs cover only .label/.master, so an export's temp would be forbidden.
-  it.each(["pdf", "psd", "ai"])("writes a .%s export directly and can reuse the exact dialog path", async (extension) => {
+  it.each(["write", "rename"])("reopens the original artwork after an interrupted %s, then saves its replacement", async (interrupted) => {
+    const dir = await mkdtemp(join(tmpdir(), "label-save-reopen-"));
+    const path = join(dir, "art.label");
+    const label = { formatVersion: 3 as const, masterId: "m", enabledVariants: [], values: {} };
+    const originalArt = { name: "original.png", bytes: new Uint8Array([1, 2, 3]) };
+    const replacementArt = { name: "replacement.png", bytes: new Uint8Array([4, 5, 6]) };
+    const original = packLabel(label, { texture: originalArt });
+    const replacement = packLabel(label, { texture: replacementArt });
+    try {
+      await writeDisk(path, original);
+      writeFile.mockImplementation((target: string, bytes: Uint8Array) => writeDisk(target, bytes, { flag: "wx" }));
+      rename.mockImplementation(renameDisk);
+      remove.mockImplementation(unlink);
+      if (interrupted === "write") writeFile.mockImplementationOnce(async (target: string, bytes: Uint8Array) => {
+        await writeDisk(target, bytes.subarray(0, Math.floor(bytes.length / 2)), { flag: "wx" });
+        throw new Error("Save interrupted");
+      });
+      else rename.mockRejectedValueOnce(new Error("Save interrupted"));
+
+      await expect(saveThrough(replacement, { ...options, target: { path } }, download)).rejects.toThrow("Save interrupted");
+      const reopened = unpackLabel(new Uint8Array(await readDisk(path)));
+      expect(reopened.assets.texture).toEqual(originalArt);
+      expect(reopened.label).toEqual(label);
+
+      await saveThrough(replacement, { ...options, target: { path } }, download);
+      expect(unpackLabel(new Uint8Array(await readDisk(path))).assets.texture).toEqual(replacementArt);
+      expect(download).not.toHaveBeenCalled();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["pdf", "psd", "ai", "zip"])("atomically replaces a .%s export and can reuse the exact dialog path", async (extension) => {
     const name = `Labradorite.${extension}`;
     const path = `/exports/${name}`;
     const filter = { name: extension.toUpperCase(), extensions: [extension] };
@@ -130,8 +188,13 @@ describe("native file saving", () => {
     const saved = await saveThrough(new Uint8Array([6]), { ...options, name, filter }, download);
     await saveThrough(new Uint8Array([7]), { ...options, name, filter, target: saved?.target }, download);
     expect(save).toHaveBeenCalledExactlyOnceWith({ defaultPath: name, filters: [filter] });
-    expect(writeFile.mock.calls).toEqual([[path, new Uint8Array([6])], [path, new Uint8Array([7])]]);
-    expect(rename).not.toHaveBeenCalled();
+    expect(writeFile.mock.calls).toEqual([
+      [temp("/exports/Labradorite", extension), new Uint8Array([6]), { createNew: true }],
+      [temp("/exports/Labradorite", extension), new Uint8Array([7]), { createNew: true }],
+    ]);
+    expect(rename.mock.calls).toEqual([
+      [temp("/exports/Labradorite", extension), path], [temp("/exports/Labradorite", extension), path],
+    ]);
   });
 });
 

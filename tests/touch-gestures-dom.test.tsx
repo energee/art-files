@@ -511,12 +511,21 @@ it("keeps the outlined draft on the plate in Mask, Compare and Label", () => {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   // The rejected number still needs to be readable while correcting it.
-  const abv = () => plateText("abv").map(item => item.text).join("");
-  expect(abv()).toContain("125");
+  const expectOutlinedDraft = () => {
+    const runs = plateText("abv");
+    expect(runs.map(item => item.text).join("")).toContain("125");
+    for (const run of runs) expect(run.stroke).toEqual(expect.any(Object));
+  };
+  expect(divider.getAttribute("aria-valuenow")).toBe("100");
+  expectOutlinedDraft();
   move("ArrowLeft");
-  expect(abv()).toContain("125");
+  const split = Number(divider.getAttribute("aria-valuenow"));
+  expect(split).toBeGreaterThan(0);
+  expect(split).toBeLessThan(100);
+  expectOutlinedDraft();
   move("Home");
-  expect(abv()).toContain("125");
+  expect(divider.getAttribute("aria-valuenow")).toBe("0");
+  expectOutlinedDraft();
   expect(input.value).toBe("125");
 });
 

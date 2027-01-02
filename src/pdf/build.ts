@@ -510,9 +510,12 @@ export async function pdfMeasureFace(
     const supported = coverage.get(font)!;
     // Variation selectors (the emoji picker's ™️) are folded into the base
     // glyph by fontkit, so they are never missing.
-    const missing = [...new Set([...text].filter((ch) =>
-      !VARIATION_SELECTOR.test(ch) && !supported.has(ch.codePointAt(0)!)).map((ch) => ch.codePointAt(0)!))];
-    if (missing.length) throw new MissingGlyphError(layerId, describeCodepoints(missing), faceName(font));
+    let missing: Set<number> | undefined;
+    for (const ch of text) {
+      const code = ch.codePointAt(0)!;
+      if (!supported.has(code) && !VARIATION_SELECTOR.test(ch)) (missing ??= new Set()).add(code);
+    }
+    if (missing) throw new MissingGlyphError(layerId, describeCodepoints([...missing]), faceName(font));
     return font.widthOfTextAtSize(text, size);
   };
 }

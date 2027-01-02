@@ -10,34 +10,39 @@
 // (src/recent.ts), the dirty-close confirm
 // flow, shared render settings (persisted per operator — see settings.ts),
 // the desktop updater, and window title/close integration.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation, t as translate } from "@/i18n";
 import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { X } from "lucide-react";
+import { DocumentTabs } from "@/components/DocumentTabs";
 import { RecoveryDialog } from "@/components/RecoveryDialog";
+import { BatchExportDialog } from "@/components/BatchExportDialog";
+import type { BatchDocument, BatchDocumentHandle } from "@/batchExport";
 import { DocumentEditor, type DocumentMeta, type FileToOpen } from "@/App";
 import { exportFailures, exportsRunning, useAnyExporting } from "@/exportsRunning";
-import { labelFilter, labelTypes, isAbort } from "@/filePickers";
-import { nativeExists, nativeModifiedAt, openThrough } from "@/files";
+import { labelFilter, labelTypes, packageFilter, packageTypes, isAbort } from "@/filePickers";
+import { nativeExists, openThrough, targetVersion } from "@/files";
 import {
-  activateTab, addTab, closeTab, initialTabs, routeFileOpen, unsaved, updateTabMeta,
+  activateTab, addTab, closeTab, initialTabs, isPristine, routeFileOpen, unsaved, updateTabMeta,
   type Tab, type TabsState,
 } from "@/tabs";
 import { LABEL_EXT, isLabelName } from "@/labelfile";
+import { isPortableProjectName } from "@/portableProject";
 import { COARSE, useMedia } from "@/usePhoneLayout";
-import { commitFieldDraft, shortcutLabel } from "@/keys";
+import { commitFieldDraft } from "@/keys";
 import { notify } from "@/notify";
 import { canRebind, dropRecovery, earlierSnapshots, noteDiscard, recoveryKey, recoveryWritten, type Recoverable } from "@/recovery";
 import { loadRenderSettings, RENDER_KEY, saveRenderSettings, type RenderSettings } from "@/settings";
 import { forgetRecent, rememberRecent, setRecentOpener } from "@/recent";
 import { DesktopUpdater } from "@/components/DesktopUpdater";
+import { KnownLabelsProvider } from "@/masterImpact";
+import { MasterUpdatesProvider } from "@/masterUpdates";
 import { isFieldDrop } from "@/components/AssetDropOverlay";
 import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
-import { cn, errMsg } from "@/lib/utils";
+import { errMsg } from "@/lib/utils";
 
 /** The one spelling of the window-module import its three consumers
  *  (destroy, close-requested, title) share. The registry caches the load. */
@@ -61,9 +66,10 @@ type TabExtras = {
   saveSlot: { current: (() => Promise<boolean>) | null };
   masterSaveSlot: { current: (() => Promise<boolean>) | null };
   fileHandleSlot: { current: (() => FileSystemFileHandle | null) | null };
+  batchSlot: { current: BatchDocumentHandle | null };
   onMeta: (meta: DocumentMeta) => void;
   onCloseTab: () => void;
-  onOpenSettled: (seq: number, cancelled: boolean) => void;
+  onOpenSettled: (seq: number) => void;
 };
 
 export default function TabsShell() {
@@ -94,27 +100,43 @@ export default function TabsShell() {
   // claiming its original path. After success tab.filePath (path opens) or
   // the cleared dirty flag (every open) carries the claim; after failure
   // the tab is legitimately pristine again.
-  const [pending, setPending] = useState<Record<number, FileToOpen>>({});
+  const [pending, setPending] = useState<Record<number, FileToOpen & { provisional?: boolean }>>({});
   // Mirror for the routing path: two opens can arrive in one task (the OS
   // drain loop), before the state above has flushed.
   const pendingRef = useRef(pending);
-  pendingRef.current = pending;
   const seq = useRef(1);
-  // Tabs openRouted created for their open (not reused): a cancelled open
-  // closes them again. An id leaves when its open settles.
-  const openedNewTab = useRef(new Set<number>());
+  const clearPending = (id: number) => {
+    if (!pendingRef.current[id]) return;
+    const { [id]: _settled, ...rest } = pendingRef.current;
+    pendingRef.current = rest;
+    setPending(rest);
+  };
   // Per-tab extras (save slot + id-closing callbacks), created once per tab
   // so inactive editors see identity-stable props and memo-bail. Dropped in
   // doClose. The callbacks reach the CURRENT handlers through `api` below —
   // a stable closure over a ref, the same pattern as stateRef.
   const extras = useRef(new Map<number, TabExtras>());
-  const api = useRef<{ requestClose: (id: number) => void; doClose: (id: number) => void }>(null!);
+  const [batchDocuments, setBatchDocuments] = useState<BatchDocument[] | null>(null);
+  const batchOpen = useRef(false);
+  const api = useRef<{ requestClose: (id: number) => void }>(null!);
+  const removeTab = (id: number, rollback = false) => {
+    void dropRecovery(recoveryKey(id));
+    extras.current.delete(id);
+    clearPending(id);
+    apply(s => {
+      // A rejected open returns to the tab that was visible, not necessarily
+      // the rightmost neighbour. Don't steal focus after a manual switch.
+      const previous = rollback && s.active === id ? s.recent[0] : undefined;
+      return closeTab(previous === undefined ? s : activateTab(s, previous), id, translate("Untitled"));
+    });
+  };
   const extrasFor = (id: number): TabExtras => {
     let e = extras.current.get(id);
     if (!e) extras.current.set(id, (e = {
       saveSlot: { current: null },
       masterSaveSlot: { current: null },
       fileHandleSlot: { current: null },
+      batchSlot: { current: null },
       onMeta: (meta) => {
         // A tab bound to a new path (an open, or a Save As) goes to the top
         // of File → Open Recent; repeat reports of the same path don't.
@@ -125,22 +147,17 @@ export default function TabsShell() {
       onCloseTab: () => api.current.requestClose(id),
       // The editor reports its open attempt finished (success or failure).
       // seq-guarded: a newer open queued to this tab owns the entry now.
-      onOpenSettled: (settledSeq, cancelled) => {
-        if (pendingRef.current[id]?.seq !== settledSeq) return;
-        const next = { ...pendingRef.current };
-        delete next[id];
-        pendingRef.current = next;
-        setPending((p) => {
-          if (p[id]?.seq !== settledSeq) return p;
-          const n = { ...p };
-          delete n[id];
-          return n;
-        });
-        // A cancelled open leaves the window as it was (#553): a tab made
-        // just for it goes again, unless something was typed into it meanwhile.
-        const made = openedNewTab.current.delete(id);
-        const tab = stateRef.current.tabs.find((t) => t.id === id);
-        if (cancelled && made && tab && !unsaved(tab)) api.current.doClose(id);
+      onOpenSettled: (settledSeq) => {
+        const entry = pendingRef.current[id];
+        if (entry?.seq !== settledSeq) return;
+        clearPending(id);
+        if (!entry.provisional) return;
+        // Successful opens have already reported saved content or an edited
+        // draft (portable/recovery). Only discard an untouched empty shell.
+        const { active, tabs } = stateRef.current;
+        const tab = tabs.find(t => t.id === id);
+        if (tab && isPristine(tab) && !(active === id && document.activeElement?.matches("[data-draft]")))
+          removeTab(id, true);
       },
     }));
     return e;
@@ -172,6 +189,7 @@ export default function TabsShell() {
   // Updates… becomes Restart to Update (same click, DesktopUpdater decides).
   const [updateInstalled, setUpdateInstalled] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const packageInput = useRef<HTMLInputElement>(null);
   const coarse = useMedia(COARSE);
 
   const anyUnsaved = state.tabs.some(unsaved);
@@ -216,22 +234,23 @@ export default function TabsShell() {
     setRecoverable([]);
     if (!restore) { for (const r of snaps) void dropRecovery(r.key); return; }
     void (async () => {
-      const rebound: string[] = []; // two snapshots of one file: only the first gets it
       for (const r of snaps) {
-        // Opened like a dropped .label; the editor drops the old snapshot
-        // once the open succeeds. A desktop tab that was bound to a file
-        // gets it back when canRebind finds that safe, so Save writes there;
-        // otherwise Save asks where. A failed stat is "not safe", not an error.
+        // Reserve only a matching saved file. Recheck after loading/decoding
+        // too: an external write or another tab can claim it during recovery.
+        const openPaths = () => [
+          ...stateRef.current.tabs.flatMap((t) => t.filePath ? [t.filePath] : []),
+          ...Object.values(pendingRef.current).flatMap((p) => {
+            if (p.recovered === r.key) return [];
+            const path = p.path ?? (p.recoveredPath?.rebind ? p.recoveredPath.path : undefined);
+            return path ? [path] : [];
+          }),
+        ];
         const recoveredPath = isTauri() && r.filePath ? {
           path: r.filePath,
-          modifiedAt: r.fileModifiedAt,
-          rebind: canRebind(r, await nativeModifiedAt(r.filePath).catch(() => null), [
-            ...stateRef.current.tabs.flatMap((t) => t.filePath ? [t.filePath] : []),
-            ...Object.values(pendingRef.current).flatMap((p) => p.path ? [p.path] : []),
-            ...rebound,
-          ]),
+          version: r.fileVersion,
+          rebind: canRebind(r, await targetVersion({ path: r.filePath }).catch(() => null), openPaths()),
+          available: () => !openPaths().includes(r.filePath!),
         } : undefined;
-        if (recoveredPath?.rebind) rebound.push(recoveredPath.path);
         openRouted({ file: new File([r.bytes as BlobPart], r.name), recovered: r.key, recoveredPath, recoveredMaster: r.master });
       }
     })();
@@ -242,10 +261,10 @@ export default function TabsShell() {
   /** Queue an open for tab `id`; the editor's fileToOpen effect runs it.
    *  pendingRef is written synchronously so a second open arriving in the
    *  same task already sees this tab as taken. */
-  const queueOpen = (id: number, fo: Omit<FileToOpen, "seq">) => {
-    const entry = { ...fo, seq: seq.current++ };
+  const queueOpen = (id: number, fo: Omit<FileToOpen, "seq">, provisional = false) => {
+    const entry = { ...fo, seq: seq.current++, provisional };
     pendingRef.current = { ...pendingRef.current, [id]: entry };
-    setPending((p) => ({ ...p, [id]: entry }));
+    setPending(pendingRef.current);
   };
 
   /** Both open entry points land here; tabs.ts's routeFileOpen is the one
@@ -276,8 +295,7 @@ export default function TabsShell() {
     // addTab self-activates, so the new tab's id is the applied state's
     // `active` — never re-derived here.
     const id = apply((s) => addTab(s, translate("Untitled"))).active;
-    openedNewTab.current.add(id);
-    queueOpen(id, fo);
+    queueOpen(id, fo, true);
   };
 
   /** OS file-opens (Finder / Explorer double-click, second-instance argv):
@@ -330,7 +348,7 @@ export default function TabsShell() {
       if (!guarded(e)) return;
       e.preventDefault();
       const file = e.dataTransfer!.files[0];
-      if (file && isLabelName(file.name)) openRouted({ file });
+      if (file && (isLabelName(file.name) || isPortableProjectName(file.name))) openRouted({ file });
     };
     window.addEventListener("dragover", onDragOver);
     window.addEventListener("drop", onDrop);
@@ -376,6 +394,17 @@ export default function TabsShell() {
     }
   }
 
+  async function openPackagePicker() {
+    try {
+      const target = await openThrough({ filter: packageFilter(), types: packageTypes() });
+      if (target === undefined) { packageInput.current?.click(); return; }
+      if (target !== null) openRouted({ ...target, portable: true });
+    } catch (err) {
+      if (!isAbort(err))
+        reportOpenError(t("Could not open label: {{error}}", { error: errMsg(err) }));
+    }
+  }
+
   /** File → Open Recent: routed exactly like a Finder open. A file that is
    *  gone gets the open error toast and leaves the list (checked here,
    *  before a tab is chosen, so no tab is spent on it). */
@@ -398,11 +427,7 @@ export default function TabsShell() {
   // ---- closing ----
 
   const doClose = (id: number) => {
-    void dropRecovery(recoveryKey(id)); // closed on purpose: nothing to recover
-    extras.current.delete(id);
-    delete pendingRef.current[id];
-    setPending(({ [id]: _dropped, ...rest }) => rest);
-    apply((s) => closeTab(s, id, translate("Untitled")));
+    removeTab(id);
     setConfirmClose(null);
     // Mid-sweep: hand the dialog to the next unsaved tab, or finish the
     // sweep. Computed against the post-close list.
@@ -462,6 +487,10 @@ export default function TabsShell() {
    *  an edit made meanwhile still gets its Save prompt (#777), a draft still
    *  in a focused field included. */
   const readyToExit = async (): Promise<boolean> => {
+    if (batchOpen.current) {
+      notify.warning(translate("Finish or close batch export before quitting."));
+      return false;
+    }
     commitFieldDraft();
     if (!await sweepUnsaved()) return false;
     if (!exportsRunning()) return true;
@@ -482,6 +511,7 @@ export default function TabsShell() {
 
   /** Tab × / File → Close Tab: unsaved work gets the three-way dialog. */
   const requestClose = (id: number) => {
+    if (batchOpen.current) return;
     const tab = stateRef.current.tabs.find((t) => t.id === id);
     if (!tab) return;
     if (unsaved(tab)) {
@@ -489,7 +519,7 @@ export default function TabsShell() {
       setConfirmClose(id);
     } else doClose(id);
   };
-  api.current = { requestClose, doClose };
+  api.current = { requestClose };
 
   const cancelClose = () => {
     setConfirmClose(null);
@@ -527,9 +557,30 @@ export default function TabsShell() {
   // Identity-stable shared callbacks, for the editors' memo bail. apply is
   // stable; the picker reaches live state through stateRef.
   const newTab = useCallback(() => { apply((s) => addTab(s, translate("Untitled"))); }, [apply]);
+  const openBatch = useCallback(() => {
+    if (batchOpen.current) return;
+    commitFieldDraft();
+    batchOpen.current = true;
+    setBatchDocuments(stateRef.current.tabs.map(tab => ({
+      id: tab.id, title: tab.title, unsaved: unsaved(tab),
+      createJob: options => {
+        const handle = extras.current.get(tab.id)?.batchSlot.current;
+        if (pendingRef.current[tab.id] || !handle)
+          throw new Error(translate("This label is still opening. Wait for it to finish."));
+        return handle.createBatchJob(options);
+      },
+    })));
+  }, []);
+  const closeBatch = useCallback(() => {
+    batchOpen.current = false;
+    setBatchDocuments(null);
+  }, []);
   const openProjectPickerRef = useRef(openProjectPicker);
   openProjectPickerRef.current = openProjectPicker;
   const openProject = useCallback(() => void openProjectPickerRef.current(), []);
+  const openPackagePickerRef = useRef(openPackagePicker);
+  openPackagePickerRef.current = openPackagePicker;
+  const openPackage = useCallback(() => void openPackagePickerRef.current(), []);
   const checkForUpdates = useCallback(() => setCheckRequest((n) => n + 1), []);
   const activate = useCallback((id: number) => { apply((s) => activateTab(s, id)); }, [apply]);
   const closeReq = useCallback((id: number) => api.current.requestClose(id), []);
@@ -558,7 +609,7 @@ export default function TabsShell() {
   }, [anyExporting]);
 
   // Browser window close: the generic prompt is all a page may show.
-  const losesWork = anyUnsaved || anyExporting;
+  const losesWork = anyUnsaved || anyExporting || batchDocuments !== null;
   useEffect(() => {
     if (isTauri() || !losesWork) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -636,127 +687,15 @@ export default function TabsShell() {
     refocusTab.current = null;
     tab.focus();
   }, [stripHost, state.tabs, state.active, confirmClose]);
-  // useMemo so the strip element is rebuilt only when its content changes,
-  // not on every unrelated shell state change.
-  const tabStrip = useMemo(() => (
-    <div data-tab-strip className="flex h-9 touch:h-auto shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border bg-sidebar">
-      {/* A tablist (#404) so assistive tech announces the active document;
-          each chip's title button is the tab, and names unsaved work (#403).
-          ARIA lets a tablist own tabs only (#615), so each × is a mouse
-          target hidden from assistive tech and the Tab order; Delete on a
-          focused tab closes it, per the WAI-ARIA tabs pattern, as does File
-          → Close Tab. The + and the pick error sit outside. No
-          aria-controls: the editor isn't modelled as a panel. keys.ts gives
-          a tablist the arrow keys, so Left/Right move focus between tabs
-          here (Enter switches) instead of nudging. */}
-      <div role="tablist" aria-label={t("Open documents")} className="flex shrink-0 items-center gap-1.5"
-        onKeyDown={(e) => {
-          // Bare keys only: ⌘/Ctrl/Alt/Shift+arrow keep their own meanings.
-          if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-          const tabs = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')];
-          const i = tabs.indexOf(e.target as HTMLElement);
-          if (i < 0) return;
-          if (e.key === "Delete" || e.key === "Backspace") {
-            // Taken here, so the editor's Delete (remove layer) skips it.
-            e.preventDefault();
-            refocusTab.current = i;
-            closeReq(state.tabs[i].id);
-            return;
-          }
-          const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-          if (!step) return;
-          e.preventDefault();
-          tabs[(i + step + tabs.length) % tabs.length].focus();
-        }}>
-        {state.tabs.map((t, i) => (
-          // A tap on the chip's own box (its padding, or an inactive tab's
-          // control spot, which takes no taps on touch) switches to the tab.
-          <div
-            key={t.id}
-            role="presentation"
-            onClick={(e) => { if (e.target === e.currentTarget) activate(t.id); }}
-            className={cn(
-              "group flex h-6.5 touch:h-auto min-w-0 max-w-48 shrink-0 items-center gap-1 rounded-md px-2.5",
-              t.id === state.active
-                ? "bg-background text-foreground shadow-xs"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-            )}>
-            <button
-              role="tab"
-              aria-selected={t.id === state.active}
-              onClick={(e) => {
-                refocusTab.current = e.detail === 0 && t.id !== state.active ? i : null;
-                // Chromium focuses a clicked button; on the active tab nothing
-                // re-hosts, so that focus would keep the arrows from nudging.
-                if (e.detail > 0) e.currentTarget.blur();
-                activate(t.id);
-              }}
-              title={t.filePath ?? t.title}
-              aria-label={unsaved(t) ? translate("{{name}} (unsaved changes)", { name: t.title }) : undefined}
-              className="min-w-0 flex-1 truncate rounded-sm text-left text-xs touch:min-h-tap touch:min-w-tap outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              {t.title}
-            </button>
-            {/* Mouse only (see the tablist above). An unsaved tab opens
-                the close dialog first. The after: box widens the hit area
-                to 26 px without growing the drawn button (with a mouse; on
-                touch the button itself grows, below). */}
-            <button
-              aria-hidden="true"
-              tabIndex={-1}
-              onClick={() => closeReq(t.id)}
-              className={cn(
-                // fraction-of-foreground, not bg-muted: it has to read on
-                // both chip fills (active bg-background, hovered bg-muted)
-                "relative rounded p-0.5 outline-none hover:bg-foreground/10 after:absolute after:-inset-2 after:content-['']",
-                // A saved tab's × waits for hover, except on the active tab,
-                // where it rests dimmed (opacity-40, like the selected layer
-                // row's menu in LayerList): touch has no hover, and a fully
-                // hidden × was never discovered (#424). A hidden × also takes
-                // no taps, so touching an inactive tab's end switches to it
-                // instead of closing it. An unsaved tab always shows its •.
-                !unsaved(t) && ["group-hover:opacity-100", t.id === state.active
-                  ? "opacity-40"
-                  : "pointer-events-none opacity-0 group-hover:pointer-events-auto"],
-                // On touch only the active tab's control takes a tap, as a
-                // 44px box, so a tap anywhere on an inactive tab (an unsaved
-                // one's • included) switches to it: two taps close any other
-                // tab. Touch has no hover to swap the • for the ×, so the
-                // active unsaved tab shows both, side by side.
-                t.id === state.active
-                  ? "touch:flex touch:size-tap touch:items-center touch:justify-center touch:gap-0.5 touch:p-0 touch:after:hidden"
-                  : "touch:pointer-events-none",
-              )}>
-              {unsaved(t) ? (
-                <>
-                  <span className="block size-3 text-center leading-3 group-hover:hidden"
-                    aria-hidden="true">•</span>
-                  <X className={cn("hidden size-3 group-hover:block", t.id === state.active && "touch:block")} />
-                </>
-              ) : <X className="size-3" />}
-            </button>
-          </div>
-        ))}
-      </div>
-      <button
-        onClick={(e) => {
-          refocusTab.current = e.detail === 0 ? state.tabs.length : null;
-          newTab();
-        }}
-        aria-label={t("New tab")}
-        title={t("New tab ({{shortcut}})", { shortcut: shortcutLabel("⌘N") })}
-        className="shrink-0 rounded-md px-2 py-0.5 touch:size-tap text-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-        +
-      </button>
-    </div>
-  ), [state.tabs, state.active, activate, closeReq, newTab, t]);
 
   return (
-    <>
+    <MasterUpdatesProvider><KnownLabelsProvider>
       {state.tabs.map((t) => {
         const e = extrasFor(t.id);
         const isActive = t.id === state.active;
         return (
-            <div key={t.id} className={isActive ? "h-svh" : "hidden"}>
+            <div key={t.id} role="tabpanel" id={`document-panel-${t.id}`}
+              aria-labelledby={`document-tab-${t.id}`} className={isActive ? "h-svh" : "hidden"}>
               {/* Every editor gets identity-stable props throughout (extras
                   + the useCallbacks + the strip-host ref), so the memo on
                   DocumentEditor bails and a keystroke in one tab never
@@ -773,9 +712,12 @@ export default function TabsShell() {
                 saveSlot={e.saveSlot}
                 masterSaveSlot={e.masterSaveSlot}
                 fileHandleSlot={e.fileHandleSlot}
+                batchSlot={e.batchSlot}
+                onBatchExport={openBatch}
                 render={render}
                 onRenderChange={setRender}
                 onOpenProject={openProject}
+                onOpenPackage={openPackage}
                 onNewTab={newTab}
                 onCloseTab={e.onCloseTab}
                 onCheckForUpdates={checkForUpdates}
@@ -786,7 +728,11 @@ export default function TabsShell() {
       })}
       {/* The strip lands in the active editor's slot without being one of
           its props (see tabStripHost). */}
-      {stripHost && createPortal(tabStrip, stripHost)}
+      {stripHost && createPortal(
+        <DocumentTabs tabs={state.tabs} active={state.active} activate={activate} close={closeReq} add={newTab} refocus={refocusTab} />,
+        stripHost,
+      )}
+      {batchDocuments && <BatchExportDialog documents={batchDocuments} pair={render.twoFilePdfExport} onClose={closeBatch} />}
       {/* Hidden-input Open fallback (browser without FS-Access): bytes, no
           save identity. Desktop never lands here — it uses the native dialog.
           No `accept` on a touch screen, where a phone's picker can grey out a
@@ -796,6 +742,12 @@ export default function TabsShell() {
           const f = e.currentTarget.files?.[0];
           e.currentTarget.value = "";
           if (f) openRouted({ file: f });
+        }} />
+      <input ref={packageInput} type="file" accept={coarse ? undefined : ".zip"} className="hidden"
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0];
+          e.currentTarget.value = "";
+          if (file) openRouted({ file, portable: true });
         }} />
       {/* The dirty-close decision, per tab; Save resolves through the
           editor's own save flows (dialog cancel keeps the tab). Hidden, not
@@ -850,6 +802,6 @@ export default function TabsShell() {
       </Dialog>
       <DesktopUpdater beforeRestart={readyToExit} checkRequest={checkRequest} statusHost={updateStatusHost} barHost={stripHost}
         onInstalled={() => setUpdateInstalled(true)} />
-    </>
+    </KnownLabelsProvider></MasterUpdatesProvider>
   );
 }

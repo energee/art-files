@@ -3,7 +3,7 @@ import { ATOMIC_KEYS } from "../src/model/editLayers";
 // generate-lib.ts — DOM-free headless generate: argv, inspect, coerce, build.
 // Lives under scripts/ so it is not a desktop binary input (src/ is).
 import { readFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PDFDocument } from "pdf-lib";
 import jpeg from "jpeg-js";
@@ -13,7 +13,7 @@ import { defaultConfig, parseConfigFile } from "../src/defaults";
 import { parseDescription } from "../src/description";
 import { prepareRasterTints } from "../src/exportRasters";
 import { FONT_FAMILIES, fontFamily, isImportedFontId, type FontFamily, type FontFamilyId, type ImportedFontId } from "../src/fontCatalog";
-import { importedFamily } from "../src/fontImport";
+import { importedFamily } from "../src/fontkit";
 import { setBleed } from "../src/layout";
 import { svgAspect } from "../src/logo";
 import { convertConfigV1, guideLines } from "../src/model/convert";
@@ -30,9 +30,10 @@ import { createMissingGlyphCheck, describeCodepoints } from "../src/textheight";
 import type { Style } from "../src/types";
 
 export const USAGE =
-  "usage: npm run generate -- [master.master] [values.json|-] <outDir> " +
-  "[--variant id] [--asset layerId=path] [--set id=value] [--format pdf|psd|all] [--two-file] [--label file.label]\n" +
-  "       npm run generate -- [master.master] [values.json|-] --check [same flags; writes nothing]\n" +
+  "usage: npm run generate -- [master.master] [values.json|batch.csv|-] <outDir> " +
+  "[--variant id] [--asset layerId=path] [--set id=value] [--format pdf|psd|all] [--two-file] " +
+  "[--preset print|print-plates|psd|all] [--input-format json|csv] [--label file.label]\n" +
+  "       npm run generate -- [master.master] [values.json|batch.csv|-] --check [same flags; writes nothing]\n" +
   "       npm run generate -- [master.master] --inspect\n" +
   "       npm run generate -- --master <file> <texture|none> <mask.png|none> <outDir> [config.json] " +
   "[--collab-left=file] [--collab-center=file] [--two-file]";
@@ -42,6 +43,13 @@ export const USAGE =
 export type FormatSet = "pdf" | "psd" | "all";
 const wantsPdf = (f: FormatSet) => f !== "psd";
 const wantsPsd = (f: FormatSet) => f !== "pdf";
+
+const EXPORT_PRESETS: Record<string, { format: FormatSet; twoFile: boolean }> = {
+  print: { format: "pdf", twoFile: false },
+  "print-plates": { format: "pdf", twoFile: true },
+  psd: { format: "psd", twoFile: false },
+  all: { format: "all", twoFile: false },
+};
 
 export type GenerateArgs =
   | {
@@ -63,9 +71,9 @@ export type GenerateArgs =
   | {
       mode: "generate";
       masterPath?: string;
-      /** Where the fill comes from: a values JSON (path, "-" for stdin, or
+      /** Where the fill comes from: JSON/CSV values (path, "-" for stdin, or
        *  nothing for an empty fill) or one saved .label — never both. */
-      source: { kind: "values"; path?: string } | { kind: "label"; path: string };
+      source: { kind: "values"; path?: string; format?: "json" | "csv" } | { kind: "label"; path: string };
       /** Absent only under `check`, which writes nothing. */
       outDir?: string;
       /** Validate every job and report errors and warnings; build nothing. */
@@ -79,7 +87,7 @@ export type GenerateArgs =
 
 const KNOWN_FLAGS = new Set([
   "inspect", "check", "two-file", "master", "values", "label", "out", "variant", "asset", "set", "format",
-  "collab-left", "collab-center",
+  "collab-left", "collab-center", "preset", "input-format",
 ]);
 
 function parseFormat(raw: string): FormatSet {
@@ -136,7 +144,7 @@ export function parseGenerateArgs(argv: string[]): GenerateArgs {
 
   if (inspect) {
     if (check || twoFile || singles.values || singles.label || singles.out || rest.length
-      || singles.format || variants.length || Object.keys(assets).length || Object.keys(set).length
+      || singles.format || singles.preset || singles["input-format"] || variants.length || Object.keys(assets).length || Object.keys(set).length
       || singles["collab-left"] || singles["collab-center"])
       throw new Error(USAGE);
     return { mode: "inspect", ...(masterPath ? { masterPath } : {}) };
@@ -145,12 +153,22 @@ export function parseGenerateArgs(argv: string[]): GenerateArgs {
   // Fewer than three positionals besides the master can only be the new form
   // (`[values|-] <out>`): the legacy argv needs texture, mask and out (#105).
   const newForm = !!(check || singles.values || singles.label
-    || singles.out || singles.format || variants.length || Object.keys(assets).length || Object.keys(set).length
+    || singles.out || singles.format || singles.preset || singles["input-format"] || variants.length || Object.keys(assets).length || Object.keys(set).length
     || rest.length < 3);
   if (newForm) {
     if (singles["collab-left"] || singles["collab-center"])
       throw new Error("use --asset collabLeft=file --variant collab\n" + USAGE);
     if (singles.label && singles.values) throw new Error(`--label cannot be combined with --values\n${USAGE}`);
+    const preset = singles.preset ? EXPORT_PRESETS[singles.preset] : undefined;
+    if (singles.preset && !Object.hasOwn(EXPORT_PRESETS, singles.preset))
+      throw new Error(`unknown --preset "${singles.preset}"; choose print, print-plates, psd, or all\n${USAGE}`);
+    if (preset && (singles.format || twoFile))
+      throw new Error(`--preset cannot be combined with --format or --two-file; choose a preset or explicit flags\n${USAGE}`);
+    const inputFormat = singles["input-format"];
+    if (inputFormat !== undefined && inputFormat !== "json" && inputFormat !== "csv")
+      throw new Error(`--input-format must be json or csv\n${USAGE}`);
+    if (inputFormat && singles.label)
+      throw new Error(`--input-format applies to values, not --label\n${USAGE}`);
     let valuesPath = singles.values;
     let outDir = singles.out;
     const leftover = [...rest];
@@ -166,18 +184,21 @@ export function parseGenerateArgs(argv: string[]): GenerateArgs {
     if (valuesPath === undefined && leftover.length && !singles.label)
       valuesPath = leftover.shift()!;
     if (leftover.length) throw new Error(USAGE);
+    if (inputFormat && valuesPath === undefined)
+      throw new Error(`--input-format needs a values file or --values -\n${USAGE}`);
     return {
       mode: "generate",
       ...(masterPath ? { masterPath } : {}),
       source: singles.label
         ? { kind: "label", path: singles.label }
-        : { kind: "values", ...(valuesPath !== undefined ? { path: valuesPath } : {}) },
+        : { kind: "values", ...(valuesPath !== undefined ? { path: valuesPath } : {}),
+          ...(inputFormat ? { format: inputFormat } : {}) },
       ...(outDir ? { outDir } : {}),
       variants,
       assets,
       set,
-      format: singles.format ? parseFormat(singles.format) : "all",
-      twoFile,
+      format: preset?.format ?? (singles.format ? parseFormat(singles.format) : "all"),
+      twoFile: preset?.twoFile ?? twoFile,
       ...(check ? { check: true as const } : {}),
     };
   }
@@ -204,6 +225,8 @@ const JOB_KEYS = new Set(["values", "variants", "files", "overrides"]);
 
 export interface JobInput {
   values: Record<string, unknown>;
+  /** Physical CSV line where this record starts (including the header). */
+  sourceRow?: number;
   variants?: string[];
   files?: Record<string, string>;
   overrides?: LabelFile["overrides"];
@@ -241,9 +264,89 @@ function asJob(v: unknown): JobInput {
 export function parseJobs(json: unknown): JobInput[] {
   if (Array.isArray(json)) {
     if (!json.length) throw new Error("values JSON contains no jobs");
-    return json.map(asJob);
+    return json.map((job, index) => {
+      try { return asJob(job); }
+      catch (e) { throw new Error(`job ${index + 1}: ${e instanceof Error ? e.message : e}; use a values object or {values, variants, files, overrides}`); }
+    });
   }
   return [asJob(json)];
+}
+
+/** Strict comma-separated spreadsheet records. No trimming or value inference:
+ * leading zeros, blank cells, spaces and embedded newlines are all values. */
+export function parseCsvJobs(text: string): JobInput[] {
+  const records: { cells: string[]; row: number }[] = [];
+  const src = text.replace(/^\uFEFF/, "");
+  let cells: string[] = [];
+  let field = "";
+  let state: "start" | "plain" | "quoted" | "closed" = "start";
+  let line = 1;
+  let row = 1;
+  let touched = false;
+  const malformed = (message: string): never => {
+    throw new Error(`CSV row ${line}, column ${cells.length + 1}: ${message}; export comma-separated CSV with doubled quotes inside quoted cells`);
+  };
+  const finishField = () => { cells.push(field); field = ""; state = "start"; };
+  const finishRecord = () => {
+    finishField();
+    // Ignore physically empty lines, not rows containing explicit empty cells.
+    if (touched) records.push({ cells, row });
+    cells = [];
+    touched = false;
+  };
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    const newline = c === "\r" || c === "\n";
+    const eol = c === "\r" && src[i + 1] === "\n" ? "\r\n" : c;
+    if (state === "quoted") {
+      if (c === '"') {
+        if (src[i + 1] === '"') { field += '"'; i++; }
+        else state = "closed";
+      } else {
+        field += newline ? eol : c;
+        if (newline) { line++; if (eol === "\r\n") i++; }
+      }
+      continue;
+    }
+    if (newline) {
+      finishRecord();
+      line++;
+      row = line;
+      if (eol === "\r\n") i++;
+    } else if (c === ",") {
+      touched = true;
+      finishField();
+    } else if (c === '"') {
+      if (state !== "start") malformed("unexpected quote");
+      touched = true;
+      state = "quoted";
+    } else {
+      if (state === "closed") malformed("unexpected text after closing quote");
+      touched = true;
+      field += c;
+      state = "plain";
+    }
+  }
+  if (state === "quoted") malformed(`unterminated quoted cell starting in record at row ${row}`);
+  if (touched) finishRecord();
+  const header = records.shift();
+  if (!header) throw new Error("CSV has no header; add a first row of layer ids from --inspect");
+  const seen = new Set<string>();
+  for (const id of header.cells) {
+    if (!id || id.trim() !== id || seen.has(id)) {
+      let problem = `whitespace around "${id}"`;
+      if (!id) problem = "empty";
+      else if (seen.has(id)) problem = `duplicate "${id}"`;
+      throw new Error(`CSV header row ${header.row}: ${problem} header; use unique, exact layer ids from --inspect`);
+    }
+    seen.add(id);
+  }
+  if (!records.length) throw new Error("CSV contains no jobs; add data rows after the layer-id header");
+  return records.map(({ cells, row }) => {
+    if (cells.length !== header.cells.length)
+      throw new Error(`CSV row ${row}: expected ${header.cells.length} fields, got ${cells.length}; include every header column and quote cells containing commas or newlines`);
+    return { values: Object.fromEntries(header.cells.map((id, i) => [id, cells[i]])), sourceRow: row };
+  });
 }
 
 function linesFromText(src: string, base: Style): TextLine[] {
@@ -634,7 +737,7 @@ function parseValuesJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch (e) {
-    throw new Error(`invalid values JSON: ${e instanceof Error ? e.message : e}`);
+    throw new Error(`invalid values JSON: ${e instanceof Error ? e.message : e}; fix the JSON syntax, or use --input-format csv for spreadsheet input`);
   }
 }
 
@@ -740,6 +843,8 @@ async function runGenerateJob(io: GenerateIo, args: GenerateArgs): Promise<numbe
     if (!unpacked.label)
       throw new Error("this CLI opens v3 .label files; open and re-save in Captiva first");
     const lab = unpacked.label;
+    if (lab.approval)
+      warn("This label has an artwork approval. CLI output is not an approved reprint; use the saved proof PDFs for an exact reprint.");
     if (lab.masterId !== master.id)
       throw new Error(`label masterId "${lab.masterId}" does not match master "${master.id}"`);
     // An old label's image scale folds into w/h against its master.
@@ -751,16 +856,18 @@ async function runGenerateJob(io: GenerateIo, args: GenerateArgs): Promise<numbe
     // The label's own fonts first, then its master's (same id = same bytes).
     if (unpacked.assets.fonts) masterAssets.fonts = { ...masterAssets.fonts, ...unpacked.assets.fonts };
   } else {
-    let raw: unknown = {};
     const valuesPath = args.source.path;
+    const format = args.source.format ?? (valuesPath && extname(valuesPath).toLowerCase() === ".csv" ? "csv" : "json");
+    let text: string | undefined;
     if (valuesPath === "-") {
-      const text = io.readStdin?.();
-      if (text === undefined || text === "") throw new Error("values JSON on stdin is empty");
-      raw = parseValuesJson(text);
+      text = io.readStdin?.();
+      if (text === undefined || text === "") throw new Error(`values ${format.toUpperCase()} on stdin is empty; pipe input or name a values file`);
     } else if (valuesPath) {
-      raw = parseValuesJson(io.readFileText(resolve(io.cwd, valuesPath)));
+      text = io.readFileText(resolve(io.cwd, valuesPath));
     }
-    jobs = parseJobs(raw);
+    if (text === undefined) jobs = parseJobs({});
+    else if (format === "csv") jobs = parseCsvJobs(text);
+    else jobs = parseJobs(parseValuesJson(text));
   }
 
   // Pass 1: validate every job, read every input, and claim every output
@@ -775,12 +882,30 @@ async function runGenerateJob(io: GenerateIo, args: GenerateArgs): Promise<numbe
   };
   let families: Map<ImportedFontId, FontFamily> | undefined; // built on the first error that names one
   const familyLabel = (id: FontFamilyId) => fontFamily(id, families ??= importedFamilies(masterAssets.fonts)).label;
-  const fail = (e: unknown) => { errors.push(e instanceof Error ? e.message : String(e)); };
-  const dests = new Set<string>();
-  const prepared = jobs.map((job) => {
+  const dests = new Map<string, string>();
+  const prepared = jobs.map((job, index) => {
+    const context = `job ${index + 1}${job.sourceRow ? ` (CSV row ${job.sourceRow})` : ""}`;
+    const errorsForJob: string[] = [];
+    const fail = (e: unknown) => { errorsForJob.push(e instanceof Error ? e.message : String(e)); };
+    const report = () => {
+      for (const error of errorsForJob) {
+        let remedy = "Correct this layer's value/override using its --inspect type (barcodes need valid digits and checksum).";
+        if (/duplicate output/.test(error))
+          remedy = "Give each job a distinct name/title; check --set overlays.";
+        else if (/[Uu]nknown.*(?:layer|variant)/.test(error))
+          remedy = "Use --inspect for valid layer/variant ids; enable the layer's variant if needed.";
+        else if (/font|cannot print/.test(error))
+          remedy = "Choose a font containing these characters and save it in the master/label.";
+        else if (/image|ENOENT|file|PNG|JPEG/.test(error))
+          remedy = "Check asset paths relative to your working directory; use supported PNG/JPEG/SVG artwork.";
+        else if (/QR/.test(error))
+          remedy = "Shorten the QR value or choose a lower error correction level.";
+        errors.push(`${context}: ${error}\n  Remedy: ${remedy}`);
+      }
+    };
     const variants = mergeVariants(job.variants, args.variants);
     try { assertVariants(master, variants); }
-    catch (e) { fail(e); return null; }
+    catch (e) { fail(e); report(); return null; }
     const base = fillableById(master, variants);
     const fillable = fillableById(master, variants, job.overrides);
     const activeEntries = <T>(entries: Record<string, T> = {}): Record<string, T> =>
@@ -791,15 +916,15 @@ async function runGenerateJob(io: GenerateIo, args: GenerateArgs): Promise<numbe
       }));
     const overrides = activeEntries(job.overrides);
     const coerced = coerceValues(master, { ...activeEntries(job.values), ...args.set }, variants, fillable);
-    if (Object.keys(coerced.errors).length) errors.push(errorText(coerced.errors));
-    errors.push(...checkOverrides(base, overrides));
+    if (Object.keys(coerced.errors).length) fail(errorText(coerced.errors));
+    errorsForJob.push(...checkOverrides(base, overrides));
     const files = { ...job.files, ...args.assets };
     const extraImages: GenerateInput["extraImages"] = { ...labelExtras };
     for (const [id, path] of Object.entries(files)) {
       if (id === "background" || id === "mask") {
-        if (!roleLayerId(master, id)) { errors.push(`master "${master.id}" has no ${id} layer to take "${path}"`); continue; }
-      } else if (!fillable.has(id)) { errors.push(`Unknown layer "${id}".`); continue; }
-      else if (fillable.get(id)?.kind !== "image") { errors.push(`${id}: expected an image layer.`); continue; }
+        if (!roleLayerId(master, id)) { fail(`master "${master.id}" has no ${id} layer to take "${path}"`); continue; }
+      } else if (!fillable.has(id)) { fail(`Unknown layer "${id}".`); continue; }
+      else if (fillable.get(id)?.kind !== "image") { fail(`${id}: expected an image layer.`); continue; }
       try { extraImages[id] = readImage(io, path); } catch (e) { fail(e); }
     }
     const input = {
@@ -807,30 +932,32 @@ async function runGenerateJob(io: GenerateIo, args: GenerateArgs): Promise<numbe
       overrides, extraImages, format: args.format, twoFile: args.twoFile, assetRoot,
     };
     const resolved = resolveJob(input);
-    if (Object.keys(resolved.errors).length) errors.push(errorText(resolved.errors));
+    if (Object.keys(resolved.errors).length) fail(errorText(resolved.errors));
     // Without --check, buildLabel reports these warnings as it builds.
-    if (args.check) for (const w of resolved.warnings) warn(w);
+    if (args.check) for (const w of resolved.warnings) warn(`${context}: ${w}`);
     // Reject unencodable QR values, missing glyphs and unavailable fonts
     // before building, naming the layer rather than failing mid-batch.
     for (const l of resolved.layers) {
       if (l.kind === "qr") {
         // Use the print encoder and resolved options, including UTF-8 capacity.
         try { qrShapes(l.value, { style: l.qrStyle, ecLevel: l.ecLevel, rotation: l.rotation }); }
-        catch (e) { errors.push(`${l.id}: ${e instanceof Error ? e.message : e}`); }
+        catch (e) { fail(`${l.id}: ${e instanceof Error ? e.message : e}`); }
         continue;
       }
       if (l.kind !== "text") continue;
       const family = l.fontFamily ?? master.fontFamily ?? "poppins";
       let missing: number[];
       try { missing = missingGlyphs(l, family); }
-      catch (e) { errors.push(`${l.id}: ${e instanceof Error ? e.message : e}`); continue; }
-      if (missing.length) errors.push(`${l.id}: cannot print ${describeCodepoints(missing)} in ${familyLabel(family)}`);
+      catch (e) { fail(`${l.id}: ${e instanceof Error ? e.message : e}`); continue; }
+      if (missing.length) fail(`${l.id}: cannot print ${describeCodepoints(missing)} in ${familyLabel(family)}`);
     }
     const stem = exportBase(resolved.layers);
     for (const name of outputNames(stem, args.format, args.twoFile)) {
-      if (dests.has(name)) errors.push(`duplicate output file "${name}"`);
-      dests.add(name);
+      const owner = dests.get(name);
+      if (owner) fail(`duplicate output file "${name}" (already claimed by ${owner})`);
+      else dests.set(name, context);
     }
+    report();
     return input;
   });
   if (errors.length) throw new Error(errors.join("\n"));
@@ -843,9 +970,13 @@ async function runGenerateJob(io: GenerateIo, args: GenerateArgs): Promise<numbe
   // in job N leaves nothing of jobs 1..N-1 on disk. (ponytail: whole batch
   // buffered; stage to a temp dir instead if batches outgrow RAM.)
   const results: GenerateResult[] = [];
-  for (const p of prepared) {
+  for (const [index, p] of prepared.entries()) {
     if (!p) continue;
-    results.push(await buildLabel(p));
+    try { results.push(await buildLabel(p)); }
+    catch (e) {
+      const row = jobs[index].sourceRow;
+      throw new Error(`job ${index + 1}${row ? ` (CSV row ${row})` : ""}: ${e instanceof Error ? e.message : e}\n  Remedy: check this job's artwork encoding and export settings; no batch outputs were written.`);
+    }
   }
   // parseGenerateArgs guarantees an outDir whenever check is off.
   const outDir = resolve(io.cwd, args.outDir!);

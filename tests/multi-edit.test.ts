@@ -115,7 +115,7 @@ describe("sharedPatch", () => {
   it("keeps a cleared field's undefined, so the write can delete it everywhere", () => {
     const other = text({ id: "tagline", width: 80 });
     const entries = sharedPatch(text(), [peer(other)], { width: undefined });
-    expect(entries.map(([id, p]) => [id, "width" in p])).toEqual([["name", true], ["tagline", true]]);
+    expect(entries).toStrictEqual([["name", { width: undefined }], ["tagline", { width: undefined }]]);
   });
 });
 

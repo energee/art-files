@@ -81,6 +81,8 @@ it.each(["read", "decode"] as const)("keeps edits and their undo history made du
   };
   await act(async () => { root.render(createElement(DocumentEditor, props)); });
   await vi.waitFor(() => expect(stage === "read" ? reading : pending.decoding).toBe(true));
+  expect(container.textContent).toContain("Wait before saving or exporting");
+  expect(props.saveSlot.current).toBeNull();
   const originalTitle = onMeta.mock.lastCall![0].title;
   const row = container.querySelector('[data-layer-id="name"] [data-slot="sidebar-menu-button"]') as HTMLButtonElement;
   await act(async () => { row.click(); });
@@ -93,8 +95,10 @@ it.each(["read", "decode"] as const)("keeps edits and their undo history made du
   });
   expect(onMeta.mock.lastCall![0].title).toBe("My unsaved work");
   await act(async () => { release(); });
-  await vi.waitFor(() => expect(onOpenSettled).toHaveBeenCalledWith(1, true));
+  await vi.waitFor(() => expect(onOpenSettled).toHaveBeenCalledWith(1));
   await shown("Open cancelled because this label changed. Open the file again to retry.");
+  expect(container.textContent).not.toContain("Wait before saving or exporting");
+  expect(props.saveSlot.current).toBeTypeOf("function");
   expect(onMeta.mock.lastCall![0]).toMatchObject({ title: "My unsaved work", edited: true, dirty: true, filePath: null });
   await act(async () => {
     field.blur();

@@ -9,7 +9,7 @@
 // step. The layers come back in draw order, ready to measure and place.
 import type { ImageLayer, LabelFile, Layer, LayerValue, Master, TextLayer, TextLine } from "./layers";
 import { foldScale, uppercaseOf } from "./layers";
-import { deepMerge, type DeepPartial } from "./merge";
+import { deepMerge, stripNulls, type DeepPartial } from "./merge";
 import { validateLayerInput } from "./fields";
 import { expandFormat, fieldRefs } from "./format";
 import { parseRuns, printableText } from "../description";
@@ -120,23 +120,11 @@ export function mergeLayer(base: DeepPartial<Layer>, patch: DeepPartial<Layer>):
 /** A diff onto a layer: deepMerge, then honour `null` as "unset this key".
  *  A label override spells a cleared optional field (wrap width back to none,
  *  image height back to auto) as null, because deepMerge skips `undefined`
- *  and JSON cannot store it — see setLabelOverride. Variant diffs never carry
- *  null today, so this is a no-op for them. */
+ *  and JSON cannot store it. Variant overrides follow the same rule. */
 export function applyDiff(base: Layer, p: DeepPartial<Layer>): Layer {
   const merged = mergeLayer(base, p);
   stripNulls(merged, p);
   return merged as Layer;
-}
-
-/** Delete every key the diff set to null, recursing only where the diff does
- *  — an untouched subtree keeps whatever the master put there. */
-function stripNulls(out: Record<string, unknown>, diff: Record<string, unknown>): void {
-  for (const [k, v] of Object.entries(diff)) {
-    if (v === null) delete out[k];
-    else if (v && typeof v === "object" && !Array.isArray(v)
-      && out[k] && typeof out[k] === "object" && !Array.isArray(out[k]))
-      stripNulls(out[k] as Record<string, unknown>, v as Record<string, unknown>);
-  }
 }
 
 export interface ResolveOpts {
@@ -165,17 +153,37 @@ export function resolveLayers(
     if (!v) { warnings.push(`Unknown variant "${id}"; skipped.`); continue; }
     for (const [lid, p] of Object.entries(v.layers)) patch(lid, p, `Variant "${id}"`);
   }
-  for (const [id, p] of Object.entries(overrides ?? {})) patch(id, p, "Label");
-  for (const [id, v] of Object.entries(values)) {
-    const i = layers.findIndex((l) => l.id === id);
-    // Any layer the master HAS can be filled — the `fillable` flag that used
-    // to gate this is gone (docs/plans/label-first-editing.md). A value for an
-    // id this master lacks stays dormant, not an error: it belongs to another
-    // master the label was rebound from.
-    if (i < 0) continue;
-    const r = applyValue(layers[i], v);
-    if ("error" in r) errors[id] = r.error;
-    else layers[i] = r.layer;
+  for (const [id, p] of Object.entries(overrides ?? {})) {
+    // Complete label-local layers keep their own draw order after an explicit
+    // master promotion too. Partial overrides never move template layers.
+    if (p.kind) {
+      const i = layers.findIndex((l) => l.id === id);
+      if (i >= 0) layers.splice(i, 1);
+    }
+    patch(id, p, "Label");
+  }
+  const filled = Object.entries(values);
+  if (filled.length) {
+    // Variants and complete label overrides can append or reorder layers.
+    // Index their final positions once, rather than scan the document for
+    // every filled value on each edit, undo and tab switch.
+    const indices = new Map<string, number>();
+    for (let i = 0; i < layers.length; i++) {
+      // Partial overrides from older labels may change an id: keep the
+      // first matching layer, just as the previous findIndex did.
+      if (!indices.has(layers[i].id)) indices.set(layers[i].id, i);
+    }
+    for (const [id, v] of filled) {
+      const i = indices.get(id);
+      // Any layer the master HAS can be filled — the `fillable` flag that used
+      // to gate this is gone (docs/plans/label-first-editing.md). A value for an
+      // id this master lacks stays dormant, not an error: it belongs to another
+      // master the label was rebound from.
+      if (i === undefined) continue;
+      const r = applyValue(layers[i], v);
+      if ("error" in r) errors[id] = r.error;
+      else layers[i] = r.layer;
+    }
   }
   const texts: Record<string, string> = {};
   for (const l of layers) if (l.kind === "text") texts[l.id] = refText(l);

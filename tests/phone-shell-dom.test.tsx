@@ -198,6 +198,7 @@ it("rotating the phone keeps selection mode, the selection and Layers open", asy
 const rowIds = () => [...container.querySelectorAll<HTMLElement>("[data-layer-id]")].map((r) => r.dataset.layerId!);
 const pickedIds = () => rowIds().filter(pressed);
 const addLayer = async () => {
+  const before = rowIds();
   const trigger = container.querySelector('[aria-label="Add layer"]') as HTMLElement;
   await act(async () => {
     for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"])
@@ -206,7 +207,11 @@ const addLayer = async () => {
     await Promise.resolve();
   });
   await tap([...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent?.trim() === "Text")!);
-  await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+  await vi.waitFor(() => {
+    const added = rowIds().filter((id) => !before.includes(id));
+    expect(added).toHaveLength(1);
+    expect(pickedIds()).toEqual(added);
+  });
 };
 
 it("undoing the add of the only selected layer ends selection mode", async () => {
@@ -503,6 +508,7 @@ it("on a sideways phone, Layers is an overlay whose backdrop hides from screen r
 it("closes Layers on a phone after Add layer, with the new layer selected", async () => {
   await mount(390, 844);
   await openLayers();
+  const before = rowIds();
   const trigger = container.querySelector('[aria-label="Add layer"]') as HTMLElement;
   await act(async () => {
     for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"])
@@ -513,7 +519,10 @@ it("closes Layers on a phone after Add layer, with the new layer selected", asyn
   const text = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent?.trim() === "Text") as HTMLElement;
   await act(async () => { text.focus(); });
   await tap(text);
-  await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+  await vi.waitFor(() => expect(document.activeElement).toBe(slot("sidebar-trigger")));
+  const added = rowIds().filter((id) => !before.includes(id));
+  expect(added).toHaveLength(1);
+  expect(pickedIds()).toEqual(added);
   expect(sidebar().getAttribute("data-state")).toBe("collapsed");
   expect(sheet().getAttribute("data-side")).toBe("bottom");
   // The menu would hand focus back to Add layer, inside the closed panel.
@@ -542,8 +551,8 @@ it("header Undo on a phone commits a field's held typing, then undoes it, and Re
   await mount(390, 844);
   await openLayers();
   await tap(power());
-  // Past the 500ms window, so the rename is a step of its own.
-  await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
+  // Give the rename its own history step without waiting on the platform clock.
+  vi.spyOn(performance, "now").mockReturnValue(performance.now() + 501);
   await openLayers();
   await tap(rowButton());
   const name = nameBox();

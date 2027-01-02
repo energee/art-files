@@ -26,6 +26,13 @@ describe("convertLabelV2", () => {
     ...over,
   });
 
+  it("reports an unsupported on/off value without losing supported values", () => {
+    const { label, warnings } = convertLabelV2(v2({ values: { name: true, upc: "036000291452" } }), lolevV3());
+    expect(label.values.name).toBeUndefined();
+    expect(label.values.barcode).toBe("036000291452");
+    expect(warnings).toEqual([expect.stringMatching(/name.*on\/off.*dropped/i)]);
+  });
+
   it("re-keys values to layer ids and parses text into lines", () => {
     const { label, warnings } = convertLabelV2(v2(), lolevV3());
     expect(warnings).toEqual([]);

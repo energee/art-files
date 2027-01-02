@@ -15,7 +15,7 @@ vi.mock("../src/three/canScene", () => ({
     setZoom() {} setPan() {} resize() {} dispose() {} setMode() {} setCurve() {} setLight() {} setLabelOptions() {} applyTextures() {}
   },
 }));
-vi.mock("../src/three/labelTextures", () => ({ buildLabelTextures: () => ({}) }));
+vi.mock("../src/three/labelTextures", () => ({ buildLabelTextures: () => ({}), releaseLabelTextures: vi.fn() }));
 import { CanView } from "../src/components/CanView";
 
 const source: CanvasRenderSource = {

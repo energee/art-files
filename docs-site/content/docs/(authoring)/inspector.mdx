@@ -8,7 +8,7 @@ Pick a layer in the list or on the preview. On desktop, a small toolbar floats b
 - **Position** (four arrows) puts X and Y beside **Anchor to guide** (anchor), **Rotate 90°** (curved arrow) and **Bind to layer** (chain). Guide and binding details appear underneath. Click Position again to return to the content field.
 - The **sliders button** opens layer actions, settings for the selected layer type and any template field settings. Hover to see the layer name. With several layers selected, the button shows the count. Pick another layer to keep working in the same section.
 - The solid **Fill** circle opens colour, saved swatches and plate settings. The **Stroke** ring shows the outline colour and thickness. A slash means the stroke is off. Hover for the width in your current unit, or click to change the colour, width or plate. The **Metallic** button beside the swatches changes the fill plate directly.
-- Hover or focus a changed control to reveal its reset arrow. **Show** and **Lock** have none: click one back to the master's value to clear the change, including one a variant made.
+- Hover or focus a changed control to reveal its reset arrow. For **Show** and **Lock**, use **Property sources** to reset an individual change.
 
 On desktop, **Layer properties** pairs wrap width with line spacing, letter spacing with uppercase, and image width with height. On a touch screen the fields stack for easier tapping. On a phone the inspector opens as a sheet with the settings together.
 
@@ -17,6 +17,18 @@ Drag the grip to move the toolbar, or focus the grip and use the arrow keys. Cli
 Esc, a click on the empty pasteboard or **✕** in Layer actions clears the selection and closes the inspector. Esc inside a field or during a drag only cancels that change. Esc while editing on the label finishes the edit and keeps what you typed.
 
 Lengths show in the app's one unit: inches, millimetres, points or pixels, picked in the ruler corner or under View → **Units** (see [Preview](/docs/preview#rulers-and-guides)). It is display only; under the hood it's still PDF points. It converts X, Y, binding gap, width, height, wrap width, barcode module width, QR size and stroke width. Type size and letter spacing stay in points (the typographic unit) and character height in millimetres; hover a field's unit to see why. The first click in any number field selects its value, so typing replaces it.
+
+Positions and sizes are saved to the nearest 0.01 pt. Barcode module widths keep 0.0001 pt precision. Typing, dragging and resizing use the same rule: halfway values round away from zero (4.425 pt becomes 4.43 pt, −4.425 pt becomes −4.43 pt). When you type in another unit, the editor converts to points before rounding.
+
+## Where a property comes from
+
+Select one layer and open **Layer properties → Property sources**. Changed properties come first. Expand **Inherited properties** to see the others. Each row shows the values in order. The last source, marked **current**, supplies the value you see. For example, a variant can set the fill and this label can override it again.
+
+**Reset on label** removes one private change. Reset the fill to reveal the variant's fill without touching the text or position. Reset **Label content** to remove a fill-in value, not its formatting. The reset beside the layer name restores only its name.
+
+**Reset in master** removes a variant change from the shared template when you save the master. A higher-priority label override can still hide that change.
+
+The base master and the original definition of a label-only or variant-only layer have no earlier value to restore. Use **Undo** to reverse a reset.
 
 ## Several layers at once
 
@@ -32,21 +44,27 @@ A **≠** beside a control means the selected layers differ there; the field sho
 
 Show and lock on a selected row in the Layers list act on the whole selection too, as drag, reorder and Delete do.
 
+Under **Position → Align layers**, choose **Selection bounds** to align the selected artwork to its outer edges or centre. **Label edges** uses the trimmed label instead. With one layer, only **Label edges** is available. Choose left, centre, right, top, middle or bottom. The controls use the visible boxes, so layers with different anchors can share an edge. Locked layers can serve as references. Bound layers still follow their targets. Undo reverses the whole alignment.
+
+Use the arrow keys to move between alignment buttons, Home or End to reach the first or last, and Enter or Space to align.
+
 ## Layer actions
 
 Beside the layer's name are **Show** (the list's eye), **Lock** and **Remove**. They work with the Layers sidebar hidden (`⌘B`). With several layers selected, each acts on all of them. Page art (texture and mask) has no lock: it can't be dragged anyway.
 
-The name box renames the way a Layers row does: type, then press Enter or click away to rename (one undo step). Esc puts the old name back. An empty name is never saved; leaving the box empty restores the name.
+Renaming a layer changes **only this label**. The master and other labels keep their names. In the name box or a Layers row, type, then press Enter or click away to rename (one undo step). Esc puts the old name back. Leaving the box empty also restores the name.
 
 A layer that only a variant adds reads **Off** while that variant is off for this label, with a note naming the variant. Edits to it don't apply until it is on; turning it on switches the variant on too.
 
 The **lock** is canvas-only: drag, resize and nudge are off, but values typed here still apply.
 
+For a hidden layer, select **Show in preview and exports** in Layer properties. If a layer runs past the label edge, use **Position** to move it back inside.
+
 ## Content
 
 Sits right under the layer actions, captioned by what it is (Text, Code, Link, Texture…). Depends on the kind:
 
-- **Text and numbers.** In Label, Mask and Compare, the **T** button opens the [on-label editor](/docs/editing) instead of showing a second field. For text like **Style**, suggestions appear beside the text as you type. If the layer is out of view, the field opens here instead. Rendered and Can keep the field here. Code boxes stay here in every view. Number layers (ABV) take plain decimals (`6`, `6.5`, `-1`), not `1e1` or `6.`; blank counts as not filled yet. Code-as-text layers validate like a barcode.
+- **Text and numbers.** In every preview, the **T** button opens the [on-label editor](/docs/editing) instead of showing a second field. For text like **Style**, suggestions appear beside the text as you type. If the layer is out of view, the field opens here instead. Code boxes stay here in every view. Number layers (ABV) take plain decimals (`6`, `6.5`, `-1`), not `1e1` or `6.`; blank counts as not filled yet. Code-as-text layers validate like a barcode.
 - **Image.** Drop or pick a file. SVG logos take the slot's fill. Rasters print as you authored them.
 - **Barcode.** The code string, plus a choice list if the master offers tiers. A UPC-A can be typed as printed (`0 36000 29145 2` or with hyphens); it is stored as bare digits. A wrong check digit says which digit it should be.
 - **QR destination.** Choose **Fixed URL** for a link that stays the same, or **Generate from field** to combine a **Base URL** with a **Source field**. For example, `https://lolev.beer/beer/` and a Name of `Hazy IPA` give `https://lolev.beer/beer/hazy-ipa`. Click the generated web link to open it. An empty field may supply placeholder text, so check the preview before printing.
@@ -63,9 +81,15 @@ In a text, barcode or QR layer's box, **Tab** moves to the next layer down the L
 - Letter spacing (tracking)
 - **Uppercase.** Display only. Stored text keeps its typed case so `{name|slug}` still reads the original
 
+Select a single text layer to see how many lines will print. A long word can extend past the wrap width: it will still print. **Widen to fit text** expands the box without shrinking the letters. Check the label edge afterwards. If lines may overlap, use **Separate lines** or adjust spacing yourself. Neither change happens automatically.
+
+**Baseline spacing** sets the distance between lines in points. It changes the same setting as **Line spacing**, which expresses it as a multiple of type size. To line up two text layers with different sizes, give them the same **First baseline Y** (**First baseline X** for rotated text). A guide uses **Baseline offset** instead. For bound text, adjust the binding gap.
+
 ### Fonts
 
 **Import Font…** takes one to three `.ttf` or `.otf` files of one family. A label uses three weights, regular, semibold and bold; each file fills the nearest one, and a weight with no file uses the nearest file given, so one Bold file fills all three. Two families at once, a font collection (`.ttc`), a font whose licence forbids embedding and a bitmap-only font are refused with a message.
+
+The inspector warns when a requested weight is missing and identifies the face in use. Import the intended weights together before approving the artwork.
 
 In the desktop app, **System Fonts** lists the fonts installed on your computer (upright `.ttf` and `.otf` files; collections are left out). Picking one imports it, exactly like Import Font….
 
@@ -88,6 +112,8 @@ Image layers also have width, optional height, contain/cover fit, and **Tint ras
 Barcodes: UPC-A, EAN-13, or Code 128. Module width, bar height, show digits. You'll see a warning when the module is too skinny for curved metal.
 
 QR: square size, style (square, rounded, dots), and error correction (L, M, Q, H; default L for a new layer, Q on the Lolev master's QR). A new Barcode or QR layer is black on white ink with a white halo. The Lolev master's QR is keylined gold: keep a keylined dots QR at Q or H, since at L the black keyline makes its gold dots hard for scanners to read.
+
+For a QR code, **Solid background** extends the backing through the quiet zone, four modules on each side. Leave that space free of other ink. Older versions may ignore a QR backing, so use the approved PDF for reprints.
 
 ## Colour
 

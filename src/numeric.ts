@@ -12,13 +12,28 @@
  *  the two disagree about whether a value changed. */
 export const decimalsOf = (step: number) => (String(step).split(".")[1] ?? "").length;
 
-/** `value` on the grid `step` implies — the rounding a numeric field applies
- *  to every typed or scrubbed number, for callers that write a number without
- *  going through a field (a pointer drag, a resize). */
-export const roundToStep = (value: number, step: number) =>
-  Number(value.toFixed(decimalsOf(step)));
+/** Match the fields' decimal rounding (nearest, ties away from zero).
+ *  A calculation such as 1.005 * 100 can land just below the half. Allow
+ *  floating-point noise at the scaled magnitude, not a fixed point offset. */
+export function roundDecimal(value: number, digits: number): number {
+  const scale = 10 ** digits;
+  const scaled = Math.abs(value) * scale;
+  if (scaled >= Number.MAX_SAFE_INTEGER) return value;
+  const whole = Math.floor(scaled);
+  const fraction = scaled - whole;
+  // A resize can subtract most of a box before scaling by the remaining
+  // ratio. Allow a few lost bits, capped well below one displayed increment.
+  const tolerance = Math.min(1e-7, scaled * Number.EPSILON * 16);
+  const rounded = fraction >= 0.5 - tolerance ? whole + 1 : whole;
+  return (value < 0 && rounded !== 0 ? -rounded : rounded) / scale;
+}
+
+export const roundToStep = (value: number, step: number) => roundDecimal(value, decimalsOf(step));
 
 /** The model's precision for positions and sizes, in PDF points: the shipped
  *  masters author to hundredths (24.12, 15.83). The inspector types on it and
  *  a canvas drag lands on it, so both write the same numbers. */
 export const PT_STEP = 0.01;
+
+/** A barcode repeats one narrow module across the symbol. */
+export const MODULE_STEP_PT = 0.0001;

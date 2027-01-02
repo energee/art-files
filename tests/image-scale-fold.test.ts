@@ -107,6 +107,6 @@ describe("image scale folds into w/h on read", () => {
     // collabCenter hangs below the laurel, which now plans from its SVG
     // asset's ink box: 0.009pt taller than the old builtin:logo's viewBox box.
     for (const [id, box] of Object.entries(BEFORE))
-      box.forEach((v, i) => expect(now[id][i], `${id}[${i}]`).toBeCloseTo(v, id === "collabCenter" ? 1 : 9));
+      box.forEach((v, i) => expect(now[id][i], `${id}[${i}]`).toBeCloseTo(v, id === "collabCenter" && i === 1 ? 1 : 9));
   });
 });

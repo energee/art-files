@@ -98,7 +98,7 @@ async function openMenu(trigger: Element) {
 }
 const menuItem = (text: string) =>
   Array.from(document.querySelectorAll('[role="menuitem"]'))
-    .find((el) => el.textContent?.trim().split(/⌘|⇧|Ctrl\+/)[0] === text) as HTMLElement;
+    .find((el) => el.textContent?.trim().split(/⌘|⇧|Ctrl\+|Alt\+|⌫/)[0] === text) as HTMLElement;
 
 describe("LayerList", () => {
   it("updates the empty list when the language changes without reopening the document", async () => {
@@ -372,10 +372,13 @@ describe("LayerList", () => {
     const input = rowFor("wordmark").querySelector('input[aria-label="Rename Brand"]') as HTMLInputElement;
     expect(input).not.toBeNull();
     expect(input.matches("[data-draft]")).toBe(true); // commitFieldDraft can reach it (#684)
+    expect(input.closest("button")).toBeNull();
+    expect(document.activeElement).toBe(input);
     input.value = "Renamed";
     keydown(input, "Enter");
     expect(props.onRename).toHaveBeenCalledWith("wordmark", "Renamed");
     expect(rowFor("wordmark").querySelector("input")).toBeNull();
+    expect(document.activeElement).toBe(rowFor("wordmark").querySelector('[data-slot="sidebar-menu-button"]'));
 
     dblclick(rowFor("wordmark").querySelector("button span")!);
     const again = rowFor("wordmark").querySelector("input") as HTMLInputElement;
@@ -384,6 +387,20 @@ describe("LayerList", () => {
     expect(props.onRename).toHaveBeenCalledTimes(1);
     expect(rowFor("wordmark").querySelector("input")).toBeNull();
     expect(rowFor("wordmark").textContent).toContain("Brand");
+    expect(document.activeElement).toBe(rowFor("wordmark").querySelector('[data-slot="sidebar-menu-button"]'));
+  });
+
+  it.each([{ isComposing: true }, { keyCode: 229 }])("keeps IME-confirming Enter in the layer rename field (%j)", (init) => {
+    const props = render(baseProps());
+    dblclick(rowFor("wordmark").querySelector('[data-slot="sidebar-menu-button"]')!);
+    const input = rowFor("wordmark").querySelector("input")!;
+    input.value = "新しい名前";
+    keydown(input, "Enter", init);
+    expect(props.onRename).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(input);
+    expect(input.isConnected).toBe(true);
+    keydown(input, "Enter");
+    expect(props.onRename).toHaveBeenCalledExactlyOnceWith("wordmark", "新しい名前");
   });
 
   it("double-click renames even though pointerdown captured the pointer on the row button (#115)", () => {
@@ -553,6 +570,46 @@ describe("LayerList", () => {
     expect(props.onReorder).toHaveBeenCalledTimes(2);
   });
 
+  it.each([{ isComposing: true }, { keyCode: 229 }])("does not remove or reorder layers during IME composition (%j)", (init) => {
+    const props = render(baseProps({ selected: ["wordmark"] }));
+    const button = rowFor("wordmark").querySelector("button")!;
+    keydown(button, "Delete", init);
+    keydown(button, "Backspace", init);
+    keydown(button, "ArrowUp", { ...init, altKey: true });
+    expect(props.onRemove).not.toHaveBeenCalled();
+    expect(props.onReorder).not.toHaveBeenCalled();
+  });
+
+  it("returns context-menu focus to the layer name on Escape", async () => {
+    render(baseProps({ selected: ["wordmark"] }));
+    const name = rowFor("wordmark").querySelector<HTMLButtonElement>("button")!;
+    await act(async () => {
+      name.focus();
+      name.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+    expect(menuItem("Rename")).toBeDefined();
+    await act(async () => {
+      menuItem("Rename").focus();
+      menuItem("Rename").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(name));
+  });
+
+  it("focuses Add layer after the context menu removes the last row", async () => {
+    const row = lolevRows().rows[0];
+    const props = baseProps({ rows: [row], selected: [row.layer.id] });
+    props.onRemove = vi.fn(() => render({ ...props, rows: [], selected: [] }));
+    render(props);
+    const name = rowFor(row.layer.id).querySelector<HTMLButtonElement>("button")!;
+    await act(async () => {
+      name.focus();
+      name.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+    await act(async () => { menuItem("Remove").click(); });
+    expect(props.onRemove).toHaveBeenCalledExactlyOnceWith(row.layer.id);
+    expect(document.activeElement).toBe(byLabel("Add layer"));
+  });
+
   it("has no variant chips in the header", () => {
     render(baseProps());
     // The master Select names the version, and what it names is what the
@@ -620,7 +677,8 @@ describe("sidebar UX pass (docs/plans/sidebar-ux.md)", () => {
     expect(menuItems()).toEqual([
       expect.stringMatching(/^Rename(⌘|Ctrl\+)R$/), expect.stringMatching(/^Duplicate(⌘|Ctrl\+)D$/),
       expect.stringMatching(/^Hide(⇧⌘|Ctrl\+Shift\+)H$/), expect.stringMatching(/^Lock(⇧⌘|Ctrl\+Shift\+)L$/),
-      "Bring Forward⌥↑", "Send Backward⌥↓", "Reset to Master", "Remove⌫",
+      expect.stringMatching(/^Bring Forward(⌥|Alt\+)↑$/), expect.stringMatching(/^Send Backward(⌥|Alt\+)↓$/),
+      "Reset to Master", "Remove⌫",
     ]);
     await pick("Remove");
     expect(props.onRemove).toHaveBeenCalledWith("wordmark");
@@ -649,7 +707,6 @@ describe("sidebar UX pass (docs/plans/sidebar-ux.md)", () => {
   // Pins the outcome only: the real-browser failures (the closing menu's
   // focus return taking the box) don't happen in happy-dom; the CDP probe
   // in .agents/mockups/phone-touch-paths/ measures them.
-  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 50)); });
   /** Picks Rename as a pointer does: it reaches the item before it presses.
    *  A bare click() would make it the active item there and then, which
    *  focuses it a frame later. movementX: Base UI ignores a WebKit mousemove
@@ -658,9 +715,12 @@ describe("sidebar UX pass (docs/plans/sidebar-ux.md)", () => {
     const item = menuItem("Rename");
     for (const type of ["pointerover", "pointerenter", "pointermove", "mousemove"])
       act(() => { item.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse", movementX: 1 })); });
-    await settle();
+    await vi.waitFor(() => expect(document.activeElement).toBe(item));
     await pick("Rename");
-    await settle();
+    await vi.waitFor(() => {
+      expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Rename /);
+      expect(menuItem("Rename")).toBeUndefined();
+    });
   };
   it("Rename from the menu leaves a focused rename box once the menu has closed", async () => {
     render(baseProps({ selected: ["barcode"] }));
@@ -682,11 +742,12 @@ describe("sidebar UX pass (docs/plans/sidebar-ux.md)", () => {
     const name = rowFor("barcode").querySelector<HTMLElement>('[data-slot="sidebar-menu-button"]')!;
     act(() => name.focus());
     await rightClick("barcode");
-    await settle();
+    await vi.waitFor(() => expect(document.activeElement?.closest('[role="menu"]')).not.toBeNull());
     keydown(document.activeElement!, "Escape");
-    await settle();
-    expect(menuItem("Hide")).toBeUndefined();
-    expect(document.activeElement).toBe(name);
+    await vi.waitFor(() => {
+      expect(menuItem("Hide")).toBeUndefined();
+      expect(document.activeElement).toBe(name);
+    });
   });
 
   it("the row menu hides, locks, reorders and resets", async () => {
@@ -776,40 +837,31 @@ it("measures repeated pointer moves over the same drop position", () => {
   } finally { vi.restoreAllMocks(); }
 });
 
-// A drag or scrub re-resolves every layer per move: the list must sit out
-// whatever its rows do not draw, and take everything they do.
-describe("what re-renders the list (#716)", () => {
-  const { compare } = LayerList as unknown as { compare: (a: LayerListProps, b: LayerListProps) => boolean };
-  const props = baseProps();
-  const target = props.rows.find((row) => row.layer.kind === "text" && !row.layer.locked);
-  const editing = (change: (row: LayerRow) => LayerRow) =>
-    ({ ...props, rows: props.rows.map((row) => (row === target ? change(row) : { ...row, layer: { ...row.layer } })) });
-  const layer = (over: object) => (row: LayerRow) => ({ ...row, layer: { ...row.layer, ...over } as Layer });
-
-  it.each([
-    ["position", { x: 12, y: 34 }], ["guide", { guideX: "left", anchor: "left" }], ["size", { size: 99, w: 99 }],
-    ["style", { style: { fill: "#123456", layer: "white" } }], ["content", { lines: [], value: "1" }],
-  ])("skips a change to the layer's %s", (_name, over) => {
-    expect(compare(props, editing(layer(over)))).toBe(true);
+describe("row updates after layers are re-resolved (#716)", () => {
+  it("shows a renamed layer after geometry scrubs and keeps its controls attached to the same id", () => {
+    const props = render(baseProps());
+    const update = (patch: Partial<Layer>) => render({ ...props, rows: props.rows.map(({ layer, ...row }) => ({
+      ...row, layer: layer.id === "wordmark" ? { ...layer, ...patch } as Layer : { ...layer },
+    })) });
+    update({ x: 12, y: 34 });
+    expect(rowFor("wordmark").textContent).toContain("Brand");
+    update({ x: 12, y: 34, name: "House mark" });
+    expect(rowFor("wordmark").textContent).toContain("House mark");
+    expect(byLabel("Brand: enabled")).toBeNull();
+    click(byLabel("House mark: enabled"));
+    expect(props.onToggle).toHaveBeenCalledWith("wordmark", "enabled", false);
   });
 
-  const chip: VariantChip = { id: "collab", name: "Collab", enabled: true };
-  it.each<[string, (row: LayerRow) => LayerRow]>([
-    ["name", layer({ name: "Renamed" })], ["power", layer({ enabled: false })], ["lock", layer({ locked: true })],
-    ["kind", layer({ kind: "qr" })], ["role", layer({ kind: "image", role: "mask" })],
-    ["variant chip", (row) => ({ ...row, variant: chip })],
-    ["variant override", (row) => ({ ...row, variantOverridden: chip })],
-    ["label override", (row) => ({ ...row, overridden: true })],
-    ["label ownership", (row) => ({ ...row, labelOnly: true })],
-  ])("redraws for the row's %s", (_name, change) => {
-    expect(compare(props, editing(change))).toBe(false);
-  });
-
-  it("redraws when a chip's own state or the order changes", () => {
-    const on = { ...props, rows: props.rows.map((row) => ({ ...row, variant: chip })) };
-    const off = { ...props, rows: on.rows.map((row) => ({ ...row, variant: { ...chip, enabled: false } })) };
-    expect(compare(on, off)).toBe(false);
-    expect(compare(props, { ...props, rows: props.rows.slice().reverse() })).toBe(false);
+  it("reflects variant state and order changes even when the layers themselves are unchanged", () => {
+    const props = render(baseProps());
+    const chip = () => rowFor("collabLead").querySelector('[title^="Added by"]')!.getAttribute("title");
+    expect(chip()).toBe("Added by the Collab variant (off)");
+    render({ ...props, rows: props.rows.map(row => row.variant
+      ? { ...row, variant: { ...row.variant, enabled: true } } : row) });
+    expect(chip()).toBe("Added by the Collab variant");
+    const order = rowIds();
+    render({ ...props, rows: [...props.rows].reverse() });
+    expect(rowIds()).toEqual(order.reverse());
   });
 });
 

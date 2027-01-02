@@ -72,8 +72,11 @@ it("applies a typed cmyk(c,m,y,k) once it is complete", () => {
     expect(change).not.toHaveBeenCalled();
     typeHex(input, "cmyk(15, 25, 70, 5)");
     expect(change).toHaveBeenLastCalledWith("cmyk(15,25,70,5)");
+    change.mockClear();
     typeHex(input, "cmyk(15,25,70,500)");
     expect(input.getAttribute("aria-invalid")).toBe("true");
+    act(() => { input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+    expect(change).not.toHaveBeenCalled();
   } finally { done(); }
 });
 // Delete on the last saved swatch moved focus to the Save button while it was

@@ -75,11 +75,10 @@ const fallback = () => [...container.querySelectorAll('input[type="file"]')]
 const choose = (file: File | null) => act(async () => {
   Object.defineProperty(fallback(), "files", { value: file ? [file] : [], configurable: true });
   fallback().dispatchEvent(new Event(file ? "change" : "cancel", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 50));
 });
 const masterName = () => container.querySelector("#master-picker")!.textContent;
 const lolev = () => new File([readFileSync(join(import.meta.dirname, "../masters/lolev.master"))], "lolev.master");
-const photo = () => new File([readFileSync(join(import.meta.dirname, "../docs/audits/2026-10-26-evidence/fixtures/dark.png"))], "photo.png", { type: "image/png" });
+const photo = (name = "photo.png") => new File([readFileSync(join(import.meta.dirname, "../docs/audits/2026-10-26-evidence/fixtures/dark.png"))], name, { type: "application/zip" });
 
 it("with a mouse the Open Master fallback asks for a .master", async () => {
   await mount(1280, 800);
@@ -100,12 +99,25 @@ it("on a touch screen a .master picked from every file opens", async () => {
 });
 
 // Review Focus 1
-it("a wrong file picked on a touch screen is refused with a message, and the master stays", async () => {
+it.each(["photo.png", "renamed.master"])("an image picked as %s gives artwork advice and leaves the master unchanged", async (name) => {
+  coarse();
+  await mount(390, 844);
+  await choose(lolev());
+  await vi.waitFor(() => expect(masterName()).toContain("Lolev"));
+  const before = masterName();
+  await choose(photo(name));
+  await vi.waitFor(() => expect(toastTitles()).toContainEqual(expect.stringContaining(`Could not open ${name}:`)));
+  expect(toastTitles().join(" ")).toMatch(/image.*Browse.*image layer/);
+  expect(toastTitles().join(" ")).not.toMatch(/damaged|missing master.json/);
+  expect(masterName()).toBe(before);
+});
+
+it("a label chosen for Open Master gives the correct command and leaves the master unchanged", async () => {
   coarse();
   await mount(390, 844);
   const before = masterName();
-  await choose(photo());
-  await vi.waitFor(() => expect(toastTitles()).toContain("Could not open master: Not a .master file: missing master.json"));
+  await choose(peregrine());
+  await vi.waitFor(() => expect(toastTitles()).toContainEqual(expect.stringMatching(/label document.*Open Label/)));
   expect(masterName()).toBe(before);
 });
 
@@ -180,7 +192,6 @@ const labelInput = () => container.querySelector('input[type="file"].hidden') as
 const chooseLabel = (file: File | null) => act(async () => {
   Object.defineProperty(labelInput(), "files", { value: file ? [file] : [], configurable: true });
   labelInput().dispatchEvent(new Event(file ? "change" : "cancel", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 50));
 });
 const tabNames = () => [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
 const peregrine = () => new File([packLabel({
@@ -198,9 +209,26 @@ it("a .master picked for Open Label on a touch screen is refused naming the file
   await mountShell();
   const before = tabNames();
   await chooseLabel(lolev());
-  await vi.waitFor(() => expect(toastTitles()).toContain(
-    "Could not open lolev.master: Not a .label file: missing label.json/config.json"), { timeout: 5000 });
+  await vi.waitFor(() => expect(toastTitles()).toContainEqual(
+    expect.stringMatching(/Could not open lolev.master:.*master document.*Open Master/)), { timeout: 5000 });
   expect(tabNames()).toEqual(before);
+}, 15_000);
+
+it("an image renamed .label gives artwork advice and preserves the open label", async () => {
+  await mountShell();
+  await chooseLabel(peregrine());
+  await vi.waitFor(() => expect(tabNames()).toContain("peregrine"), { timeout: 5000 });
+  await chooseLabel(new File([peregrine()], "second.label"));
+  await vi.waitFor(() => expect(tabNames()).toContain("second"), { timeout: 5000 });
+  const original = document.querySelector<HTMLButtonElement>('[role="tab"]')!;
+  await act(async () => original.click());
+  const before = tabNames();
+  await chooseLabel(photo("renamed.label"));
+  await vi.waitFor(() => expect(toastTitles()).toContainEqual(
+    expect.stringMatching(/Could not open renamed.label:.*image.*Browse.*image layer/)), { timeout: 5000 });
+  expect(toastTitles().join(" ")).not.toMatch(/damaged|missing label.json/);
+  await vi.waitFor(() => expect(tabNames()).toEqual(before));
+  expect(original.getAttribute("aria-selected")).toBe("true");
 }, 15_000);
 
 // Review Focus 2

@@ -11,11 +11,11 @@ import type { EditSurface } from "@/surface";
 import { pageDrag, surfaceControl } from "./surfacePress";
 import type { ResizeHandle } from "@/model/edit";
 import { modsOf, type SelectMods } from "@/selection";
-import type { SnapLines } from "./previewOverlay";
+import type { GestureSnap, SnapLines } from "./previewOverlay";
 import { extraFinger, foldTap, isTap, stillPress, type Point, type Tap } from "./touchPress";
 
 export function useSheetPress({
-  pageElement, boxesById, editing, sessionRef, toolbarRef, endEditing, hitOf, startEditing, selected, onPick, onDrag, onResize, onDragCancel, surface,
+  pageElement, boxesById, editing, sessionRef, toolbarRef, endEditing, hitOf, startEditing, selected, onPick, onDrag, onResize, onDragCancel, surface, snapEnabled = true,
 }: {
   /** The sheet: its box turns client pixels into label points. */
   pageElement: RefObject<HTMLDivElement | null>;
@@ -32,8 +32,9 @@ export function useSheetPress({
   startEditing: (e: React.MouseEvent<HTMLDivElement>, id: string) => void;
   selected: readonly string[];
   onPick: (id: string | null, mods: SelectMods) => void;
-  onDrag: (id: string, dx: number, dy: number, first: boolean) => SnapLines;
-  onResize: (id: string, handle: ResizeHandle, dx: number, dy: number, uniform: boolean, first: boolean) => SnapLines;
+  onDrag: (id: string, dx: number, dy: number, first: boolean, snapping?: GestureSnap) => SnapLines;
+  onResize: (id: string, handle: ResizeHandle, dx: number, dy: number, uniform: boolean, first: boolean, snapping?: GestureSnap) => SnapLines;
+  snapEnabled?: boolean;
   onDragCancel: () => void;
 }) {
   // Which lines (if any) the in-flight drag has snapped to, purely to drive
@@ -51,7 +52,7 @@ export function useSheetPress({
   // (first=true); App folds every move into ONE undo step.
   const drag = useRef<{
     id: string; startClientX: number; startClientY: number;
-    delta: (x: number, y: number) => Point; pointerId: number; started: boolean;
+    delta: (x: number, y: number) => Point; tolerance: Point; pointerId: number; started: boolean; axis: "x" | "y" | null;
   } | null>(null);
 
   // Drag-to-resize from any selection tick. Its own pointer session
@@ -63,7 +64,7 @@ export function useSheetPress({
   // that a second finger may pinch (resizeFinger). `last` is its latest point.
   const resize = useRef<{
     id: string; handle: ResizeHandle; pointerId: number; startClientX: number; startClientY: number;
-    delta: (x: number, y: number) => Point; started: boolean; last: Point;
+    delta: (x: number, y: number) => Point; tolerance: Point; started: boolean; last: Point;
   } | null>(null);
 
   // A finished drag still fires a click; swallow it so moving a
@@ -97,6 +98,12 @@ export function useSheetPress({
   const ignored = (target: EventTarget | null) =>
     surfaceControl(target, pageElement.current, sessionRef.current, toolbarRef.current);
 
+  function snapTolerance(delta: (x: number, y: number) => Point, x: number, y: number): Point {
+    const across = delta(x + 6, y);
+    const down = delta(x, y + 6);
+    return { x: Math.hypot(across.x, down.x), y: Math.hypot(across.y, down.y) };
+  }
+
   function onHandleDown(e: React.PointerEvent<HTMLSpanElement>, id: string, handle: ResizeHandle) {
     if (extraFinger(e) || e.button !== 0 || surface && (space.current || cameraGesture.current) || ignored(e.target)) return;
     // Chrome aims a finger NEAR a tick at the tick, but the event keeps the
@@ -111,7 +118,7 @@ export function useSheetPress({
     lastTap.current = null;
     resize.current = {
       id, handle, pointerId: e.pointerId, startClientX: e.clientX, startClientY: e.clientY, delta, started: false,
-      last: { x: e.clientX, y: e.clientY },
+      last: { x: e.clientX, y: e.clientY }, tolerance: snapTolerance(delta, e.clientX, e.clientY),
     };
     if (surface && e.pointerType === "touch") withheldTouches.current.add(e.pointerId);
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -124,7 +131,7 @@ export function useSheetPress({
     const first = !d.started;
     d.started = true;
     const delta = d.delta(e.clientX, e.clientY);
-    setSnap(onResize(d.id, d.handle, delta.x, delta.y, e.shiftKey, first));
+    setSnap(onResize(d.id, d.handle, delta.x, delta.y, e.shiftKey, first, { snap: snapEnabled && !e.altKey, tolerance: d.tolerance }));
     setReadout({ id: d.id, moved: null }); // a resize reads its own W x H
   }
   /** The resize's own pointer lifting ends it; its cancel reverts it like
@@ -230,7 +237,7 @@ export function useSheetPress({
     if (!delta) return;
     drag.current = {
       id, startClientX: e.clientX, startClientY: e.clientY,
-      delta, pointerId: e.pointerId, started: false,
+      delta, pointerId: e.pointerId, started: false, axis: null, tolerance: snapTolerance(delta, e.clientX, e.clientY),
     };
     if (surface && e.pointerType === "touch") withheldTouches.current.add(e.pointerId);
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -244,10 +251,15 @@ export function useSheetPress({
     if (!d.started && stillPress(e.pointerType, { x: d.startClientX, y: d.startClientY }, at)) return; // no undo step
     const first = !d.started;
     d.started = true;
-    const { x: dx, y: dy } = d.delta(e.clientX, e.clientY);
+    let { x: dx, y: dy } = d.delta(e.clientX, e.clientY);
+    // Pick the axis once while Shift is held; releasing restores free motion.
+    if (e.shiftKey) {
+      d.axis ??= Math.abs(dx) >= Math.abs(dy) ? "x" : "y";
+      if (d.axis === "x") dy = 0; else dx = 0;
+    } else d.axis = null;
     // The drag swallows its click. Select on movement, keeping a grabbed group intact.
     if (first && !selected.includes(d.id)) onPick(d.id, {});
-    const snapped = onDrag(d.id, dx, dy, first);
+    const snapped = onDrag(d.id, dx, dy, first, { snap: snapEnabled && !e.altKey, tolerance: d.tolerance });
     setSnap(snapped);
     setReadout({ id: d.id, moved: { dx: snapped.dx, dy: snapped.dy } });
   }

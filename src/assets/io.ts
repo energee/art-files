@@ -21,6 +21,8 @@ import { t } from "@/i18n";
  *  the intrinsic w/h the planner cover-fits the page art by. */
 type Loaded = {
   bytes: Uint8Array; previewBytes: Uint8Array; name: string; previewUrl: string; aspect: number;
+  /** Original print pixels, never the downscaled preview. */
+  pixels?: { w: number; h: number };
 };
 
 /** A texture or mask slot's value. bytes: what the PDF embeds (PNG or JPEG).
@@ -33,7 +35,13 @@ export type LoadedRaster = Loaded & { kind: "png" | "jpg"; srcBytes: Uint8Array 
  *  previewUrl is the raw file, so an SVG thumbnails as itself; `aspect` is
  *  the intrinsic w/h the planner sizes the box by before/without a decoded
  *  bitmap. Keyed by the id minted at drop (App.tsx mintCustomAssetId). */
-export type CustomFile = { image: CollabImage; name: string; previewUrl: string; aspect: number };
+export type CustomFile = {
+  image: CollabImage; name: string; previewUrl: string; aspect: number;
+  /** Original picker name when a print mask had to be converted to PNG. */
+  sourceName?: string;
+  /** Raster source dimensions; vector artwork has no sampling resolution. */
+  pixels?: { w: number; h: number };
+};
 
 /** Encode a canvas's pixels as PNG bytes — the shared tail of every
  *  decode/recolor/re-encode pipeline in this file. */
@@ -49,8 +57,13 @@ function bitmapToCanvas(bmp: ImageBitmap): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = bmp.width;
   canvas.height = bmp.height;
-  canvas.getContext("2d")!.drawImage(bmp, 0, 0);
-  return canvas;
+  try {
+    canvas.getContext("2d")!.drawImage(bmp, 0, 0);
+    return canvas;
+  } catch (error) {
+    canvas.width = 0;
+    throw error;
+  }
 }
 
 /** Decode an image into a fresh 2D canvas at its natural size — the front
@@ -73,16 +86,30 @@ const blobOf = (bytes: Uint8Array) => new Blob([bytesPart(bytes)]);
  *  (canvas/draw.ts tinted), so a fill drag never re-encodes (#414). */
 export async function tintedPng(bytes: Uint8Array, fill: Fill): Promise<Uint8Array> {
   const canvas = await decodeToCanvas(blobOf(bytes));
-  const ctx = canvas.getContext("2d")!;
-  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  tintRgba(img.data, fill);
-  ctx.putImageData(img, 0, 0);
-  return canvasToPng(canvas);
+  try {
+    const ctx = canvas.getContext("2d")!;
+    // Keep the exact get/put pixel conversion, including translucent edges,
+    // without a second full-resolution RGBA allocation beside the canvas.
+    const rows = Math.max(1, Math.floor(1024 * 1024 / canvas.width));
+    for (let y = 0; y < canvas.height; y += rows) {
+      const img = ctx.getImageData(0, y, canvas.width, Math.min(rows, canvas.height - y));
+      tintRgba(img.data, fill);
+      ctx.putImageData(img, 0, y);
+    }
+    return await canvasToPng(canvas);
+  } finally {
+    canvas.width = 0;
+  }
 }
 
+/** Consume a temporary readback canvas; the returned pixels own their buffer. */
 function canvasPixels(canvas: HTMLCanvasElement): Rgba {
-  const img = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
-  return { data: new Uint8Array(img.data.buffer), width: img.width, height: img.height };
+  try {
+    const img = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+    return { data: new Uint8Array(img.data.buffer), width: img.width, height: img.height };
+  } finally {
+    canvas.width = 0;
+  }
 }
 
 /** A decoded image as RGBA at NATURAL size — buildPsd resamples every raster
@@ -134,20 +161,28 @@ export async function readPacked<T extends object>(
   return previewOnce(await read(f), f);
 }
 
+/** No byte progress is available from Blob reads or browser decoders. */
+export type AssetReadPhase = "reading" | "decoding" | "preparing";
+type ReportPhase = (phase: AssetReadPhase) => void;
+
 /** Read a dropped image asset. SVG is kept as source text (so it can be
  *  recolored per its layer's style), anything else as raster bytes, plus
  *  the intrinsic aspect (w/h): an SVG's ink box, a raster's bitmap size.
  *  No thumbnail URL: the commit mints it from `f` (previewOnce). */
-export async function readCustomImage(f: File): Promise<Decoded<CustomFile>> {
+export async function readCustomImage(f: File, report?: ReportPhase): Promise<Decoded<CustomFile>> {
+  report?.("reading");
   if (mimeFor(f.name) === "image/svg+xml") {
     const svg = await f.text();
+    report?.("decoding");
     return { image: { kind: "svg", svg }, name: f.name, aspect: svgAspect(svg) };
   }
   const bytes = new Uint8Array(await f.arrayBuffer());
+  report?.("decoding");
   const bmp = await createImageBitmap(blobOf(bytes));
-  const aspect = bmp.width / bmp.height;
+  const pixels = { w: bmp.width, h: bmp.height };
+  const aspect = pixels.w / pixels.h;
   bmp.close();
-  return { image: { kind: rasterKind(f.name), bytes }, name: f.name, aspect };
+  return { image: { kind: rasterKind(f.name), bytes }, name: f.name, aspect, pixels };
 }
 
 /** Keep the SVG viewport (including transparent margins), not the cropped
@@ -172,27 +207,42 @@ async function svgMaskCanvas(f: File): Promise<HTMLCanvasElement> {
 
 /** A single alpha source for the editor, saved files and headless print.
  *  PNGs keep their original bytes; WebP and SVG are converted once. */
-export async function readPrintMask(f: File): Promise<Decoded<CustomFile>> {
-  if (/\.png$/i.test(f.name)) return readCustomImage(f);
+export async function readPrintMask(f: File, report?: ReportPhase): Promise<Decoded<CustomFile>> {
+  if (/\.png$/i.test(f.name)) return readCustomImage(f, report);
+  report?.("decoding");
   const canvas = mimeFor(f.name) === "image/svg+xml" ? await svgMaskCanvas(f) : await decodeToCanvas(f);
-  return {
-    image: { kind: "png", bytes: await canvasToPng(canvas) },
-    name: `${f.name.replace(/\.[^.]+$/, "")}.png`,
-    aspect: canvas.width / canvas.height,
-  };
+  try {
+    report?.("preparing");
+    return {
+      image: { kind: "png", bytes: await canvasToPng(canvas) },
+      name: `${f.name.replace(/\.[^.]+$/, "")}.png`,
+      sourceName: f.name,
+      aspect: canvas.width / canvas.height,
+      pixels: { w: canvas.width, h: canvas.height },
+    };
+  } finally {
+    canvas.width = 0;
+  }
 }
 
 /** Longest preview-texture edge in px. Sized to the 3D label texture
  *  (~2340px) so the mask plate is never upscaled into it. */
 const PREVIEW_PX = 2400;
 
-async function previewPng(src: ImageBitmap | HTMLCanvasElement): Promise<Uint8Array> {
+async function previewPng(src: ImageBitmap | HTMLCanvasElement, afterPaint?: () => void): Promise<Uint8Array> {
   const scale = Math.min(1, PREVIEW_PX / Math.max(src.width, src.height));
   const c = document.createElement("canvas");
   c.width = Math.round(src.width * scale);
   c.height = Math.round(src.height * scale);
-  c.getContext("2d")!.drawImage(src, 0, 0, c.width, c.height);
-  return canvasToPng(c);
+  try {
+    c.getContext("2d")!.drawImage(src, 0, 0, c.width, c.height);
+    // drawImage has consumed the source. A passthrough raster needs no
+    // full-size decode while the smaller preview is being PNG-encoded.
+    afterPaint?.();
+    return await canvasToPng(c);
+  } finally {
+    c.width = 0;
+  }
 }
 
 /** Decode a texture or mask file into its slot value; state-free, like
@@ -201,24 +251,36 @@ async function previewPng(src: ImageBitmap | HTMLCanvasElement): Promise<Uint8Ar
  *  decodes (WebP) gets a PNG copy, because pdf-lib embeds PNG and JPEG only.
  *  Save keeps the original either way. No thumbnail URL, as for
  *  readCustomImage: the commit mints it (previewOnce). */
-export async function readRaster(f: File): Promise<Decoded<LoadedRaster>> {
+export async function readRaster(f: File, report?: ReportPhase): Promise<Decoded<LoadedRaster>> {
   const passthrough = EMBEDDABLE_RASTER.test(f.name);
-  const [srcBytes, decoded] = await Promise.all([
-    f.arrayBuffer().then((b) => new Uint8Array(b)),
-    passthrough ? createImageBitmap(f) : decodeToCanvas(f),
-  ]);
+  // Finish the fallible file read before allocating native image resources.
+  report?.("reading");
+  const srcBytes = new Uint8Array(await f.arrayBuffer());
+  report?.("decoding");
+  const decoded = await (passthrough ? createImageBitmap(f) : decodeToCanvas(f));
   // Read before the close below: a closed ImageBitmap reports 0×0.
-  const aspect = decoded.width / decoded.height;
+  const pixels = { w: decoded.width, h: decoded.height };
+  const aspect = pixels.w / pixels.h;
+  let bitmap = decoded instanceof ImageBitmap ? decoded : null;
+  const closeBitmap = () => { bitmap?.close(); bitmap = null; };
   let bytes: Uint8Array, previewBytes: Uint8Array;
   try {
-    [bytes, previewBytes] = await Promise.all([
-      passthrough ? srcBytes : canvasToPng(decoded as HTMLCanvasElement), previewPng(decoded),
-    ]);
+    report?.("preparing");
+    if (!passthrough && Math.max(decoded.width, decoded.height) <= PREVIEW_PX) {
+      // The conversion is already preview-sized; do not paint and encode it twice.
+      bytes = previewBytes = await canvasToPng(decoded as HTMLCanvasElement);
+    } else {
+      [bytes, previewBytes] = await Promise.all([
+        passthrough ? srcBytes : canvasToPng(decoded as HTMLCanvasElement),
+        previewPng(decoded, passthrough ? closeBitmap : undefined),
+      ]);
+    }
   } finally {
-    if (decoded instanceof ImageBitmap) decoded.close();
+    closeBitmap();
+    if (!(decoded instanceof ImageBitmap)) decoded.width = 0;
   }
   return {
-    srcBytes, bytes, previewBytes, aspect, name: f.name,
+    srcBytes, bytes, previewBytes, aspect, pixels, name: f.name,
     kind: passthrough ? rasterKind(f.name) : "png",
   };
 }

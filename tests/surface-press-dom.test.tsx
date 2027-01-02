@@ -66,7 +66,8 @@ it("moves a selected group in page space without starting native orbit or collap
   click(canvas);
   expect(orbit).not.toHaveBeenCalled();
   expect(surface.projection!.drag).toHaveBeenCalledWith(10, 20, 2);
-  expect(drag).toHaveBeenCalledWith("a", 8, 12, true);
+  // A 6 px snap margin maps to different page distances on the two axes.
+  expect(drag).toHaveBeenCalledWith("a", 8, 12, true, expect.objectContaining({ tolerance: { x: 12, y: 18 } }));
   expect(pick).not.toHaveBeenCalled();
 });
 
@@ -75,7 +76,8 @@ it("resizes touch ticks using the locked curved projection", () => {
   pointer(tick, "pointerdown", 10, 20, { pointerType: "touch" });
   surface.copy = 0;
   pointer(tick, "pointermove", 30, 40, { pointerType: "touch", shiftKey: true });
-  expect(resize).toHaveBeenCalledWith("a", { hx: 1, hy: 1 }, 40, 60, true, true);
+  expect(resize).toHaveBeenCalledWith("a", { hx: 1, hy: 1 }, 40, 60, true, true,
+    expect.objectContaining({ tolerance: { x: 12, y: 18 } }));
   expect(surface.projection!.drag).toHaveBeenCalledWith(10, 20, 2);
   expect(orbit).not.toHaveBeenCalled();
 });
@@ -105,7 +107,7 @@ it("keeps a curved drag when a resting second finger lifts within tap slop", () 
   pointer(sheet, "pointerup", 82, 90, second);
   pointer(sheet, "pointermove", 50, 60, { pointerType: "touch" });
   pointer(sheet, "pointerup", 50, 60, { pointerType: "touch" });
-  expect(drag).toHaveBeenLastCalledWith("a", 80, 120, false);
+  expect(drag.mock.lastCall?.slice(0, 4)).toEqual(["a", 80, 120, false]);
   expect(cancel).not.toHaveBeenCalled();
   expect(orbit).not.toHaveBeenCalled();
 });
@@ -131,7 +133,7 @@ it("a resize already past tap slop keeps its finger instead of orbiting", () => 
   pointer(tick, "pointermove", 50, 60, { pointerType: "touch" });
   expect(cancel).not.toHaveBeenCalled();
   expect(orbit).not.toHaveBeenCalled();
-  expect(resize).toHaveBeenLastCalledWith("a", { hx: 1, hy: 1 }, 80, 120, false, false);
+  expect(resize.mock.lastCall?.slice(0, 6)).toEqual(["a", { hx: 1, hy: 1 }, 80, 120, false, false]);
 });
 
 it.each(["miss", "space", "right"])("leaves %s presses with native camera and suppresses their trailing click", (kind) => {

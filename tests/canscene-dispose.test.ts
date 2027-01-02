@@ -33,6 +33,7 @@ it("disposes the renderer, then forces its WebGL context lost", () => {
   const host = document.createElement("div");
   const scene = new CanScene(host);
   scene.dispose();
+  scene.dispose();
   // dispose() first: its GL deletes run on a live context, and it removes
   // three's webglcontextlost listener before the forced loss fires it.
   expect(calls).toEqual(["dispose", "forceContextLoss"]);

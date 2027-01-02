@@ -15,9 +15,9 @@ describe("label file v2", () => {
     // A dormant store that does not survive a save is worthless (Task 4b) —
     // but the flip side matters too: a label that was never rebound must not
     // grow a phantom `dormant` key just from passing through save/load.
-    const json = JSON.parse(JSON.stringify(v2)) as Record<string, unknown>;
-    expect("dormant" in json).toBe(false);
-    expect((parseLabelFile(json) as LabelFileV2).dormant).toBeUndefined();
+    const parsed = parseLabelFile(JSON.parse(JSON.stringify(v2))) as LabelFileV2;
+    expect(parsed.dormant).toBeUndefined();
+    expect(JSON.parse(JSON.stringify(parsed))).not.toHaveProperty("dormant");
   });
   it("round-trips a benched dormant store (Task 4b)", () => {
     // The whole point of `dormant` (model/types.ts) is that a rebind's bench

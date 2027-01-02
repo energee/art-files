@@ -1,15 +1,17 @@
 // generate.test.ts — headless CLI: argv, value coercion, inspect, and
-// master+values builds. Pure against scripts/generate-lib.ts; no process spawn.
+// master+values builds. Calls generate-lib directly; Poppler independently
+// reads the printed text in the legacy custom-layer regression.
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
-import { PDFDict, PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
+import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
 import { initializeCanvas, readPsd } from "ag-psd";
 import jpeg from "jpeg-js";
 import { describe, expect, it } from "vitest";
 import {
   parseGenerateArgs, coerceValues, parseJobs, inspectMaster, assertVariants, buildLabel,
-  runGenerate, checkOverrides,
+  runGenerate, checkOverrides, parseCsvJobs,
 } from "../scripts/generate-lib";
 import { PNG } from "pngjs";
 import { defaultConfig } from "../src/defaults";
@@ -108,6 +110,64 @@ describe("parseGenerateArgs", () => {
   it("new-form --collab-left is rejected", () => {
     expect(() => parseGenerateArgs(["--out", "out", "--collab-left=a.svg"]))
       .toThrow(/--asset collabLeft/i);
+  });
+});
+
+describe("export presets", () => {
+  it.each([
+    ["print", "pdf", false],
+    ["print-plates", "pdf", true],
+    ["psd", "psd", false],
+    ["all", "all", false],
+  ])("%s chooses formats and plate mode", (preset, format, twoFile) => {
+    expect(parseGenerateArgs(["--out", "out", "--preset", String(preset)]))
+      .toMatchObject({ mode: "generate", format, twoFile });
+  });
+
+  it.each([
+    ["--preset", "print", "--format", "pdf"],
+    ["--preset", "print", "--two-file"],
+    ["--preset", "missing"],
+    ["--preset", "constructor"],
+    ["--preset", "print", "--preset", "psd"],
+    ["--input-format", "tsv"],
+    ["--input-format", "csv"],
+    ["--label", "run.label", "--input-format", "csv"],
+    ["--inspect", "--preset", "print"],
+  ])("rejects ambiguous or invalid settings: %j", (...flags) => {
+    expect(() => parseGenerateArgs(["--out", "out", ...flags])).toThrow();
+  });
+});
+
+describe("spreadsheet CSV", () => {
+  it("preserves quoted commas, escaped quotes, multiline cells, spaces, empties and string values", () => {
+    expect(parseCsvJobs('\uFEFFname,description,barcode,abv\r\n"001","A, ""quoted""\r\nline",001234567890,05.00\r\nTwo, tail ,,'))
+      .toEqual([
+        { sourceRow: 2, values: { name: "001", description: 'A, "quoted"\r\nline', barcode: "001234567890", abv: "05.00" } },
+        { sourceRow: 4, values: { name: "Two", description: " tail ", barcode: "", abv: "" } },
+      ]);
+  });
+
+  it("ignores empty physical lines without losing physical row numbers", () => {
+    expect(parseCsvJobs('\nname\n\n"One\nTwo"\n\nThree\n')).toEqual([
+      { sourceRow: 4, values: { name: "One\nTwo" } },
+      { sourceRow: 7, values: { name: "Three" } },
+    ]);
+  });
+
+  it.each([
+    ["name,name\nA,B", /duplicate.*name/],
+    ["name,\nA,B", /empty header/],
+    [" name\nA", /whitespace/],
+    ["name,abv\nA", /row 2: expected 2 fields, got 1/],
+    ["name\nA,B", /row 2: expected 1 fields, got 2/],
+    ['name\n"open', /row 2.*unterminated/],
+    ['name\nbad"quote', /row 2.*unexpected quote/],
+    ['name\n"closed"tail', /row 2.*unexpected text/],
+    ["", /no header/],
+    ["name\n", /no jobs/],
+  ])("rejects malformed spreadsheets with a remedy", (csv, error) => {
+    expect(() => parseCsvJobs(csv)).toThrow(error);
   });
 });
 
@@ -383,6 +443,51 @@ describe("runGenerate", () => {
     expect(io.files.has("/out/labradorite.pdf")).toBe(true);
   });
 
+  it("reads a CSV batch directly and writes only the preset's PDF plates", async () => {
+    const io = memIo();
+    io.files.set("/batch.CSV", new TextEncoder().encode('name,description\n001,"A, ""quoted""\nline"\n002,Second\n'));
+    expect(await io.runLolev(["/batch.CSV", "/out", "--preset", "print-plates"])).toBe(0);
+    expect([...io.files.keys()].filter((path) => path.startsWith("/out/")).sort()).toEqual([
+      "/out/001-mask.pdf", "/out/001.pdf", "/out/002-mask.pdf", "/out/002.pdf",
+    ]);
+  });
+
+  it("supports explicit CSV stdin and --set overlays without JSON coercion", async () => {
+    const io = memIo();
+    expect(await io.runLolev([
+      "--values", "-", "--input-format", "csv", "--out", "/out", "--preset", "print", "--set", "name=Overlay",
+    ], "name,abv\n001,05.00")).toBe(0);
+    expect(io.files.has("/out/overlay.pdf")).toBe(true);
+    expect(io.files.has("/out/overlay-mask.pdf")).toBe(false);
+  });
+
+  it("reports physical CSV rows, duplicate owners and remedies without writing any output", async () => {
+    const io = memIo();
+    io.files.set("/batch.csv", new TextEncoder().encode('name,barcode,description\nSame,123,"two\nlines"\nSame,bad,Next'));
+    expect(await io.runLolev(["/batch.csv", "/out", "--preset", "print", "--check"])).toBe(1);
+    const error = io.stderr.join("");
+    expect(error).toContain("job 1 (CSV row 2): barcode:");
+    expect(error).toContain("job 2 (CSV row 4): barcode:");
+    expect(error).toContain('duplicate output file "same.pdf" (already claimed by job 1 (CSV row 2))');
+    expect(error).toContain("Remedy: Give each job a distinct name/title");
+    expect([...io.files.keys()].filter((path) => path.startsWith("/out/"))).toEqual([]);
+  });
+
+  it("rejects malformed later CSV records before writing earlier jobs", async () => {
+    const io = memIo();
+    io.files.set("/batch.csv", new TextEncoder().encode('name,abv\nGood,5\n"Broken'));
+    expect(await io.runLolev(["/batch.csv", "/out", "--preset", "print"])).toBe(1);
+    expect(io.stderr.join("")).toContain("CSV row 3");
+    expect([...io.files.keys()].filter((path) => path.startsWith("/out/"))).toEqual([]);
+  });
+
+  it("accepts explicit JSON in a CSV-named file", async () => {
+    const io = memIo();
+    io.files.set("/values.csv", json({ name: "JSON" }));
+    expect(await io.runLolev(["/values.csv", "/out", "--input-format", "json", "--preset", "print"])).toBe(0);
+    expect(io.files.has("/out/json.pdf")).toBe(true);
+  });
+
   it("unknown --asset layer returns 1", async () => {
     const io = memIo();
     expect(await io.runLolev(["--asset", "nope=./a.svg", "--out", "/out"])).toBe(1);
@@ -446,7 +551,23 @@ describe("runGenerate", () => {
       formatVersion: 3, masterId: lab.id, enabledVariants: [], values,
     }, { texture: { name: "t.png", bytes: whitePng() } }));
     expect(await io.runLolev(["--label", "/x.label", "--out", "/out", "--format", "pdf"])).toBe(0);
-    expect(io.files.has("/out/saved-name.pdf")).toBe(true);
+    const pdf = await PDFDocument.load(io.files.get("/out/saved-name.pdf")!);
+    const texture = pdf.context.enumerateIndirectObjects().map(([, obj]) => obj).find((obj) =>
+      obj instanceof PDFRawStream && obj.dict.get(PDFName.of("Subtype")) === PDFName.of("Image")
+        && obj.dict.get(PDFName.of("ColorSpace")) === PDFName.of("DeviceRGB")) as PDFRawStream;
+    expect([...decodePDFRawStream(texture).decode()]).toEqual(Array(12).fill(255));
+  });
+
+  it("distinguishes generated output from an approved reprint when using --label", async () => {
+    const io = memIo();
+    const master = lolevMaster();
+    io.files.set("/proof.label", packLabel({
+      formatVersion: 3, masterId: master.id, enabledVariants: [],
+      values: coerceValues(master, { name: "Approved" }, []).values,
+      approval: { artwork: "d".repeat(64), approvedAt: 1700000000000, dpi: 600, bleedIn: 0.0635, cmyk: false, pair: false },
+    }, {}));
+    expect(await io.runLolev(["--label", "/proof.label", "--out", "/out", "--format", "pdf"])).toBe(0);
+    expect(io.stderr.join("")).toMatch(/not an approved reprint.*proof PDFs/);
   });
 
   it("--variant collab applies on top of a .label that saved no variants", async () => {
@@ -461,7 +582,11 @@ describe("runGenerate", () => {
       "--label", "/x.label", "--out", "/out", "--format", "pdf",
       "--variant", "collab", "--asset", "collabLeft=/left.png",
     ])).toBe(0);
-    expect(io.files.has("/out/collab-label.pdf")).toBe(true);
+    const pdf = await PDFDocument.load(io.files.get("/out/collab-label.pdf")!);
+    const logo = pdf.context.enumerateIndirectObjects().map(([, obj]) => obj).find((obj) =>
+      obj instanceof PDFRawStream && obj.dict.get(PDFName.of("Subtype")) === PDFName.of("Image")
+        && obj.dict.get(PDFName.of("ColorSpace")) === PDFName.of("DeviceRGB")) as PDFRawStream;
+    expect([...decodePDFRawStream(logo).decode()]).toEqual(Array(12).fill(255));
   });
 
   it("prints a saved mask layer only in White Ink and rejects a non-PNG replacement before export", async () => {
@@ -490,15 +615,23 @@ describe("runGenerate", () => {
   it("new-form --asset background= and mask= feed the print PDF", async () => {
     const io = memIo();
     io.files.set("/tex.png", whitePng());
-    io.files.set("/mask.png", whitePng());
+    const mask = new PNG({ width: 2, height: 2 });
+    for (let i = 0; i < mask.data.length; i += 4) mask.data.set([0, 0, 255, 255], i);
+    io.files.set("/mask.png", PNG.sync.write(mask));
     io.files.set("/v.json", json({ name: "Art", barcode: "850051366224" }));
     expect(await io.runLolev(["--values", "/v.json", "--out", "/out", "--format", "pdf",
       "--asset", "background=/tex.png", "--asset", "mask=/mask.png"])).toBe(0);
-    const withArt = io.files.get("/out/art.pdf")!.length;
-    const bare = memIo();
-    bare.files.set("/v.json", json({ name: "Art", barcode: "850051366224" }));
-    await bare.runLolev(["--values", "/v.json", "--out", "/out", "--format", "pdf"]);
-    expect(withArt).toBeGreaterThan(bare.files.get("/out/art.pdf")!.length);
+    const doc = await PDFDocument.load(io.files.get("/out/art.pdf")!);
+    const images = doc.context.enumerateIndirectObjects().flatMap(([, obj]) =>
+      obj instanceof PDFRawStream && obj.dict.get(PDFName.of("Subtype")) === PDFName.of("Image") ? [obj] : []);
+    const texture = images.find((image) => image.dict.get(PDFName.of("ColorSpace")) === PDFName.of("DeviceRGB"))!;
+    expect([...decodePDFRawStream(texture).decode()]).toEqual(Array(12).fill(255));
+    const ink = images.find((image) => {
+      const space = doc.context.lookup(image.dict.get(PDFName.of("ColorSpace")));
+      return space instanceof PDFArray && space.lookup(0, PDFName) === PDFName.of("Separation")
+        && space.lookup(1, PDFName).decodeText() === "White Ink";
+    })!;
+    expect([...decodePDFRawStream(ink).decode()]).toEqual([255, 255, 255, 255]);
   });
 
   it("page art aimed at a master with no such role layer is an error, not a no-op", async () => {
@@ -742,15 +875,23 @@ describe("buildLabel tint", () => {
     masterAssets: lolevAssets(),
     values: coerceValues(lolevMaster(), { name: "T", barcode: "850051366224" }, ["collab"]).values,
     enabledVariants: ["collab"],
-    overrides: { collabLeft: { tintRaster: tint } },
+    overrides: { collabLeft: { tintRaster: tint, style: { fill: "#ff0000" } } },
     extraImages: { collabLeft: { name: "l.png", bytes: whitePng() } },
     format: "pdf",
     assetRoot,
   });
-  it("a tinted raster is not the untinted one", async () => {
-    const [on, off] = await Promise.all([build(true), build(false)]);
-    expect(on.warnings).toEqual([]);
-    expect(Buffer.from(on.files[0].bytes).equals(Buffer.from(off.files[0].bytes))).toBe(false);
+  it("tints the raster's pixels with the chosen fill and leaves the untinted upload white", async () => {
+    for (const tint of [true, false]) {
+      const result = await build(tint);
+      expect(result.warnings).toEqual([]);
+      const doc = await PDFDocument.load(result.files[0].bytes);
+      const image = doc.context.enumerateIndirectObjects().map(([, obj]) => obj).find((obj) =>
+        obj instanceof PDFRawStream && obj.dict.get(PDFName.of("Subtype")) === PDFName.of("Image")
+          && obj.dict.get(PDFName.of("ColorSpace")) === PDFName.of("DeviceRGB")) as PDFRawStream;
+      expect([...decodePDFRawStream(image).decode()]).toEqual(
+        Array.from({ length: 4 }, () => tint ? [255, 0, 0] : [255, 255, 255]).flat(),
+      );
+    }
   });
 });
 
@@ -813,7 +954,10 @@ it("CLI prints a label's own legacy custom layer instead of skipping it as dorma
   expect(io.stderr.join("")).toBe("");
   const [a] = [...io.files].filter(([p]) => p.startsWith("/a/") && !p.includes("mask"));
   const [b] = [...io.files].filter(([p]) => p.startsWith("/b/") && !p.includes("mask"));
-  expect(Buffer.from(a[1]).equals(Buffer.from(b[1]))).toBe(false);
+  // Poppler reads the printed glyphs independently of the planner and writer.
+  const text = (bytes: Uint8Array) => execFileSync("pdftotext", ["-", "-"], { input: bytes, encoding: "utf8" });
+  expect(text(a[1])).not.toContain("STAMPZ");
+  expect(text(b[1])).toContain("STAMPZ");
 });
 it("CLI validates a label override against the layer its enabled variants produce", async () => {
   const io = memIo();
@@ -877,7 +1021,8 @@ describe("runGenerate imported fonts", () => {
     const io = memIo();
     io.files.set("/x.label", rongLabel(id, undefined));
     expect(await io.runLolev(["--label", "/x.label", "--out", "/out", "--format", "pdf"])).toBe(1);
-    expect(io.stderr.join("")).toBe(`name: imported font family ${id} is not in the master or label\n`);
+    expect(io.stderr.join("")).toContain(`job 1: name: imported font family ${id} is not in the master or label`);
+    expect(io.stderr.join("")).toContain("Remedy:");
     expect([...io.files.keys()].some((p) => p.startsWith("/out/"))).toBe(false);
   });
 

@@ -6,12 +6,12 @@
 import type { LabelFile, Layer, LayerValue, Master } from "./layers";
 import { validateBindings } from "./layers";
 import { deepEqual, getPath, type DeepPartial } from "./merge";
-import { applyDiff, mergeLayer, resolveLayers } from "./resolveLayers";
+import { mergeLayer, resolveLayers } from "./resolveLayers";
 import { validateFor } from "../barcode";
 import { upcDigits } from "../upc";
 import { fieldRefs } from "./format";
 import { without, type Doc, type Entry, type LayerPatch } from "./editRecords";
-import { clearEntry, clearOverride, isLabelOnly, leafPaths, patchLayer } from "./editLayers";
+import { clearEntry, clearOverride, inheritedLayer, leafPaths, patchLayer } from "./editLayers";
 import { enableBeneathVersion } from "./editVariants";
 import { guideValueTarget } from "./guideAnchor";
 import { t } from "@/i18n";
@@ -106,7 +106,8 @@ export function patchLayers(doc: Doc, entries: [string, LayerPatch][]): Doc {
   let resolves = resolvable(doc.label);
   return entries.reduce((d, [id, patch]) => {
     const keys = Object.keys(patch);
-    const labelOnly = isLabelOnly(d.master, d.label, id);
+    // Complete local snapshots remain self-contained after promotion too.
+    const labelOnly = !!d.label.overrides?.[id]?.kind;
     const contract = keys.filter((k) => !labelOnly && MASTER_PATHS.has(k));
     const rest = keys.filter((k) => labelOnly || !MASTER_PATHS.has(k));
     const pick = (ks: string[]) =>
@@ -153,11 +154,7 @@ function comparable(path: string, value: unknown): unknown {
 function dropRedundant(master: Master, label: LabelFile, id: string): LabelFile {
   const own = label.overrides?.[id];
   if (!own) return label;
-  let base = master.layers.find((l) => l.id === id);
-  for (const vid of label.enabledVariants) { // enable order, as resolveLayers
-    const p = master.variants.find((v) => v.id === vid)?.layers[id];
-    if (p) base = applyDiff(base ?? ({} as Layer), p);
-  }
+  const base = inheritedLayer(master, label, id);
   const paths = new Set<string>();
   leafPaths(own, "", paths);
   return [...paths].reduce((l, path) => {

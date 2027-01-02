@@ -6,7 +6,8 @@ import {
 } from "react";
 import { useTranslation } from "@/i18n";
 import { CanScene, type CanSceneMode } from "@/three/canScene";
-import { buildLabelTextures, type LabelTextures } from "@/three/labelTextures";
+import { watchDisplayScale } from "@/displayScale";
+import { buildLabelTextures, releaseLabelTextures, type LabelTextures } from "@/three/labelTextures";
 import type { CanvasRenderSource } from "@/canvas/draw";
 import type { PaintedFrame } from "@/useOpeningFrame";
 import type { EditSurface } from "@/surface";
@@ -27,12 +28,9 @@ export interface CanViewHandle {
 
 const SCENE_IDLE_MS = 30_000;
 
-/** The last textures built, and the inputs they were built from. Survives
- *  scene eviction: an unchanged label reuses the canvases without redrawing
- *  either plate. GPU targets live only as long as the scene. */
-let lastBuilt: {
+interface BuiltTextures {
   source: CanvasRenderSource; layers: Layer[]; bleedIn: number; textures: LabelTextures;
-} | null = null;
+}
 
 export const CanView = forwardRef<CanViewHandle, {
   /** Die-cut corner radius, % of the label's short edge (Settings layer). */
@@ -84,6 +82,9 @@ export const CanView = forwardRef<CanViewHandle, {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<CanScene | null>(null);
+  // Reuse plates during short 2D visits. Their CPU backing stores and source
+  // metadata have the same lifetime as the parked scene, not the editor.
+  const lastBuilt = useRef<BuiltTextures | null>(null);
   const [loading, setLoading] = useState(false);
   const started = useRef(false);
   // True only while the right button is down, which is the button
@@ -103,6 +104,8 @@ export const CanView = forwardRef<CanViewHandle, {
   const release = useCallback(() => {
     sceneRef.current?.dispose();
     sceneRef.current = null;
+    releaseLabelTextures(lastBuilt.current?.textures ?? null);
+    lastBuilt.current = null;
   }, []);
 
   useEffect(() => {
@@ -131,15 +134,24 @@ export const CanView = forwardRef<CanViewHandle, {
     // Take the pane's camera only on entry. Live 3D changes travel back out
     // via onZoom, not through this effect.
     if (initialView) { scene.setZoom(initialView.zoom); scene.setPan(initialView.pan); }
-    const ro = new ResizeObserver(() => scene.resize());
+    const resize = () => scene.resize();
+    const ro = new ResizeObserver(resize);
     ro.observe(container);
+    const unsubscribe = watchDisplayScale(resize);
     return () => {
+      unsubscribe();
       ro.disconnect();
       scene.onZoomChange = undefined;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running, visible, release]);
   useEffect(() => release, [release]);
+  useEffect(() => {
+    // Editing in 2D invalidates a parked scene's texture pair. Don't keep
+    // the previous document and its full-size rasters alive until re-entry.
+    const built = lastBuilt.current;
+    if (!running && built && (built.source !== source || built.layers !== layers || built.bleedIn !== bleedIn)) release();
+  }, [running, source, layers, bleedIn, release]);
 
   useEffect(() => {
     const scene = sceneRef.current;
@@ -172,12 +184,14 @@ export const CanView = forwardRef<CanViewHandle, {
     };
     const show = (textures: LabelTextures) => {
       scene.applyTextures(textures);
+      releaseLabelTextures(lastBuilt.current?.textures ?? null, textures);
       if (visible) onRenderError("");
       const { detail } = textures;
       const apply = (full: LabelTextures) => {
         scene.onDraw = undefined;
         scene.applyTextures(full);
-        if (lastBuilt?.textures === textures) lastBuilt.textures = full;
+        releaseLabelTextures(textures, full);
+        if (lastBuilt.current?.textures === textures) lastBuilt.current.textures = full;
       };
       let first = visible;
       scene.onDraw = zoom => {
@@ -219,9 +233,9 @@ export const CanView = forwardRef<CanViewHandle, {
         }
       };
     };
-    if (lastBuilt?.source === source && lastBuilt.layers === layers && lastBuilt.bleedIn === bleedIn) {
+    if (lastBuilt.current?.source === source && lastBuilt.current.layers === layers && lastBuilt.current.bleedIn === bleedIn) {
       started.current = true;
-      show(lastBuilt.textures);
+      show(lastBuilt.current.textures);
       return cancelDetail;
     }
     if (!interactive) setLoading(true);
@@ -230,7 +244,7 @@ export const CanView = forwardRef<CanViewHandle, {
       try {
         const frame = visible ? opening?.current : null;
         const plan = frame?.plan ?? planLayers(layers, source.m, source.planAssets, { skip: source.skip });
-        const textures = buildLabelTextures(plan, source.drawAssets, source.fontCss, lastBuilt?.textures ?? null,
+        const textures = buildLabelTextures(plan, source.drawAssets, source.fontCss, lastBuilt.current?.textures ?? null,
           (art, foil) => {
             const width = scene.beginArtwork(art, foil);
             // Hidden preparation has no first frame to race. Paint only once.
@@ -239,7 +253,7 @@ export const CanView = forwardRef<CanViewHandle, {
             return interactive ? 1200 : visible ? width : 0;
           }, frame ?? undefined);
         show(textures);
-        lastBuilt = { source, layers, bleedIn, textures };
+        lastBuilt.current = { source, layers, bleedIn, textures };
       } catch (err) {
         failed(err);
       } finally {

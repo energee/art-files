@@ -90,9 +90,9 @@ describe("snapping a group", () => {
     // centre 115. Bringing that centre to the guide at 100 is a 15pt drag left
     // — a snap the grabbed layer's own box (centre 70) would never ask for.
     const group = { x: 60, w: 110 };
-    expect(dx(group, -12)).toBe(-15);
-    const after = lefts(layers.map((l) =>
-      deepMerge(l, moveBy(l, -15, 0)) as Layer));
+    const snapped = dx(group, -12);
+    expect(snapped).toBe(-15);
+    const after = lefts(dragged(layers, ["g", "f"], snapped, 0));
     expect(after.g).toBe(45);
     expect(after.f).toBe(135);
     expect((after.g + after.f + 20) / 2).toBe(guides.center); // group centred

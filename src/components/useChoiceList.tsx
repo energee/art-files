@@ -49,9 +49,10 @@ export function useChoiceList(fieldId: string, choices: Choice[] | undefined, ty
   const shown = needle ? ordered?.filter((c) => `${c.title ?? ""} ${c.value}`.toLowerCase().includes(needle)) : ordered;
   const novel = !!value && open && !choices.some((c) => c.value === value);
   const count = (shown?.length ?? 0) + Number(novel);
+  const activeIndex = active >= 0 && active < count ? active : -1;
   useLayoutEffect(() => {
-    if (active >= 0) list.current?.children[active]?.scrollIntoView({ block: "nearest" });
-  }, [active]);
+    if (activeIndex >= 0) list.current?.children[activeIndex]?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
 
   function pick(text: string) {
     rememberPick(key, text);
@@ -60,13 +61,13 @@ export function useChoiceList(fieldId: string, choices: Choice[] | undefined, ty
 
   function option(text: string, caption: string, index: number, custom = false) {
     return (
-      <li key={text} id={`${id}-opt-${index}`} role="option" aria-selected={index === active}
+      <li key={text} id={`${id}-opt-${index}`} role="option" aria-selected={index === activeIndex}
         data-choice={custom ? undefined : ""} data-novel={custom ? "" : undefined}
         // Keep focus through the press. Commit on click, never on a scroll gesture.
         onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()}
         onClick={() => pick(text)}
         className={cn("cursor-default rounded-sm px-2 py-1 text-xs touch:flex touch:min-h-tap touch:items-center",
-          custom && "text-muted-foreground", index === active ? "bg-accent" : "hover:bg-accent")}>
+          custom && "text-muted-foreground", index === activeIndex ? "bg-accent" : "hover:bg-accent")}>
         {caption}
       </li>
     );
@@ -77,15 +78,16 @@ export function useChoiceList(fieldId: string, choices: Choice[] | undefined, ty
     input: {
       role: "combobox", "aria-expanded": open, "aria-autocomplete": "list" as const,
       "aria-controls": open ? `${id}-list` : undefined,
-      "aria-activedescendant": open && active >= 0 ? `${id}-opt-${active}` : undefined,
+      "aria-activedescendant": open && activeIndex >= 0 ? `${id}-opt-${activeIndex}` : undefined,
     },
     onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-      if (!open || e.nativeEvent.isComposing) return false;
+      if (!open || e.nativeEvent.isComposing || e.keyCode === 229
+        || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         const down = e.key === "ArrowDown";
-        setActive((i) => i < 0 ? (down ? 0 : count - 1) : (i + (down ? 1 : -1) + count) % count);
-      } else if (e.key === "Enter" && active >= 0) {
-        pick(shown?.[active]?.value ?? value);
+        setActive(activeIndex < 0 ? (down ? 0 : count - 1) : (activeIndex + (down ? 1 : -1) + count) % count);
+      } else if (e.key === "Enter" && activeIndex >= 0) {
+        pick(shown?.[activeIndex]?.value ?? value);
       } else return false;
       e.preventDefault();
       e.stopPropagation();

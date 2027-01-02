@@ -72,7 +72,7 @@ beforeEach(() => {
   vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
   host = document.createElement("div");
   Object.defineProperties(host, {
-    clientWidth: { value: 640 }, clientHeight: { value: 640 },
+    clientWidth: { value: 640, configurable: true }, clientHeight: { value: 640 },
   });
   document.body.appendChild(host);
   scene = new CanScene(host);
@@ -108,8 +108,8 @@ it.each([
     expect(drainFrames()).toBe(1);
     expect(cameraState()).toEqual(settled);
   }
-  // A same-size resize intentionally synchronizes controls and pan/zoom. It
-  // must not release any leftover inertia or restore an earlier damped pan.
+  // Repeated observations of the same size must not release leftover inertia
+  // or restore an earlier damped pan.
   for (let index = 0; index < 10; index++) {
     scene.resize();
     drainFrames();
@@ -204,7 +204,10 @@ it("still paints every picture change once the camera has stopped on a limit", (
     ["zoom", () => scene.setZoom(1.2)],
     ["back to the limit", () => scene.setZoom(1)],
     ["pan", () => scene.setPan({ x: 0.1, y: 0 })],
-    ["resize", () => scene.resize()],
+    ["resize", () => {
+      Object.defineProperty(host, "clientWidth", { value: 800 });
+      scene.resize();
+    }],
   ];
   for (const [name, change] of changes) {
     render.mockClear();

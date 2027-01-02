@@ -87,6 +87,9 @@ it.each([0, 90])("decodes a stroked UPC with no quiet-zone plate at %s degrees",
     expect(p.status, p.stderr.toString()).toBe(0);
     const png = PNG.sync.read(readFileSync(join(dir, "barcode.png")));
     const decoded = await readBarcodes({ data: new Uint8ClampedArray(png.data), width: png.width, height: png.height } as ImageData, { formats: ["UPCA"], tryHarder: true });
-    expect(decoded[0]?.text).toBe("0" + barcode.digits.map((d) => d.text).join(""));
+    // ZXing reports UPC-A in its zero-prefixed EAN-13 representation.
+    // Compare with the fixture payload, not the planner's digit output: a
+    // planner that changes both bars and digits must still fail this scan.
+    expect(decoded[0]?.text).toBe("0850051366224");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

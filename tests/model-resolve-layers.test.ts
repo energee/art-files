@@ -92,6 +92,41 @@ describe("resolveLayers", () => {
     expect(r.warnings.join(" ")).toMatch(/ghost/);
   });
 
+  it("fills values by id after complete label snapshots reorder template and variant layers", () => {
+    const master = lolevMaster();
+    const name = byId<TextLayer>(master.layers, "name");
+    const local: TextLayer = { ...name, id: "local", name: "Local" };
+    const result = resolveLayers(master, ["collab"], {
+      name: "Moved name", local: "Local content", collabLeft: "variant-image",
+      volume: "Shifted volume", retired: "Dormant content",
+    }, {
+      name: { ...name, x: 24 },
+      local,
+      collabLeft: { ...byId<ImageLayer>(resolveLayers(master, ["collab"], {}).layers, "collabLeft"), w: 60 },
+    });
+    expect(result.warnings).toEqual([]);
+    expect(result.errors).toEqual({});
+    expect(result.layers.slice(-3).map((l) => l.id)).toEqual(["name", "local", "collabLeft"]);
+    expect(byId<TextLayer>(result.layers, "name").lines[0].text).toBe("Moved name");
+    expect(byId<TextLayer>(result.layers, "local").lines[0].text).toBe("Local content");
+    expect(byId<TextLayer>(result.layers, "volume").lines[0].text).toBe("Shifted volume");
+    expect(byId<ImageLayer>(result.layers, "collabLeft").asset).toBe("variant-image");
+    expect(byId<QrLayer>(result.layers, "qr").value).toBe("https://lolev.beer/beer/moved-name");
+    expect(result.layers.some((l) => l.id === "retired")).toBe(false);
+    expect(name.lines).toEqual(byId<TextLayer>(lolevMaster().layers, "name").lines);
+  });
+
+  it("fills the first matching layer when an old partial override aliases another id", () => {
+    const master = lolevMaster();
+    const first = byId<TextLayer>(master.layers, "name");
+    const second = byId<TextLayer>(master.layers, "volume");
+    master.layers = [first, second];
+    const result = resolveLayers(master, [], { volume: "First match" }, { name: { id: "volume" } });
+    expect(result.errors).toEqual({});
+    expect((result.layers[0] as TextLayer).lines[0].text).toBe("First match");
+    expect((result.layers[1] as TextLayer).lines).toEqual(second.lines);
+  });
+
   it("values fill a text layer's lines, an image's asset and a barcode's value", () => {
     const r = resolveLayers(lolevMaster(), ["collab"], {
       name: [line("Peregrine")], collabLeft: "asset-1", barcode: "036000291452",

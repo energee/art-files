@@ -93,18 +93,22 @@ it("the outgoing tab's rows do nothing while the next tab's menu is installing (
       onNativeError: (message: string) => { throw new Error(message); },
       onCheckForUpdates: () => {},
     }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
   });
   try {
     await show("A");
+    await vi.waitFor(() => expect(native.appMenu).not.toBeNull());
+    const menuOfA = native.appMenu;
     const rowOfA = native.latest.get("tab-close")!.id;
     let install = () => {};
     native.installGate = new Promise<void>((resolve) => { install = resolve; });
     await show("B");
+    await vi.waitFor(() => expect(native.latest.get("tab-close")?.id).not.toBe(rowOfA));
+    expect(native.appMenu).toBe(menuOfA);
     // A's menu is still the app's, so ⌘W still routes to its row.
     await act(async () => { native.channels.get(rowOfA)?.(); });
     expect(ran).toEqual([]);
-    await act(async () => { install(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await act(async () => { install(); });
+    await vi.waitFor(() => expect(native.appMenu).not.toBe(menuOfA));
     await click("tab-close");
     expect(ran).toEqual(["B:tab-close"]);
   } finally {
@@ -129,13 +133,15 @@ it("a menu rebuilt for a newly active tab still runs its commands", async () => 
       onNativeError: (message: string) => { throw new Error(message); },
       onCheckForUpdates: updates,
     }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
   });
   try {
     await show("A");
+    await vi.waitFor(() => expect(native.appMenu).not.toBeNull());
+    const menuOfA = native.appMenu;
     await click("tab-new");
     expect(ran).toEqual(["A:tab-new"]);
     await show("B");
+    await vi.waitFor(() => expect(native.appMenu).not.toBe(menuOfA));
     await click("tab-new");
     await click("project-open");
     await click("recent-0");
@@ -166,14 +172,17 @@ it("a native menu command commits the focused field's draft first, except the fi
       onNativeError: (message: string) => { throw new Error(message); },
       onCheckForUpdates: vi.fn(),
     }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
   });
   try {
+    await vi.waitFor(() => expect(native.appMenu).not.toBeNull());
     await click("undo");
     expect(execCommand).toHaveBeenCalledWith("undo");
     expect(ran).toEqual([]);
+    await click("edit-history");
+    expect(ran).toEqual(["blur", "edit-history"]);
+    input.focus();
     await click("project-save");
-    expect(ran).toEqual(["blur", "project-save"]);
+    expect(ran).toEqual(["blur", "edit-history", "blur", "project-save"]);
   } finally {
     await act(async () => { root.unmount(); });
   }

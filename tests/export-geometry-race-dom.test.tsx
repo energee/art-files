@@ -46,6 +46,7 @@ vi.mock("../src/fonts", () => ({
   loadFonts: async () => { race.fire("fonts"); return (await import("./fixtures")).assets.fonts; },
 }));
 vi.mock("../src/canvas/draw", () => ({
+  releasePreviewLayers: () => {},
   drawPlate: (ctx: CanvasRenderingContext2D) => {
     race.planned.push({ pageW: L.PAGE.w, canvasW: ctx.canvas.width });
   },

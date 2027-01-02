@@ -253,7 +253,8 @@ function customToLayer(
     case "qr": {
       const q = c as Extract<CustomLayer, { type: "qr" }>;
       return { ...base, kind: "qr", value: q.value, size: q.size, qrStyle: q.qrStyle,
-        ...(q.ecLevel ? { ecLevel: q.ecLevel } : {}), style: q.style };
+        // CustomQrLayer stored an omitted level as M, unlike a new v3 QR.
+        ecLevel: q.ecLevel ?? "M", style: q.style };
     }
   }
 }

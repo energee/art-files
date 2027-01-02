@@ -117,6 +117,13 @@ describe("dilate", () => {
     const out = await dilate(["M0 0L10 0L10 10L0 10Z", "M5 5L15 5L15 15L5 15Z"], 1);
     expect(out).toHaveLength(1);
     expect(out[0].match(/M/g)).toHaveLength(1);
+    const union = parse(out[0]);
+    union.setFillType(ck.FillType.EvenOdd);
+    try {
+      // Both lobes and their overlap stay filled; the missing corners do not.
+      for (const [x, y] of [[1, 1], [7, 7], [14, 14]]) expect(union.contains(x, y)).toBe(true);
+      for (const [x, y] of [[0, 14], [14, 0]]) expect(union.contains(x, y)).toBe(false);
+    } finally { union.delete(); }
   });
 
   // An open centre-line has no fill; the print PDF's live stroke still draws

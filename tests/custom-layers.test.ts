@@ -1,365 +1,162 @@
-// custom-layers.test.ts — schema for the master-variant custom layers:
-// CustomLayer (text/image) survives a JSON round-trip, and isCustomId
-// distinguishes custom layer ids from the fixed ElementId set.
+// Legacy custom layers must survive the production v1 converter, resolver and
+// planner, not a retired test-only planner. See the master-as-layers Migration
+// spec and the guide's Files → Older configs / Inspector → Geometry contracts.
 import { describe, expect, it } from "vitest";
-import type {
-  CustomBarcodeLayer, CustomImageLayer, CustomLayer, CustomQrLayer, CustomTextLayer, LabelConfig,
-} from "@/types";
+import type { CustomBarcodeLayer, CustomImageLayer, CustomQrLayer, LabelConfig } from "@/types";
 import { defaultConfig } from "@/defaults";
-import { dragTarget2, isCustomId } from "./legacy/elements";
-import { anchoredX, anchoredY } from "@/model/position";
-import { barcodeItem, planLabel } from "./legacy/plan";
-import { labelGuides, type PlacedBarcode, type PlacedImage, type PlacedPaths,  } from "./legacy/planShared";
+import { convertConfigV1 } from "@/model/convert";
+import { packLabel, unpackLabel } from "@/model/files";
+import { resolveLayers } from "@/model/resolveLayers";
+import { planLayers } from "@/planLayers";
+import type { PlanAssets, PlacedBarcode } from "@/plan";
 import { minModuleWarning } from "@/model/fields";
-import { qrShapes, qrPath } from "@/qr";
-import { FONT_ASC, FONT_DESC } from "@/layout";
+import { lolevMaster } from "./fixtures/lolevMaster";
 
-describe("custom layer schema", () => {
-  it("adds a custom text layer to LabelConfig and round-trips through JSON", () => {
-    const cfg = defaultConfig();
-    const textLayer: CustomTextLayer = {
-      id: "custom-a1b2c3",
-      name: "Extra line",
-      type: "text",
-      position: { anchor: "center", vAnchor: "top", offsetX: 0, offsetY: 0 },
-      line: { text: "Hello", fill: "#000000", layer: "white" },
-      size: 12,
-    };
-    const layers: CustomLayer[] = [textLayer];
-    cfg.customLayers = layers;
+const measure = (text: string, size: number) => text.length * size;
+const position = { anchor: "left", vAnchor: "top", offsetX: 0, offsetY: 0 } as const;
+const style = { fill: "#000000", layer: "white" } as const;
+function converted(cfg: LabelConfig) {
+  const master = lolevMaster();
+  const { label } = convertConfigV1(cfg, false, master);
+  return { label, ...resolveLayers(master, label.enabledVariants, label.values, label.overrides) };
+}
+const plan = (cfg: LabelConfig, assets: PlanAssets = {}) => planLayers(converted(cfg).layers, measure, assets);
+const barcodeItem = (cfg: LabelConfig) => plan(cfg).find((p): p is PlacedBarcode => p.kind === "barcode" && p.id === "custom-bc1")!;
 
-    const roundTripped = JSON.parse(JSON.stringify(cfg));
-    expect(roundTripped).toEqual(cfg);
-    expect(roundTripped.customLayers[0].id).toBe("custom-a1b2c3");
+it("saves a converted custom text layer as a whole layer, preserving text, style and lock", () => {
+  const cfg = defaultConfig();
+  cfg.customLayers = [{
+    id: "custom-a", name: "Extra line", type: "text", position, size: 12, locked: true,
+    line: { text: "Hello", ...style, bold: true, letterSpacing: 1 },
+  }];
+  const { label } = converted(cfg);
+  const reopened = unpackLabel(packLabel(label, {})).label!;
+  const resolved = resolveLayers(lolevMaster(), reopened.enabledVariants, reopened.values, reopened.overrides);
+  expect(resolved.errors).toEqual({});
+  expect(resolved.layers.find((l) => l.id === "custom-a")).toMatchObject({
+    kind: "text", name: "Extra line", enabled: true, locked: true, size: 12,
+    lines: [{ text: "Hello", ...style, bold: true }], style: { ...style, letterSpacing: 1 },
   });
-
-  it("distinguishes custom ids from fixed element ids", () => {
-    expect(isCustomId("custom-x")).toBe(true);
-    expect(isCustomId("logo")).toBe(false);
-  });
+  const runs = planLayers(resolved.layers, measure, {}).filter((p) => p.id === "custom-a");
+  expect(runs).toHaveLength(1);
+  expect(runs[0]).toMatchObject({ kind: "text", text: "Hello", tracking: 1, fill: "#000000", layer: "white" });
 });
 
-describe("custom image layer — stored aspect fallback", () => {
-  it("planLabel emits `asset` and h = w / aspect from the layer's stored aspect, with no PlanAssets.custom", () => {
+describe("custom image migration", () => {
+  const image: CustomImageLayer = {
+    id: "custom-i", name: "Custom Image", type: "image", asset: "art", w: 80, aspect: 4,
+    position, style,
+  };
+  it("preserves the stored aspect without loaded artwork", () => {
     const cfg = defaultConfig();
-    const layer: CustomImageLayer = {
-      id: "custom-i9", name: "Custom Image", type: "image", asset: "art9", w: 80, aspect: 4,
-      position: { anchor: "left", vAnchor: "top", offsetX: 0, offsetY: 0 },
-      style: { fill: "none", layer: "white" },
-    };
-    cfg.customLayers = [layer];
-    const m = (text: string, size: number) => text.length * size;
-    // No opts.assets at all: the loaded-bytes path (PlanAssets.custom) is
-    // entirely absent, so this exercises the stored-aspect fallback alone.
-    const item = planLabel(cfg, m).find((r): r is PlacedImage => r.id === "custom-i9");
-    expect(item).toBeDefined();
-    if (item?.kind !== "image") throw new Error("expected an image item");
-    expect(item.asset).toBe("art9");
-    expect(item.w).toBe(80);
-    expect(item.h).toBeCloseTo(20); // 80 / 4
+    cfg.customLayers = [image];
+    expect(converted(cfg).layers.find((l) => l.id === image.id)).toMatchObject({ kind: "image", asset: "art", w: 80, h: 20 });
+    expect(plan(cfg, { custom: { art: { aspect: 4 } } }).find((p) => p.id === image.id))
+      .toMatchObject({ kind: "image", asset: "art", w: 80, h: 20 });
   });
-});
-
-describe("custom image layer — SVG art plans as paths, not a rect", () => {
-  it("emits a `paths` item fitted to layer.w, styled from layer.style", () => {
+  it("fits SVG ink to the requested width and never also emits a raster rectangle", () => {
     const cfg = defaultConfig();
-    const layer: CustomImageLayer = {
-      id: "custom-svg1", name: "Custom Art", type: "image", asset: "art-svg", w: 40,
-      position: { anchor: "left", vAnchor: "top", offsetX: 0, offsetY: 0 },
-      style: { fill: "#112233", layer: "metallic" },
-    };
-    cfg.customLayers = [layer];
-    const m = (text: string, size: number) => text.length * size;
+    cfg.customLayers = [{ ...image, w: 40, style: { fill: "#112233", layer: "metallic" } }];
     const svg = '<svg viewBox="0 0 10 10"><path d="M0 0 L10 0 L10 10 Z"/></svg>';
-    const items = planLabel(cfg, m, {
-      assets: {
-        logoSvg: svg,
-        custom: { "art-svg": { aspect: 1, art: { kind: "svg", svg } } },
-      },
-    });
-    const item = items.find((r) => r.id === "custom-svg1");
-    expect(item).toBeDefined();
-    expect(item?.kind).toBe("paths");
-    if (item?.kind !== "paths") throw new Error("expected a paths item");
-    expect(item.fill).toBe("#112233");
-    expect(item.layer).toBe("metallic");
-    expect(item.paths.length).toBeGreaterThan(0);
-    // Never both: an SVG custom image must not ALSO plan the rect `image`
-    // item its stored aspect would otherwise fall back to.
-    expect(items.some((r) => r.id === "custom-svg1" && r.kind === "image")).toBe(false);
+    const items = plan(cfg, { custom: { art: { aspect: 1, art: { kind: "svg", svg } } } }).filter((p) => p.id === image.id);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: "paths", fill: "#112233", layer: "metallic" });
+    if (items[0].kind !== "paths") throw new Error("expected SVG paths");
+    expect(items[0].paths).not.toEqual([]);
   });
 });
 
-describe("dragTarget2", () => {
-  const textLayer: CustomTextLayer = {
-    id: "custom-a1b2c3",
-    name: "Extra line",
-    type: "text",
-    position: { anchor: "left", vAnchor: "top", offsetX: 3, offsetY: 5 },
-    line: { text: "Hello", fill: "#000000", layer: "white" },
-    size: 12,
+describe("custom QR migration", () => {
+  const qr: CustomQrLayer = {
+    id: "custom-qr", name: "Custom QR", type: "qr", value: "https://lolev.beer/beer/test",
+    size: 40, qrStyle: "square", position, style,
   };
-
-  it("returns null for a locked custom layer", () => {
+  it.each(["L", "M", "Q", "H"] as const)("preserves an explicit %s error correction level", (ecLevel) => {
     const cfg = defaultConfig();
-    cfg.customLayers = [{ ...textLayer, locked: true }];
-    expect(dragTarget2(cfg, { left: false, center: false }, "custom-a1b2c3")).toBeNull();
+    cfg.customLayers = [{ ...qr, ecLevel }];
+    expect(converted(cfg).layers.find((l) => l.id === qr.id)).toMatchObject({ kind: "qr", ecLevel, value: qr.value, size: 40 });
+    const migrated = plan(cfg).filter((p) => p.id === qr.id);
+    const direct = planLayers([{ id: qr.id, name: qr.name, kind: "qr", enabled: true,
+      x: 28.68, y: 28.68, anchor: "left", value: qr.value, size: 40, qrStyle: "square", ecLevel, style }], measure, {});
+    expect(migrated).toEqual(direct);
   });
-
-  it("returns null for an id with no matching custom layer", () => {
+  it("preserves the historical M default when an old QR omitted its error correction level", () => {
+    // src/types.ts's CustomQrLayer contract and the 0.1.32 release specify M.
+    // A new v3 QR defaults to L, but migration must not change old artwork.
     const cfg = defaultConfig();
-    cfg.customLayers = [];
-    expect(dragTarget2(cfg, { left: false, center: false }, "custom-a1b2c3")).toBeNull();
+    cfg.customLayers = [qr];
+    const implicit = plan(cfg).filter((p) => p.id === qr.id);
+    cfg.customLayers = [{ ...qr, ecLevel: "M" }];
+    expect(implicit).toEqual(plan(cfg).filter((p) => p.id === qr.id));
+    cfg.customLayers = [{ ...qr, ecLevel: "L" }];
+    expect(implicit).not.toEqual(plan(cfg).filter((p) => p.id === qr.id));
   });
-
-  it("gives an unlocked custom layer the position form", () => {
+  it("keeps both the stroke underlay and fill with their independent inks", () => {
     const cfg = defaultConfig();
-    cfg.customLayers = [textLayer];
-    const t = dragTarget2(cfg, { left: false, center: false }, "custom-a1b2c3");
-    expect(t?.kind).toBe("position");
-    if (t?.kind !== "position") throw new Error("expected position form");
-    expect(t.get()).toEqual(textLayer.position);
-  });
-
-  it("set() writes a position that round-trips through anchoredX/anchoredY", () => {
-    const cfg = defaultConfig();
-    cfg.customLayers = [textLayer];
-    const t = dragTarget2(cfg, { left: false, center: false }, "custom-a1b2c3");
-    if (t?.kind !== "position") throw new Error("expected position form");
-    const guides = labelGuides();
-    const w = 40, h = 12;
-    const newPosition = { anchor: "center" as const, vAnchor: "bottom" as const, offsetX: -2, offsetY: 7 };
-    t.set(cfg, newPosition);
-    const updated = dragTarget2(cfg, { left: false, center: false }, "custom-a1b2c3");
-    if (updated?.kind !== "position") throw new Error("expected position form");
-    expect(updated.get()).toEqual(newPosition);
-    expect(anchoredX(updated.get(), w, guides)).toBeCloseTo(guides.center - w / 2 - 2, 5);
-    expect(anchoredY(updated.get(), h, guides)).toBeCloseTo(guides.bottom - h + 7, 5);
-  });
-
-  it("box() measures a text layer's run width using the given measurer", () => {
-    const cfg = defaultConfig();
-    cfg.customLayers = [textLayer];
-    const m = (text: string, size: number) => text.length * size;
-    const t = dragTarget2(cfg, { left: false, center: false }, "custom-a1b2c3", m);
-    if (t?.kind !== "position") throw new Error("expected position form");
-    expect(t.box()).toEqual({ w: "Hello".length * 12, h: 12 });
-  });
-
-  it("box() returns null for a text layer with no measurer given", () => {
-    const cfg = defaultConfig();
-    cfg.customLayers = [textLayer];
-    const t = dragTarget2(cfg, { left: false, center: false }, "custom-a1b2c3");
-    if (t?.kind !== "position") throw new Error("expected position form");
-    expect(t.box()).toBeNull();
-  });
-
-  it("keeps the offsetY form for logo/collab ids, unchanged by dragTarget2", () => {
-    const cfg = defaultConfig();
-    const t = dragTarget2(cfg, { left: false, center: false }, "logo");
-    expect(t?.kind).toBe("offsetY");
-    if (t?.kind !== "offsetY") throw new Error("expected offsetY form");
-    expect(t.get()).toBe(cfg.logo.offsetY ?? 0);
-  });
-
-  it("returns null for a locked logo", () => {
-    const cfg = defaultConfig();
-    cfg.logo.locked = true;
-    expect(dragTarget2(cfg, { left: false, center: false }, "logo")).toBeNull();
-  });
-
-});
-
-const m = (text: string, size: number) => text.length * size;
-
-describe("custom qr layer", () => {
-  const base: CustomQrLayer = {
-    id: "custom-qr1", name: "Custom QR", type: "qr",
-    value: "https://lolev.beer/beer/test",
-    size: 40, qrStyle: "square",
-    position: { anchor: "left", vAnchor: "top", offsetX: 0, offsetY: 0 },
-    style: { fill: "#000000", layer: "white" },
-  };
-
-  it("defaults to EC M: differs from an explicit L plan, matches an explicit M plan", () => {
-    const cfgDefault = defaultConfig();
-    cfgDefault.customLayers = [base];
-    const cfgL = defaultConfig();
-    cfgL.customLayers = [{ ...base, ecLevel: "L" }];
-    const cfgM = defaultConfig();
-    cfgM.customLayers = [{ ...base, ecLevel: "M" }];
-
-    const fillPaths = (cfg: typeof cfgDefault) =>
-      planLabel(cfg, m).filter((r): r is PlacedPaths => r.kind === "paths" && r.id === "custom-qr1");
-
-    const def = fillPaths(cfgDefault);
-    const l = fillPaths(cfgL);
-    const mLevel = fillPaths(cfgM);
-    expect(def).toEqual(mLevel);
-    expect(def).not.toEqual(l);
-
-    // Sanity: this is really EC-driven, not a fluke — qrShapes/qrPath for the
-    // same payload at M and L differ (M adds codewords -> a bigger matrix).
-    const shapesL = qrShapes(base.value, { style: "square", ecLevel: "L" });
-    const shapesM = qrShapes(base.value, { style: "square", ecLevel: "M" });
-    expect(qrPath(shapesM, base.size)).not.toBe(qrPath(shapesL, base.size));
-  });
-
-  it("emits a stroke-underlay path when styled with a stroke", () => {
-    const cfg = defaultConfig();
-    cfg.customLayers = [{ ...base, style: { ...base.style, stroke: "#ffffff", strokeWidth: 20 } }];
-    const items = planLabel(cfg, m).filter((r): r is PlacedPaths => r.kind === "paths" && r.id === "custom-qr1");
+    cfg.customLayers = [{ ...qr, ecLevel: "M", style: { ...style, stroke: "#ffffff", strokeWidth: 20 } }];
+    const items = plan(cfg).filter((p) => p.id === qr.id);
     expect(items).toHaveLength(2);
+    expect(items.map((p) => p.kind === "paths" && p.fill)).toEqual(["#ffffff", "#000000"]);
   });
 });
 
-describe("custom barcode layer", () => {
+describe("custom barcode migration", () => {
   const base: CustomBarcodeLayer = {
-    id: "custom-bc1", name: "Custom Barcode", type: "barcode",
-    symbology: "code-128", value: "LOLEV-123",
-    h: 30, moduleW: 1,
-    position: { anchor: "left", vAnchor: "top", offsetX: 0, offsetY: 0 },
-    style: { fill: "#000000", layer: "white" },
+    id: "custom-bc1", name: "Custom Barcode", type: "barcode", symbology: "code-128", value: "LOLEV-123",
+    h: 30, moduleW: 1, position, style,
   };
-
-  it("digits obey showDigits: default plans digits, false plans none", () => {
-    const cfgDefault = defaultConfig();
-    cfgDefault.customLayers = [base];
-    const withDigits = planLabel(cfgDefault, m)
-      .find((r): r is PlacedBarcode => r.kind === "barcode" && r.id === "custom-bc1");
-    expect(withDigits).toBeDefined();
-    expect(withDigits!.digits.length).toBeGreaterThan(0);
-
-    const cfgNoDigits = defaultConfig();
-    cfgNoDigits.customLayers = [{ ...base, showDigits: false }];
-    const noDigits = planLabel(cfgNoDigits, m)
-      .find((r): r is PlacedBarcode => r.kind === "barcode" && r.id === "custom-bc1");
-    expect(noDigits).toBeDefined();
-    expect(noDigits!.digits).toHaveLength(0);
-  });
-
-  it("an invalid payload emits nothing", () => {
+  const config = (patch: Partial<CustomBarcodeLayer> = {}) => {
     const cfg = defaultConfig();
-    cfg.customLayers = [{ ...base, symbology: "upc-a", value: "not-a-upc" }];
-    const item = planLabel(cfg, m).find((r) => r.id === "custom-bc1");
-    expect(item).toBeUndefined();
+    cfg.customLayers = [{ ...base, ...patch }];
+    return cfg;
+  };
+  it("prints the payload as upright digits by default, and suppresses only digits when requested", () => {
+    const withDigits = barcodeItem(config());
+    const without = barcodeItem(config({ showDigits: false }));
+    expect(withDigits.rotated).toBe(false);
+    expect(withDigits.digits.map((d) => d.text)).toEqual(["LOLEV-123"]);
+    expect(without.digits).toEqual([]);
+    expect(without.geo.bars).toEqual(withDigits.geo.bars);
   });
-
-  // Regression: barcodeDigitsFor's `measure` must be in MODULE units (it has
-  // no `mod` to convert with — see its own comment); the caller here was
-  // passing raw points, double-scaling an edge digit's (dir +-1) offset by
-  // moduleW a second time once `center` gets multiplied back by moduleW.
-  // Centered groups (dir 0, e.g. code-128's single group) never combine
-  // measure with the anchor, so only an edge digit — ean-13's leading digit
-  // here — exercises this: its offset FROM the module anchor is a pure
-  // points quantity (half the digit's measured width) and must stay the same
-  // in points whatever moduleW scales the anchor itself by.
-  it("keeps an edge digit's measure-based offset in points, independent of moduleW", () => {
-    const ean13Base: CustomBarcodeLayer = {
-      ...base, symbology: "ean-13", value: "4006381333931",
-    };
-    const build = (moduleW: number) => {
-      const cfg = defaultConfig();
-      cfg.customLayers = [{ ...ean13Base, moduleW }];
-      return planLabel(cfg, m)
-        .find((r): r is PlacedBarcode => r.kind === "barcode" && r.id === "custom-bc1")!;
-    };
-    const guides = labelGuides();
-    const textSize = ean13Base.h * (10 / 15); // layer.h * fontSize:barH ratio, matching plan.ts
-    const ptsWidth = m("4", textSize); // leading digit's measured width in points
+  it("reports invalid data instead of emitting an apparently valid symbol", () => {
+    const cfg = config({ symbology: "upc-a", value: "not-a-upc" });
+    expect(converted(cfg).errors[base.id]).toBeTruthy();
+    expect(plan(cfg).some((p) => p.id === base.id)).toBe(false);
+  });
+  it("does not double-scale an EAN edge digit's measured offset", () => {
     for (const moduleW of [1, 2]) {
-      const item = build(moduleW);
-      const lead = item.digits[0];
-      expect(lead.text).toBe("4");
-      // The layer's box now includes the quiet zone the leading digit sits in
-      // (see customBarcodeBox), so the -quiet module anchor lands exactly on
-      // the box's own left edge whatever moduleW is; the measure/2 term must
-      // still not scale — it's a fixed points offset either way.
-      const expectedX = guides.left + ptsWidth / 2;
-      expect(lead.x).toBeCloseTo(expectedX, 10);
+      const item = barcodeItem(config({ symbology: "ean-13", value: "4006381333931", moduleW }));
+      expect(item.digits[0].text).toBe("4");
+      // 28.68pt left guide + half a 20pt glyph, independent of module width.
+      expect(item.digits[0].x).toBeCloseTo(38.68, 10);
     }
   });
-
-  // Final fix wave (C1/I1): the template barcode is laid out sideways
-  // (modules along Y) and rotates every digit glyph 90°; a custom barcode
-  // layer is laid out upright (modules along X) and must NOT rotate its
-  // digits, or they collide with the bars. PlacedBarcode.rotated is what
-  // tells each backend which of the two placements to draw.
-  it("is laid out upright: rotated is false, unlike the template's true", () => {
-    const cfg = defaultConfig();
-    cfg.customLayers = [base];
-    const custom = planLabel(cfg, m)
-      .find((r): r is PlacedBarcode => r.kind === "barcode" && r.id === "custom-bc1")!;
-    expect(custom.rotated).toBe(false);
-
-    const template = barcodeItem(cfg, m);
-    expect(template.rotated).toBe(true);
-  });
-
-  // I1: the white-ink footprint used to cover the bars only — the digits'
-  // ink had no plate underneath it. It now adds one pill per digit group.
-  it("footprint includes one digit pill per digit group, in the upright layout, when showDigits is on", () => {
-    const cfg = defaultConfig();
-    cfg.customLayers = [base];
-    const withDigits = planLabel(cfg, m)
-      .find((r): r is PlacedBarcode => r.kind === "barcode" && r.id === "custom-bc1")!;
-    expect(withDigits.digits.length).toBeGreaterThan(0);
-    expect(withDigits.footprint.length).toBe(withDigits.geo.bars.length + withDigits.digits.length);
-
-    const cfgNoDigits = defaultConfig();
-    cfgNoDigits.customLayers = [{ ...base, showDigits: false }];
-    const noDigits = planLabel(cfgNoDigits, m)
-      .find((r): r is PlacedBarcode => r.kind === "barcode" && r.id === "custom-bc1")!;
-    expect(noDigits.digits).toHaveLength(0);
-    expect(noDigits.footprint.length).toBe(noDigits.geo.bars.length);
-
-    // The pill's rect matches the hand-computed upright formula: x spans the
-    // run's centered width, yTop/h span the font box (FONT_ASC/FONT_DESC at
-    // the item's own textSize) around the baseline, each outset by S.
+  it("reserves space for each digit group only while digits are shown", () => {
+    const withDigits = barcodeItem(config());
+    const without = barcodeItem(config({ showDigits: false }));
+    expect(withDigits.footprint).toHaveLength(withDigits.geo.bars.length + 1);
+    expect(without.footprint).toHaveLength(without.geo.bars.length);
     const d = withDigits.digits[0];
     const pill = withDigits.footprint[withDigits.geo.bars.length];
-    const S = withDigits.S;
-    const x0 = d.x - d.w / 2 - S;
-    const x1 = d.x + d.w / 2 + S;
-    const y0 = d.y - FONT_ASC * withDigits.textSize - S;
-    const y1 = d.y + FONT_DESC * withDigits.textSize + S;
-    expect(pill.x).toBeCloseTo(x0, 10);
-    expect(pill.w).toBeCloseTo(x1 - x0, 10);
-    expect(pill.yTop).toBeCloseTo(y0, 10);
-    expect(pill.h).toBeCloseTo(y1 - y0, 10);
+    expect(pill.x).toBeLessThanOrEqual(d.x - d.w / 2);
+    expect(pill.x + pill.w).toBeGreaterThanOrEqual(d.x + d.w / 2);
+    expect(pill.yTop).toBeLessThan(d.y);
+    expect(pill.yTop + pill.h).toBeGreaterThan(d.y);
   });
 });
 
-describe("no custom layers -> byte-identical pre-feature plan", () => {
-  it("matches a plan built with customLayers entirely absent", () => {
-    const cfgAbsent = defaultConfig();
-    const cfgEmpty = defaultConfig();
-    cfgEmpty.customLayers = [];
-    expect(planLabel(cfgEmpty, m)).toEqual(planLabel(cfgAbsent, m));
-  });
+it("keeps custom-layer order as paint order through conversion and resolution", () => {
+  const cfg = defaultConfig();
+  cfg.customLayers = ["a", "b"].map((id) => ({
+    id: `custom-${id}`, name: id, type: "text", size: 10, position, line: { text: id, ...style },
+  }));
+  const ids = () => plan(cfg).filter((p) => p.id.startsWith("custom-")).map((p) => p.id);
+  expect(ids()).toEqual(["custom-a", "custom-b"]);
+  cfg.customLayers.reverse();
+  expect(ids()).toEqual(["custom-b", "custom-a"]);
 });
 
-describe("custom layer order is z-order (Task 4)", () => {
-  it("custom layer order is z-order: a later layer plans on top", () => {
-    const cfg = defaultConfig();
-    const layer = (id: `custom-${string}`, text: string) => ({
-      id, name: text, type: "text" as const, size: 10,
-      position: { anchor: "left" as const, vAnchor: "top" as const, offsetX: 0, offsetY: 0 },
-      line: { text, fill: "#000000" as const, layer: "white" as const },
-    });
-    cfg.customLayers = [layer("custom-a", "A"), layer("custom-b", "B")];
-    const ids = (c: LabelConfig) =>
-      planLabel(c, m).filter((p) => p.id.startsWith("custom-")).map((p) => p.id);
-    expect(ids(cfg)).toEqual(["custom-a", "custom-b"]);
-    const swapped = structuredClone(cfg);
-    swapped.customLayers = [cfg.customLayers[1], cfg.customLayers[0]];
-    expect(ids(swapped)).toEqual(["custom-b", "custom-a"]);
-  });
-});
-
-describe("minModuleWarning (P4)", () => {
-  it("fires under 0.72pt and stays quiet at 1pt", () => {
-    expect(minModuleWarning("code-128", 0.5)).toMatch(/module/i);
-    expect(minModuleWarning("code-128", 1)).toBeNull();
-  });
+it("warns about a physically narrow module without rejecting an ordinary one", () => {
+  expect(minModuleWarning("code-128", 0.5)).toMatch(/module/i);
+  expect(minModuleWarning("code-128", 1)).toBeNull();
 });

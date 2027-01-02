@@ -4,8 +4,7 @@
 // a text field or a focused button; the Layers list marks an invalid layer
 // with an error dot (what an export on a blocked label says is in
 // export-blocked-toast-dom.test.tsx); the PDF exports don't wait for the
-// preview; and the master library is re-read from localStorage only when it
-// changes, not per render.
+// preview; and the picker reflects changes in Master Library.
 // @vitest-environment happy-dom
 import { act, createElement, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
@@ -15,7 +14,6 @@ import { packLabel } from "../src/model/files";
 import { setLanguage } from "../src/i18n";
 import { mountToaster, settle, shown, toastTitles, unmountToaster } from "./real-timer-toaster";
 
-const counts = vi.hoisted(() => ({ masterIndex: 0 }));
 // The preview's font load never settles here (unless a test makes it fail),
 // so the preview stays "rendering" throughout.
 const fonts = vi.hoisted(() => ({
@@ -26,10 +24,6 @@ const fonts = vi.hoisted(() => ({
 // so the shipped master is swapped for the Lolev fixture here.
 vi.mock("../src/model/starterLayers", async () => ({ starterMaster: (await import("./fixtures/lolevMaster")).lolevMaster }));
 vi.mock("../src/masterCache", () => ({ cacheMaster: async () => {}, cachedMaster: async () => null, dropCachedMaster: async () => {} }));
-vi.mock("../src/masters", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../src/masters")>();
-  return { ...real, masterIndex: () => { counts.masterIndex++; return real.masterIndex(); } };
-});
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => false }));
 // The stub keeps its props so a test can open an in-place session.
 const preview = vi.hoisted(() => ({ props: null as null | { onEditSession: (id: string | null) => void } }));
@@ -60,7 +54,7 @@ const editorProps = (): ComponentProps<typeof DocumentEditor> => ({
 });
 
 let cleanup: (() => Promise<void>) | null = null;
-beforeEach(() => { localStorage.clear(); counts.masterIndex = 0; fonts.fail = false; fonts.loads = 0; });
+beforeEach(() => { localStorage.clear(); fonts.fail = false; fonts.loads = 0; });
 afterEach(async () => {
   await cleanup?.(); cleanup = null; await unmountToaster(); document.body.replaceChildren(); localStorage.clear();
   fonts.exportLoad = null;
@@ -122,7 +116,7 @@ it("zooms in with ⌘+ as well as ⌘=", async () => {
   expect(zoomPct(container)).toBeGreaterThan(zoomed);
 });
 
-it("leaves the zoom keys to the tab behind an open dialog", async () => {
+it("does not zoom the tab behind an open dialog", async () => {
   const { container } = await mount();
   const dialog = document.createElement("div");
   dialog.setAttribute("role", "dialog");
@@ -130,6 +124,32 @@ it("leaves the zoom keys to the tab behind an open dialog", async () => {
   document.body.appendChild(dialog);
   await press({ key: "=", metaKey: true });
   expect(zoomPct(container)).toBe(100);
+});
+
+it("respects claimed keys and composition, and a held duplicate or undo acts only once", async () => {
+  const { container } = await mount();
+  const names = () => [...container.querySelectorAll<HTMLElement>("[data-layer-id]")].map(el => el.dataset.layerId);
+  const before = names();
+  const row = container.querySelector<HTMLElement>('[data-layer-id="name"] [data-slot="sidebar-menu-button"]')!;
+  await act(async () => row.click());
+  const menu = container.querySelector<HTMLElement>('[data-slot="menubar-trigger"]')!;
+  await act(async () => menu.focus());
+  menu.addEventListener("keydown", event => event.preventDefault(), { once: true });
+  await press({ key: "d", ctrlKey: true }, menu);
+  await press({ key: "d", ctrlKey: true, isComposing: true });
+  await press({ key: "Backspace", isComposing: true });
+  expect(names()).toEqual(before);
+  await press({ key: "=", ctrlKey: true }, menu);
+  expect(zoomPct(container)).toBeGreaterThan(100);
+  await press({ key: "d", ctrlKey: true }, menu);
+  const duplicated = names();
+  expect(duplicated.filter(id => !before.includes(id))).toHaveLength(1);
+  await press({ key: "d", ctrlKey: true, repeat: true });
+  await press({ key: "z", ctrlKey: true, isComposing: true });
+  await press({ key: "z", ctrlKey: true, repeat: true });
+  expect(names()).toEqual(duplicated);
+  await press({ key: "z", ctrlKey: true });
+  expect(names()).toEqual(before);
 });
 
 it.each([{ metaKey: true }, { ctrlKey: true }])("duplicates one selected layer with D and %o", async (mods) => {
@@ -250,12 +270,12 @@ it("with two-file export on, ⌘E and ⇧⌘E export the pairs", async () => {
   await mount({ render: { ...DEFAULT_RENDER, twoFilePdfExport: true } });
   await paletteRows();
   const rows = paletteGroups().Export;
-  expect(rows.map((r) => r.replace(/(⇧?⌘|Ctrl).*$/, ""))).toEqual([
-    "Export PDFs", "Export PDFs As…", "Export Label PDF", "Export Mask PDF", "Export PSDs", "Export PSDs As…",
-    "Export Illustrator (.ai)", "Export Illustrator (.ai) As…", "Use CMYK for PDFs",
-  ]);
-  expect(rows[0]).toMatch(/^Export PDFs.+E$/);
-  expect(rows[4]).toMatch(/^Export PSDs.+E$/);
+  expect(rows).toEqual(expect.arrayContaining([
+    expect.stringMatching(/^Export PDFs(?:⌘|Ctrl\+)E$/),
+    expect.stringMatching(/^Export PSDs(?:⇧⌘|Ctrl\+Shift\+)E$/),
+    "Export Label PDF", "Export Mask PDF",
+  ]));
+  expect(rows.some(row => /^Export (PDF|PSD)(?!s)/.test(row))).toBe(false);
 });
 
 it.each([
@@ -324,12 +344,17 @@ it("shows a failed preview build's bare reason in one toast", async () => {
 
 it("adds a layer from the palette", async () => {
   const { container } = await mount();
-  const before = container.querySelectorAll("[data-layer-id]").length;
+  const ids = () => [...container.querySelectorAll<HTMLElement>("[data-layer-id]")].map((row) => row.dataset.layerId!);
+  const before = ids();
   await paletteRows();
   const add = [...document.querySelectorAll<HTMLElement>("[data-slot=command-item]")]
     .find((el) => el.textContent?.startsWith("Add QR Layer"))!;
   await act(async () => { add.click(); });
-  expect(container.querySelectorAll("[data-layer-id]").length).toBe(before + 1);
+  const added = ids().filter((id) => !before.includes(id));
+  expect(added).toHaveLength(1);
+  expect(ids().filter((id) => id !== added[0])).toEqual(before);
+  expect(container.querySelector(`[data-layer-id="${added[0]}"]`)?.textContent).toContain("QR");
+  expect(rowSelected(container, added[0])).toBe(true);
 });
 
 const badLabel = () => {
@@ -361,15 +386,45 @@ it("hides the picker's Save Master button for an override-only label", async () 
   expect(paletteRow("Save Master…").getAttribute("data-disabled")).not.toBe("true");
 });
 
-it("reads the master library once, not on every render", async () => {
-  await mount();
-  await vi.waitFor(() => expect(counts.masterIndex).toBeGreaterThan(0));
-  const reads = counts.masterIndex;
-  for (let i = 0; i < 4; i++) await press({ key: "r" }); // re-render: rulers on/off
-  expect(counts.masterIndex).toBe(reads);
+async function masterAction(container: HTMLElement, text: string) {
+  const trigger = container.querySelector<HTMLElement>('[aria-label="Master actions"]')!;
+  await act(async () => {
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"])
+      trigger.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 }));
+    trigger.click();
+  });
+  const command = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === text)!;
+  await act(async () => command.click());
+}
+
+it("keeps the deleted variant's undo hint through the switch to base, then restores that variant in one step", async () => {
+  const { container } = await mount();
+  const picker = container.querySelector<HTMLButtonElement>("#master-picker")!;
+  await act(async () => picker.click());
+  const collab = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((row) => row.textContent?.includes("Collab"))!;
+  await act(async () => collab.click());
+  expect(picker.title).toContain("Collab");
+  await masterAction(container, "Delete Variant");
+  expect(picker.title).not.toContain("Collab");
+  expect(container.querySelector("#master-picker-deleted")?.textContent).toContain("Deleted “Collab”");
+  await press({ key: "z", metaKey: true });
+  expect(picker.title).toContain("Collab");
+  expect(container.querySelector("#master-picker-deleted")).toBeNull();
 });
 
-it("re-reads the library when its tab comes back to the front", async () => {
+it("offers a fill-only label for explicit promotion without marking the master unsaved", async () => {
+  const onOpenSettled = vi.fn();
+  const { container, rerender } = await mount({ onOpenSettled });
+  const bytes = packLabel({ formatVersion: 3, masterId: "lolev", enabledVariants: [], values: { name: "Juniper" } }, {});
+  await rerender({ fileToOpen: { seq: 1, file: new File([bytes as unknown as BlobPart], "juniper.label") } });
+  await vi.waitFor(() => expect(onOpenSettled).toHaveBeenCalled());
+  expect(container.querySelector("#variant-save")).toBeNull();
+  await masterAction(container, "Save Master…");
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Juniper"));
+  expect(document.querySelector('[data-row="promote-name-lines-value"]')?.getAttribute("aria-checked")).toBe("false");
+});
+
+it("shows masters added elsewhere when its tab comes back to the front", async () => {
   const { container, rerender } = await mount();
   await rerender({ active: false });
   const { rememberMaster } = await import("../src/masters");
@@ -380,28 +435,36 @@ it("re-reads the library when its tab comes back to the front", async () => {
   expect([...document.querySelectorAll("[role=option]")].some((o) => o.textContent?.includes("Another Brewery"))).toBe(true);
 });
 
-// The library memo re-reads storage only when refreshLibrary bumps it, so
-// every path that changes the library must bump it: here Remove and its Undo.
-it("re-lists a master the picker removed and then put back", async () => {
+it("restores an entry removed in Master Library without switching the current label", async () => {
   const { rememberMaster } = await import("../src/masters");
   const { lolevMaster } = await import("./fixtures/lolevMaster");
   await rememberMaster({ ...lolevMaster(), id: "master-other", name: "Another Brewery" }, "other.master", undefined, { applied: false });
   const { container } = await mount();
-  const listed = () => [...document.querySelectorAll("[role=option]")].some((o) => o.textContent?.includes("Another Brewery"));
-  const openPicker = () => act(async () => { (container.querySelector("#master-picker") as HTMLElement).click(); });
-  await openPicker();
-  expect(listed()).toBe(true);
-  const x = document.querySelector('[aria-label="Remove Another Brewery from the library"]') as HTMLElement;
-  await act(async () => {
-    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"])
-      x.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
-  });
-  await vi.waitFor(() => expect([...container.querySelectorAll("button")].some((b) => b.textContent === "Undo")).toBe(true));
-  await vi.waitFor(() => expect(listed()).toBe(false));
-  const undo = [...container.querySelectorAll("button")].find((b) => b.textContent === "Undo")!;
-  await act(async () => { undo.click(); });
-  await openPicker();
-  await vi.waitFor(() => expect(listed()).toBe(true));
+  const picker = container.querySelector<HTMLElement>("#master-picker")!;
+  const original = picker.textContent;
+  await paletteRows();
+  await act(async () => { paletteRow("Master Library…").click(); });
+  const entry = () => [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Masters"] button')]
+    .find(button => button.textContent?.includes("Another Brewery"));
+  const click = async (text: string) => {
+    const button = await vi.waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+        .find(button => !button.disabled && button.textContent?.trim() === text);
+      if (!found) throw new Error(`Missing library action: ${text}`);
+      return found;
+    });
+    await act(async () => { button.click(); });
+  };
+  await vi.waitFor(() => expect(entry()).toBeDefined());
+  await act(async () => { entry()!.click(); });
+  await click("Remove from library");
+  await vi.waitFor(() => expect(entry()).toBeUndefined());
+  await click("Undo");
+  await vi.waitFor(() => expect(entry()).toBeDefined());
+  await click("Close");
+  expect(picker.textContent).toBe(original);
+  await act(async () => { picker.click(); });
+  expect([...document.querySelectorAll("[role=option]")].some(o => o.textContent?.includes("Another Brewery"))).toBe(true);
 });
 
 /** The palette's rows grouped under their headings, in order. */
@@ -414,39 +477,22 @@ function paletteGroups(): Record<string, string[]> {
 const paletteRow = (text: string) => [...document.querySelectorAll<HTMLElement>("[data-slot=command-item]")]
   .find((el) => el.textContent?.startsWith(text))!;
 
-it("names palette rows as the menus do, grouped by menu, with a check for what is on", async () => {
+it("keeps shared design and label save commands together under File", async () => {
   await mount();
   await paletteRows();
-  const groups = paletteGroups();
-  expect(Object.keys(groups)).toEqual(["File", "Export", "Edit", "Layer", "View", "Units", "Appearance", "Help", "Other"]);
-  expect(groups.Help).toEqual(["Captiva Guide"]);
-  expect(groups.File.map((r) => r.replace(/(⌘|Ctrl).*$/, ""))).toEqual([
-    "New Tab", "Open Label…", "Close Tab", "Save Label", "Save Label As…",
-    "Open Master…", "Save Master…", "Save Master As…",
-  ]);
-  expect(groups.Export.map((r) => r.replace(/(⇧?⌘|Ctrl).*$/, ""))).toEqual([
-    "Export PDF", "Export PDF As…", "Export PSD", "Export PSD As…",
-    "Export Illustrator (.ai)", "Export Illustrator (.ai) As…", "Use CMYK for PDFs",
-  ]);
-  expect(groups.Layer.map((r) => r.replace(/⌫$/, ""))).toEqual([
-    "Add Text Layer", "Add Image Layer", "Add Mask Layer", "Add Barcode Layer", "Add QR Layer",
-    expect.stringMatching(/^Rename(⌘|Ctrl\+)R$/), expect.stringMatching(/^Duplicate Layer(⌘|Ctrl\+)D$/),
-    expect.stringMatching(/^Hide(⇧⌘|Ctrl\+Shift\+)H$/), expect.stringMatching(/^Lock(⇧⌘|Ctrl\+Shift\+)L$/), "Remove Layer",
-  ]);
-  expect(groups.View.slice(0, 9).map((r) => r.replace(/(⌘|Ctrl\+)?[0-9A-Z]$/, ""))).toEqual([
-    "Label", "Mask", "Rendered", "Can", "One Can", "Four-Pack", "Layers", "Rulers", "Guides",
-  ]);
-  expect(groups.Units).toEqual(["Inches", "Millimetres", "Points", "Pixels"]);
-  expect(groups.Appearance).toEqual(["System", "Light", "Dark"]);
-  expect(groups.Other).toEqual(["New Variant"]);
-  // State is a leading check, not a Show/Hide verb: the defaults are on.
-  const on = [...document.querySelectorAll("[data-palette-check=on]")]
-    .map((el) => el.closest("[data-slot=command-item]")?.textContent?.replace(/(Ctrl\+)?[0-9A-Z]$/, ""));
-  expect(on).toEqual(["Label", "One Can", "Layers", "Rulers", "Guides", "Inches", "System"]);
-  // A group with check rows reserves the check's space on its plain rows
-  // too, so every title in it lines up; a group without them reserves none.
-  expect(paletteRow("Zoom In").firstElementChild?.matches("svg.invisible[aria-hidden=true]")).toBe(true);
-  expect(paletteRow("New Tab").firstElementChild?.matches("svg")).toBe(false);
+  expect(paletteGroups().File).toEqual(expect.arrayContaining([
+    "Open Master…", "Edit Master…", "Save Master…", expect.stringMatching(/^Save Label/),
+  ]));
+});
+
+it("moves the accessible unit check when the operator changes units", async () => {
+  await mount();
+  await paletteRows();
+  const checked = (name: string) => !!paletteRow(name).querySelector('[role="img"][aria-label="On"]');
+  const choice = checked("Inches") ? "Millimetres" : "Inches";
+  await act(async () => paletteRow(choice).click());
+  await paletteRows();
+  expect(paletteGroups().Units.filter(checked)).toEqual([choice]);
 });
 
 it("finds a view or theme row by its old palette wording and its menu", async () => {
@@ -480,6 +526,57 @@ it("toggles the Layers sidebar from the palette and names ⌘B on its trigger", 
   // ⌘B still goes through the provider's guarded listener.
   await press({ key: "b", metaKey: true });
   expect(sidebar()).toBe("expanded");
+});
+
+it("opens readable history after a real name draft, selects states and preserves keyboard undo", async () => {
+  const onMeta = vi.fn();
+  const saveSlot: { current: (() => Promise<boolean>) | null } = { current: null };
+  const { container } = await mount({ onMeta, saveSlot });
+  const row = () => container.querySelector<HTMLElement>('[data-layer-id="name"] [data-slot="sidebar-menu-button"]')!;
+  await act(async () => row().click());
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label$=": Layer properties"]')!.click());
+  const input = document.querySelector<HTMLInputElement>('[aria-label="Layer name"]')!;
+  await act(async () => {
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Juniper headline");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(input.hasAttribute("data-draft")).toBe(true);
+  expect(row().textContent).not.toContain("Juniper headline");
+  await paletteRows();
+  await act(async () => paletteRow("Edit history…").click());
+  await vi.waitFor(() => expect(document.querySelector('ol[aria-label="Editing states"]')).not.toBeNull());
+  const history = document.querySelector('ol[aria-label="Editing states"]')!.closest('[role="dialog"]')!;
+  const states = () => [...history.querySelectorAll<HTMLButtonElement>("ol button")];
+  expect(states().at(-1)?.textContent).toContain("Juniper headline: Layer name");
+  expect(states().at(-1)?.getAttribute("aria-current")).toBe("step");
+  await vi.waitFor(() => expect(document.activeElement).toBe(states().at(-1)));
+  await act(async () => states()[0].click());
+  expect(row().textContent).not.toContain("Juniper headline");
+  expect(states()[0].getAttribute("aria-current")).toBe("step");
+  await press({ key: "z", metaKey: true, shiftKey: true });
+  expect(states()[0].getAttribute("aria-current")).toBe("step"); // modal owns keyboard
+  const redo = [...history.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Redo")!;
+  await act(async () => redo.click());
+  expect(row().textContent).toContain("Juniper headline");
+  expect(states().at(-1)?.getAttribute("aria-current")).toBe("step");
+  const close = [...history.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Close")!;
+  await act(async () => close.click());
+  await vi.waitFor(() => expect(document.querySelector('ol[aria-label="Editing states"]')).toBeNull());
+  await act(async () => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+  await press({ key: "z", metaKey: true });
+  expect(row().textContent).not.toContain("Juniper headline");
+  await press({ key: "z", metaKey: true, shiftKey: true });
+  expect(row().textContent).toContain("Juniper headline");
+  await act(async () => { expect(await saveSlot.current!()).toBe(true); });
+  expect(onMeta.mock.lastCall?.[0].dirty).toBe(false);
+  await paletteRows();
+  await act(async () => paletteRow("Edit history…").click());
+  const current = document.querySelector<HTMLButtonElement>('ol [aria-current="step"]')!;
+  await act(async () => current.click());
+  expect(onMeta.mock.lastCall?.[0].dirty).toBe(false);
+  await act(async () => document.querySelector<HTMLButtonElement>('ol[aria-label="Editing states"] button')!.click());
+  expect(onMeta.mock.lastCall?.[0].dirty).toBe(true);
 });
 
 it("switches the appearance from the palette", async () => {

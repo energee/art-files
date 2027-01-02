@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PDFDocument } from "pdf-lib";
 import { PNG } from "pngjs";
-import { expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { SHIPPED_BLEED_IN, withGeometry } from "../src/layout";
 import { buildAiFile } from "../src/pdf/build";
 import { planLayers } from "../src/planLayers";
@@ -14,10 +14,11 @@ import { separate } from "./print-plates";
 
 // Probe known interiors in points, independent of the live-text reference
 // used by the 600 dpi comparison. Each separation reports 0 for full ink.
-async function samplePlates({ items, input }: AiFixture) {
+async function samplePlates(source: AiFixture | Uint8Array) {
+  const bytes = source instanceof Uint8Array ? source : await buildAiFile(source.items, source.input);
   const dir = mkdtempSync(join(tmpdir(), "ai-matrix-"));
   try {
-    const plates = separate(dir, "label", await buildAiFile(items, input), 144);
+    const plates = separate(dir, "label", bytes, 144);
     return (plate: string, x: number, y: number) => {
       const image = plates.get(plate)!;
       return 255 - image.data[Math.floor(y * 2) * image.width + Math.floor(x * 2)];
@@ -118,25 +119,41 @@ it("retains all five mask tints with partial and zero alpha over both bare stock
   expect([138, 162, 186].map((x) => ink("White Ink", x, 238))).toEqual([255, 255, 255]);
 });
 
-it("renders only enabled master and Collab layers, without moving the remaining artwork", async () => {
-  const render = async (collab: boolean, hideLogo: boolean) => {
+describe("shipped master artwork in Illustrator", () => {
+  const render = (collab: boolean, hideLogo = false) => {
     const { items, input } = shippedFixture(collab, hideLogo);
-    return processRaster(await buildAiFile(items, input), 72);
+    return buildAiFile(items, input);
   };
-  const off = await render(false, false), on = await render(true, false), disabled = await render(false, true);
+  let original: Uint8Array;
+  let off: Awaited<ReturnType<typeof processRaster>>;
+  beforeAll(async () => {
+    original = await render(false);
+    off = await processRaster(original, 72);
+  }, 15_000);
+
   const inkIn = (r: typeof off, x: number, y: number, w: number, h: number) => {
     let count = 0;
     for (let row = y; row < y + h; row++) for (let col = x; col < x + w; col++)
       if (r.data[(row * r.width + col) * 3 + 1] < 240) count++;
     return count;
   };
-  expect(inkIn(off, 270, 160, 46, 45)).toBeGreaterThan(0);
-  expect(inkIn(disabled, 270, 160, 46, 45)).toBe(0);
-  expect(inkIn(off, 270, 212, 46, 21)).toBe(0);
-  expect(inkIn(on, 270, 212, 46, 21)).toBeGreaterThan(0);
-  expect(inkIn(on, 270, 160, 46, 45)).toBe(inkIn(off, 270, 160, 46, 45));
-  // The o in the wordmark has a small open counter inside its black keyline.
-  const ink = await samplePlates(shippedFixture(false));
-  expect(ink("Black", 253, 38.5)).toBe(0);
-  expect(ink("Black", 254.5, 38.5)).toBe(255);
-}, 15_000);
+
+  it("omits the disabled logo from process artwork", async () => {
+    const disabled = await processRaster(await render(false, true), 72);
+    expect(inkIn(off, 270, 160, 46, 45)).toBeGreaterThan(0);
+    expect(inkIn(disabled, 270, 160, 46, 45)).toBe(0);
+  }, 15_000);
+
+  it("adds Collab artwork without moving the original logo", async () => {
+    const on = await processRaster(await render(true), 72);
+    expect(inkIn(off, 270, 212, 46, 21)).toBe(0);
+    expect(inkIn(on, 270, 212, 46, 21)).toBeGreaterThan(0);
+    expect(inkIn(on, 270, 160, 46, 45)).toBe(inkIn(off, 270, 160, 46, 45));
+  }, 15_000);
+
+  it("keeps the open counter of the wordmark’s o inside the black keyline", async () => {
+    const ink = await samplePlates(original);
+    expect(ink("Black", 253, 38.5)).toBe(0);
+    expect(ink("Black", 254.5, 38.5)).toBe(255);
+  }, 15_000);
+});

@@ -29,10 +29,13 @@ it("a success toast shows its title and fades after 4 s", () => {
   show(() => notify.success("Saved Lupula.pdf"));
   expect(text()).toContain("Saved Lupula.pdf");
 
-  advance(3900);
+  advance(3999);
   expect(text()).toContain("Saved Lupula.pdf");
+  expect(document.querySelector("[data-sonner-toast]")!.getAttribute("data-removed")).toBe("false");
 
-  advance(100 + EXIT_MS);
+  advance(1);
+  expect(document.querySelector("[data-sonner-toast]")!.getAttribute("data-removed")).toBe("true");
+  advance(EXIT_MS);
   expect(text()).not.toContain("Saved Lupula.pdf");
 });
 
@@ -75,10 +78,13 @@ it("an info toast stays 8 s, longer than a success", () => {
   mount();
   show(() => notify.info("Switched to “Lolev”"));
 
-  advance(7900);
+  advance(7999);
   expect(text()).toContain("Switched to “Lolev”");
+  expect(document.querySelector("[data-sonner-toast]")!.getAttribute("data-removed")).toBe("false");
 
-  advance(100 + EXIT_MS);
+  advance(1);
+  expect(document.querySelector("[data-sonner-toast]")!.getAttribute("data-removed")).toBe("true");
+  advance(EXIT_MS);
   expect(text()).not.toContain("Switched to “Lolev”");
 });
 

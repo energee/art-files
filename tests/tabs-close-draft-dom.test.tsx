@@ -4,8 +4,11 @@
 // sweep after a quit's export wait commits it too (#777).
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
-import { createRoot } from "react-dom/client";
-import { afterAll, expect, it, vi } from "vitest";
+import { createRoot, type Root } from "react-dom/client";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Window } from "@tauri-apps/api/window";
+import { notify } from "../src/notify";
 
 const ipc = vi.hoisted(() => ({ destroyed: 0 }));
 const { clearMocks, mockIPC, mockWindows } = await import("@tauri-apps/api/mocks");
@@ -30,30 +33,49 @@ const { emit } = await import("@tauri-apps/api/event");
 const { default: TabsShell } = await import("../src/TabsShell");
 const { exportBegan, exportEnded } = await import("../src/exportsRunning");
 
-afterAll(() => { clearMocks(); delete (globalThis as { isTauri?: boolean }).isTauri; });
+let root: Root;
+let host: HTMLDivElement;
+let closeListener: Promise<UnlistenFn> | undefined;
+const subscribe = Window.prototype.onCloseRequested;
+vi.spyOn(Window.prototype, "onCloseRequested").mockImplementation(function (this: Window, handler) {
+  closeListener = subscribe.call(this, handler);
+  return closeListener;
+});
+beforeEach(async () => {
+  closeListener = undefined;
+  ipc.destroyed = 0;
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => { root.render(createElement(TabsShell)); });
+  await vi.waitFor(() => expect(closeListener).toBeDefined());
+  await closeListener;
+});
+afterEach(async () => {
+  await act(async () => { root.unmount(); });
+  host.remove();
+});
+afterAll(() => {
+  vi.restoreAllMocks();
+  clearMocks();
+  delete (globalThis as { isTauri?: boolean }).isTauri;
+});
 
 it("a window close commits the focused draft, then prompts rather than closing", async () => {
-  const host = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(host);
-  await act(async () => { root.render(createElement(TabsShell)); await new Promise((r) => setTimeout(r, 20)); });
   (host.querySelector("input[data-draft]") as HTMLInputElement).focus();
-  await act(async () => { await emit("tauri://close-requested"); await new Promise((r) => setTimeout(r, 20)); });
+  await act(async () => { await emit("tauri://close-requested"); });
+  await vi.waitFor(() => expect(document.body.textContent).toContain("will be lost"));
   expect(ipc.destroyed).toBe(0);
-  expect(document.body.textContent).toContain("will be lost");
-  await act(async () => { root.unmount(); });
 });
 
 it("a draft typed while a quit waits on an export is committed and prompted for when it ends (#777)", async () => {
-  ipc.destroyed = 0;
-  const host = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(host);
-  const settle = () => new Promise((r) => setTimeout(r, 20));
-  await act(async () => { root.render(createElement(TabsShell)); await settle(); });
-  await act(async () => { exportBegan(); await settle(); });
-  await act(async () => { await emit("tauri://close-requested"); await settle(); });
+  const waiting = vi.spyOn(notify, "warning");
+  await act(async () => { exportBegan(); });
+  await act(async () => { await emit("tauri://close-requested"); });
+  await vi.waitFor(() => expect(waiting).toHaveBeenCalledWith(
+    "Closing when the export finishes", expect.any(Object),
+  ));
   (host.querySelector("input[data-draft]") as HTMLInputElement).focus();
-  await act(async () => { exportEnded(false); await settle(); });
+  await act(async () => { exportEnded(false); });
+  await vi.waitFor(() => expect(document.body.textContent).toContain("will be lost"));
   expect(ipc.destroyed).toBe(0);
-  expect(document.body.textContent).toContain("will be lost");
-  await act(async () => { root.unmount(); });
 });

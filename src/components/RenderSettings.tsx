@@ -1,15 +1,17 @@
 // RenderSettings.tsx — the fields on the Settings page, in the groups the
-// sidebar lists (SETTINGS_GROUPS): Language, Output (what gets built) and
+// sidebar lists (SETTINGS_GROUPS): Language, Keyboard, Output (what gets built) and
 // Can preview (how the 3D can presents it). The theme lives in
 // View → Appearance and the ⌘K palette.
 import { useRef } from "react";
 import { LABEL_SHORT_IN, LABEL_WIDE_IN } from "@/layout";
+import { roundToStep } from "@/numeric";
 import { BLEED_DRAG_STEP_IN, BLEED_STEP_IN, displayBleedIn, SETTINGS_GROUPS, type RenderSettings as Settings } from "@/settings";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ScrubField } from "./ScrubField";
 import { PrinterProfileField } from "./PrinterProfileField";
-import { useTranslation } from "@/i18n";
-import { languages, useLanguage, type LanguagePreference } from "@/i18n";
+import { languages, useLanguage, useTranslation, type LanguagePreference } from "@/i18n";
+import { useViewPrefs } from "@/useViewPrefs";
+import { SwitchRow } from "./LayerInspectorControls";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 
 /** `id` is a SETTINGS_GROUPS id: the sidebar scrolls to `#settings-<id>`. */
@@ -23,6 +25,7 @@ function Group({ id, title, children }: { id: (typeof SETTINGS_GROUPS)[number]["
 export function RenderSettings({ value, onChange }: { value: Settings; onChange: (v: Settings) => void }) {
   const { t } = useTranslation();
   const { preference, setLanguage } = useLanguage();
+  const { singleKeyShortcuts, setSingleKeyShortcuts } = useViewPrefs(true);
   const languageItems = [{ value: "system", label: t("Use system language") }, ...languages];
   const latest = useRef({ value, onChange });
   latest.current = { value, onChange };
@@ -43,6 +46,10 @@ export function RenderSettings({ value, onChange }: { value: Settings; onChange:
           </SelectGroup>
         </SelectContent>
       </Select>
+    </Group>
+    <Group id="keyboard" title={t("Keyboard")}>
+      <SwitchRow label={t("Single-key shortcuts (1–4, R, G)")}
+        checked={singleKeyShortcuts} onChange={setSingleKeyShortcuts} />
     </Group>
     <Group id="output" title={t("Output")}>
       <ScrubField id="doc-dpi" label={t("PSD resolution")} unit="dpi" value={value.dpi}
@@ -75,11 +82,11 @@ export function RenderSettings({ value, onChange }: { value: Settings; onChange:
     </Group>
     <Group id="can-preview" title={t("Can preview")}>
       <ScrubField id="doc-corner-radius" label={t("Corner radius")} unit={'"'}
-        value={Number((value.cornerRadius * LABEL_SHORT_IN / 100).toFixed(4))}
+        value={roundToStep(value.cornerRadius * LABEL_SHORT_IN / 100, 0.0625)}
         min={0} max={LABEL_SHORT_IN * 0.05} step={0.0625}
         onChange={(v) => set({ cornerRadius: v / LABEL_SHORT_IN * 100 })} />
       <ScrubField id="doc-edge-softness" label={t("Edge softness")} unit={'"'}
-        value={Number((value.edgeSoftness * LABEL_WIDE_IN / 100).toFixed(3))}
+        value={roundToStep(value.edgeSoftness * LABEL_WIDE_IN / 100, 0.001)}
         min={0} max={LABEL_WIDE_IN * 0.01} step={0.001}
         onChange={(v) => set({ edgeSoftness: v / LABEL_WIDE_IN * 100 })} />
     </Group>

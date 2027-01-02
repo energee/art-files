@@ -86,6 +86,26 @@ it("renders the strip as a tablist with one selected tab", async () => {
   expect(tabs().map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "true"]);
 });
 
+it("connects each tab to its document panel", async () => {
+  await act(async () => { mocks.newTab?.(); });
+  for (const tab of tabs()) {
+    const panel = document.getElementById(tab.getAttribute("aria-controls")!);
+    expect(panel?.getAttribute("role")).toBe("tabpanel");
+    expect(panel?.getAttribute("aria-labelledby")).toBe(tab.id);
+  }
+});
+
+it.each([{ isComposing: true }, { keyCode: 229 }])("does not close or move tabs during IME composition (%j)", async (init) => {
+  await act(async () => { mocks.newTab?.(); });
+  const selected = tabs()[1];
+  for (const key of ["Delete", "Backspace", "ArrowLeft", "Home"]) {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+    await act(async () => { selected.focus(); selected.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(selected);
+    expect(tabs()).toHaveLength(2);
+  }
+});
 it("gives each tab a keyboard focus ring", () => {
   expect(tabs()).toHaveLength(1);
   expect(tabs()[0].className).toContain("focus-visible:ring-2");
@@ -145,6 +165,23 @@ it("moves focus between tabs with Left/Right, wrapping, without switching", asyn
   expect(modified.defaultPrevented).toBe(false);
 });
 
+it("has one keyboard stop, moves it with Home and End, and resets on leaving the strip", async () => {
+  await act(async () => { mocks.newTab?.(); });
+  await act(async () => { mocks.newTab?.(); });
+  const stops = () => tabs().filter(tab => tab.tabIndex === 0);
+  expect(stops()).toEqual([tabs()[2]]);
+  await act(async () => { pressOn(tabs()[2], "Home"); });
+  expect(document.activeElement).toBe(tabs()[0]);
+  expect(stops()).toEqual([tabs()[0]]);
+  expect(tabs()[2].getAttribute("aria-selected")).toBe("true");
+  await act(async () => { pressOn(tabs()[0], "End"); });
+  expect(document.activeElement).toBe(tabs()[2]);
+  await act(async () => { pressOn(tabs()[2], "ArrowLeft"); });
+  expect(stops()).toEqual([tabs()[1]]);
+  await act(async () => { document.querySelector<HTMLElement>('[aria-label="New tab"]')!.focus(); });
+  expect(stops()).toEqual([tabs()[2]]);
+});
+
 it("keeps keyboard focus on the strip when Enter on + adds a tab", async () => {
   const plus = document.querySelector<HTMLElement>('[aria-label="New tab"]')!;
   plus.focus();
@@ -164,10 +201,9 @@ it("refocuses the strip once the unsaved-close dialog is cancelled", async () =>
   const cancel = [...document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"] button')]
     .find((b) => b.textContent === "Cancel")!;
   await act(async () => { cancel.click(); });
-  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   // The tab stays, and focus lands on it rather than a detached ×.
+  await vi.waitFor(() => expect(document.activeElement).toBe(tabs()[1]));
   expect(tabs()).toHaveLength(2);
-  expect(document.activeElement).toBe(tabs()[1]);
 });
 
 it("closes the focused tab with Delete and keeps keyboard focus on the strip", async () => {

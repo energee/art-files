@@ -13,15 +13,14 @@ import { act, createElement, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_RENDER } from "../src/settings";
+import { exportsRunning } from "../src/exportsRunning";
 import { packLabel } from "../src/model/files";
 import { buildPdfOffThread } from "../src/pdf/offThread";
 import type { PdfJob } from "../src/pdf/offThread";
 import { assets } from "./fixtures";
 import { headerMessages, mountToaster, settle, shown, toastTitles, unmountToaster } from "./real-timer-toaster";
 
-// An export that starts asks for the fonts first; one that never settles shows
-// that a build began without waiting for a PDF to be made.
-const build = vi.hoisted(() => ({ loadFonts: vi.fn<() => Promise<typeof assets.fonts>>(() => new Promise<never>(() => {})) }));
+const build = vi.hoisted(() => ({ loadFonts: vi.fn<() => Promise<typeof assets.fonts>>() }));
 // Written against the Lolev layers and its "lolev" id (barcode, QR, Collab),
 // so the shipped master is swapped for the Lolev fixture here.
 vi.mock("../src/model/starterLayers", async () => ({ starterMaster: (await import("./fixtures/lolevMaster")).lolevMaster }));
@@ -51,7 +50,11 @@ Element.prototype.scrollIntoView ??= () => undefined;
 
 const pick = vi.fn();
 let cleanup: (() => Promise<void>) | null = null;
-beforeEach(() => { localStorage.clear(); vi.stubGlobal("showSaveFilePicker", pick); });
+beforeEach(() => {
+  localStorage.clear();
+  vi.stubGlobal("showSaveFilePicker", pick);
+  build.loadFonts.mockResolvedValue(assets.fonts);
+});
 afterEach(async () => {
   await cleanup?.();
   cleanup = null;
@@ -60,7 +63,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
   pick.mockReset();
-  build.loadFonts.mockReset().mockImplementation(() => new Promise<never>(() => {}));
+  build.loadFonts.mockReset();
   localStorage.clear();
 });
 
@@ -152,6 +155,65 @@ for (const [name, init] of [["⌘E", { key: "e", metaKey: true }], ["⇧⌘E", {
   }, 30_000);
 }
 
+it("Print Preflight lists blocking errors once and Show layer moves keyboard focus to the invalid field", async () => {
+  const { container } = await mountBlocked();
+  await press({ key: "b", metaKey: true });
+  expect(sidebarState(container)).toBe("collapsed");
+  await openExportMenu(container);
+  await act(async () => menuItem("Print Preflight…").click());
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"][data-slot="dialog-content"]');
+  await vi.waitFor(() => expect(dialog()).not.toBeNull());
+  const blocking = dialog()!.querySelector('section[aria-label="Blocking errors"]')!;
+  expect(blocking.textContent).toContain("Barcode");
+  expect([...blocking.querySelectorAll("li")].map(row => row.textContent)).toEqual([
+    expect.stringContaining("Barcode"),
+  ]);
+  expect(dialog()!.textContent).toContain("Fix blocking errors before exporting.");
+  expect(dialog()!.textContent).not.toContain("Export anyway");
+  expect(dialog()!.textContent).not.toContain("Artwork approval…");
+  expect(toastTitles()).toEqual([]);
+  expect(build.loadFonts).not.toHaveBeenCalled();
+  expect(pick).not.toHaveBeenCalled();
+
+  const action = blocking.querySelector<HTMLButtonElement>("button")!;
+  expect(action.getAttribute("aria-label")).toBe("Show layer: Barcode");
+  await act(async () => { action.focus(); action.click(); });
+  await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector("#barcode-content")));
+  expect(dialog()).toBeNull();
+  expect(sidebarState(container)).toBe("expanded");
+  expect(rowSelected(container, "barcode")).toBe(true);
+}, 30_000);
+
+it("preflight Show layer reaches missing artwork and leaves keyboard focus in its inspector", async () => {
+  const { container, rerender } = await mount();
+  const bytes = packLabel({
+    formatVersion: 3, masterId: "lolev", enabledVariants: [], values: {},
+    overrides: {
+      "front-art": {
+        id: "front-art", name: "Front artwork", kind: "image", asset: "missing", w: 72,
+        enabled: true, anchor: "left", x: 40, y: 40, style: { fill: "#000000", layer: "white" },
+      },
+    },
+  }, {});
+  await rerender({ fileToOpen: { seq: 1, file: new File([bytes as unknown as BlobPart], "missing-art.label") } });
+  await vi.waitFor(() => expect(container.querySelector('[data-layer-id="front-art"]')).not.toBeNull());
+  await openExportMenu(container);
+  await act(async () => menuItem("Print Preflight…").click());
+  const action = () => document.querySelector<HTMLButtonElement>('button[aria-label="Show layer: Front artwork"]');
+  await vi.waitFor(() => expect(action()).not.toBeNull());
+  expect(document.querySelector('section[aria-label="Blocking errors"]')!.textContent)
+    .toContain("Missing artwork. Attach the image or turn this layer off.");
+  await act(async () => { action()!.focus(); action()!.click(); });
+  await vi.waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Browse Image"));
+  expect(document.activeElement?.closest("[hidden], [inert]")).toBeNull();
+  expect(rowSelected(container, "front-art")).toBe(true);
+  expect(pick).not.toHaveBeenCalled();
+  await act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
+  });
+  expect(container.querySelector('[data-layer-id="front-art"]')).not.toBeNull();
+}, 30_000);
+
 it("Export PDF in the menu is enabled while blocked and shows the same toast", async () => {
   const { container } = await mountBlocked();
   await openExportMenu(container);
@@ -190,7 +252,6 @@ for (const command of ["Export Illustrator (.ai)", "Export Illustrator (.ai) As�
   }, 30_000);
 
   it(`${command}: missing glyphs reuse the blocked toast and Show layer instead of saving a broken file`, async () => {
-    build.loadFonts.mockImplementation(async () => assets.fonts);
     const opened = vi.fn();
     const bytes = packLabel({
       formatVersion: 3, masterId: "lolev", enabledVariants: [], values: { name: "Bière 🧪" },
@@ -199,7 +260,7 @@ for (const command of ["Export Illustrator (.ai)", "Export Illustrator (.ai) As�
       fileToOpen: { seq: 1, file: new File([bytes as unknown as BlobPart], "Bière spéciale.label") },
       onOpenSettled: opened,
     });
-    await vi.waitFor(() => expect(opened).toHaveBeenCalledWith(1, false));
+    await vi.waitFor(() => expect(opened).toHaveBeenCalledWith(1));
     await press({ key: "b", metaKey: true });
     await openExportMenu(container);
     await act(async () => { menuItem(command).click(); });
@@ -218,8 +279,65 @@ for (const command of ["Export Illustrator (.ai)", "Export Illustrator (.ai) As�
   }, 30_000);
 }
 
+/** A printable label with an explicit recommendation, not the fixture's
+ *  missing logo (a blocker which cannot be waived). */
+async function mountWithRecommendation() {
+  const bytes = packLabel({
+    formatVersion: 3, masterId: "lolev", enabledVariants: [], values: { name: "Avant" },
+    overrides: { logo: { enabled: false }, volume: { size: 5 } },
+  }, {});
+  const opened = vi.fn();
+  const editor = await mount({
+    fileToOpen: { seq: 1, file: new File([bytes as unknown as BlobPart], "Avant.label") },
+    onOpenSettled: opened,
+  });
+  await vi.waitFor(() => expect(opened).toHaveBeenCalledWith(1));
+  return editor;
+}
+
+async function reviewButton(label: string) {
+  const button = await vi.waitFor(async () => {
+    await act(async () => {});
+    const dialog = document.querySelector('[data-slot="dialog-content"]:not([data-closed])');
+    expect(dialog?.textContent).toContain("Print preflight");
+    const choice = [...dialog!.querySelectorAll("button")].find(b => b.textContent === label);
+    expect(choice?.disabled).toBe(false);
+    return choice!;
+  }, { timeout: 5000 });
+  await act(async () => button.click());
+}
+
+it("preflight lets the operator locate missing artwork or cancel without creating an export", async () => {
+  const { container } = await mount();
+  await openExportMenu(container);
+  await act(async () => { menuItem("Print Preflight…").click(); });
+  await reviewButton("Show layer");
+  expect(rowSelected(container, "logo")).toBe(true);
+  await press({ key: "e", metaKey: true });
+  await reviewButton("Cancel");
+  expect(buildPdfOffThread).not.toHaveBeenCalled();
+  expect(pick).not.toHaveBeenCalled();
+  expect(toastTitles()).toEqual([]);
+}, 15_000);
+
+it("leaving a tab waiting for approval releases Quit without exporting or reopening the review", async () => {
+  const { rerender } = await mountWithRecommendation();
+  const before = exportsRunning();
+  await press({ key: "e", metaKey: true });
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(document.body.textContent).toContain("Export anyway");
+  });
+  expect(exportsRunning()).toBe(before + 1);
+  await rerender({ active: false });
+  await vi.waitFor(() => expect(exportsRunning()).toBe(before));
+  await rerender({ active: true });
+  expect(document.body.textContent).not.toContain("Export anyway");
+  expect(buildPdfOffThread).not.toHaveBeenCalled();
+  expect(pick).not.toHaveBeenCalled();
+}, 15_000);
+
 it("ai: an edit during the worker build saves the original snapshot without confirming it as current", async () => {
-  build.loadFonts.mockImplementation(async () => assets.fonts);
   // The app's ES2022 target predates Promise.withResolvers.
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -237,17 +355,10 @@ it("ai: an edit during the worker build saves the original snapshot without conf
       close: async () => {},
     }),
   }));
-  const opened = vi.fn();
-  const bytes = packLabel({
-    formatVersion: 3, masterId: "lolev", enabledVariants: [], values: { name: "Avant" },
-  }, {});
-  const { container } = await mount({
-    fileToOpen: { seq: 1, file: new File([bytes as unknown as BlobPart], "Avant.label") },
-    onOpenSettled: opened,
-  });
-  await vi.waitFor(() => expect(opened).toHaveBeenCalledWith(1, false));
+  const { container } = await mountWithRecommendation();
   await openExportMenu(container);
   await act(async () => { menuItem("Export Illustrator (.ai)").click(); });
+  await reviewButton("Export anyway");
   await vi.waitFor(() => expect(worker).toHaveBeenCalledOnce());
   expect(pick).not.toHaveBeenCalled();
   const original = worker.mock.calls[0][0];
@@ -277,6 +388,7 @@ it("ai: an edit during the worker build saves the original snapshot without conf
 
   await openExportMenu(container);
   await act(async () => { menuItem("Export Illustrator (.ai)").click(); });
+  await reviewButton("Export anyway");
   await vi.waitFor(() => expect(worker).toHaveBeenCalledTimes(2));
   expect(printedText(worker.mock.calls[1][0])).toContain("APRÈS");
   await shown("Saved apr-s.ai");
@@ -286,11 +398,20 @@ it("ai: an edit during the worker build saves the original snapshot without conf
 
 it("the export rows are still disabled while an export is running", async () => {
   const { container } = await mount();
-  await press({ key: "e", metaKey: true });
-  await vi.waitFor(() => expect(build.loadFonts).toHaveBeenCalled());
-  await openExportMenu(container);
-  expect(menuItem("Export PDF").hasAttribute("data-disabled")).toBe(true);
-  expect(toastTitles()).toEqual([]);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  build.loadFonts.mockImplementation(async () => { await held; return assets.fonts; });
+  try {
+    await press({ key: "e", metaKey: true });
+    await vi.waitFor(() => expect(build.loadFonts).toHaveBeenCalled());
+    await openExportMenu(container);
+    expect(menuItem("Export PDF").hasAttribute("data-disabled")).toBe(true);
+    expect(toastTitles()).toEqual([]);
+  } finally {
+    release();
+  }
+  await reviewButton("Cancel");
+  await vi.waitFor(() => expect(exportsRunning()).toBe(0));
 }, 30_000);
 
 it("pressing ⌘E twice leaves one toast", async () => {
@@ -429,7 +550,7 @@ it("Backspace from inside the toast region does not remove the selected layer", 
 }, 30_000);
 
 it("fixing the value dismisses the toast, and the export then runs", async () => {
-  const { container } = await mount();
+  const { container } = await mountWithRecommendation();
   await act(async () => {
     (container.querySelector('[data-layer-id="barcode"] [data-slot="sidebar-menu-button"]') as HTMLElement).click();
   });
@@ -449,8 +570,11 @@ it("fixing the value dismisses the toast, and the export then runs", async () =>
   await vi.waitFor(() => expect(toastTitles()).toEqual([]), { timeout: 5_000 });
   expect(reasonOf(container)).toBe("");
 
+  pick.mockRejectedValueOnce(new DOMException("Cancelled", "AbortError"));
   await press({ key: "e", metaKey: true });
-  await vi.waitFor(() => expect(build.loadFonts).toHaveBeenCalled());
+  await reviewButton("Export anyway");
+  await vi.waitFor(() => expect(pick).toHaveBeenCalledOnce());
+  expect(buildPdfOffThread).toHaveBeenCalledOnce();
   expect(toastTitles()).toEqual([]);
 }, 30_000);
 

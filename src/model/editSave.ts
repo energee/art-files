@@ -3,21 +3,11 @@
 // review's itemised changes (masterChanges) and folding its ticked promote
 // rows back in (applyPromotions).
 import type { LabelFile, Layer, Master, Variant } from "./layers";
-import { isPlain, deepEqual, deepMerge, getPath, unsafePath } from "./merge";
-import { valueOf, valuePath, widenValue } from "./resolveLayers";
+import { isPlain, deepEqual, deepMerge, getPath, setPath } from "./merge";
+import { applyDiff, valueOf, valuePath, widenValue, withStoredValue } from "./resolveLayers";
 import { variantOf, withEntries, type Entry, type LayerPatch } from "./editRecords";
-import { labelOverriddenPaths, leafPaths, ownsBytes, reparse, setLayer, setLayerIn, unsetLayerKeys } from "./editLayers";
+import { isLabelOnly, labelOverriddenPaths, leafPaths, ownsBytes, reparse, setLayer, setLayerIn, unsetLayerKeys } from "./editLayers";
 import { clearLabelOverride, clearValue, setLabelOverride } from "./editLabel";
-
-/** Dot-path write, creating intermediate objects on the way down. An unsafe
- *  path writes nothing. */
-function setPath(obj: Record<string, unknown>, path: string, value: unknown): void {
-  if (unsafePath(path)) return;
-  const keys = path.split(".");
-  let at = obj;
-  for (const k of keys.slice(0, -1)) at = (at[k] ??= {}) as Record<string, unknown>;
-  at[keys[keys.length - 1]] = value;
-}
 
 // --- Dirty check ------------------------------------------------------------
 
@@ -92,11 +82,9 @@ export interface MasterChange {
   path?: string;
   from?: unknown;
   to?: unknown;
-  /** Which of the label's two stores a `promote` row came from. Absent is
-   *  `"override"` (design), the original and commonest source; `"value"` is
-   *  content. Both write one layer path; only the CLEAR differs, so
-   *  applyPromotions drops the right one instead of re-deriving the source. */
-  source?: "value";
+  /** Absent means a design override; "value" means filled content.
+   *  "layer" is one complete label-only addition, offered as a single opt-in. */
+  source?: "value" | "layer";
 }
 
 /** Every leaf path where `a` and `b` differ, `name` excluded (a rename is its
@@ -236,6 +224,12 @@ export function masterChanges(
     return own ? (diff ? deepMerge(own, diff) as Layer : own) : diff as Layer | undefined;
   };
   for (const [id, entry] of Object.entries(label.overrides ?? {})) {
+    if (isLabelOnly(edited, label, id)) {
+      const own = applyDiff({} as Layer, entry);
+      const layer = Object.hasOwn(label.values, id) ? withStoredValue(own, label.values[id]) : own;
+      out.push({ kind: "promote", source: "layer", layerId: id, layerName: layer.name, to: layer });
+      continue;
+    }
     const l = resolvedLayer(id);
     if (!l) continue;
     // The same path set the badges use, so "the badge resets it" and "the
@@ -271,6 +265,12 @@ export function masterChanges(
  *  screen. Without the pin the promotion would flip it (#263). */
 export function pinPromoted(label: LabelFile, promote: readonly MasterChange[]): LabelFile {
   return promote.reduce((acc, c) => {
+    if (c.kind === "promote" && c.source === "layer") {
+      if (acc.overrides?.[c.layerId]?.kind) return acc;
+      // A deletion during the write wins locally, even though the saved master
+      // now contains the layer. Keep a valid definition for rebind/reopen.
+      return setLabelOverride(acc, c.layerId, { ...c.to as Layer, enabled: false });
+    }
     if (c.kind !== "promote" || c.source === "value" || c.path === undefined
       || getPath(acc.overrides?.[c.layerId], c.path) !== undefined) return acc;
     const patch: Record<string, unknown> = {};
@@ -296,7 +296,31 @@ export function applyPromotions(
   importedFonts?: ReadonlySet<string>,
 ): { master: Master; label: LabelFile } {
   const result = promote.reduce((acc, c) => {
-    if (c.kind !== "promote" || c.path === undefined) return acc;
+    if (c.kind !== "promote") return acc;
+    if (c.source === "layer") {
+      if (!isLabelOnly(acc.master, acc.label, c.layerId))
+        throw new Error(`Layer "${c.layerId}" already belongs to the master or a variant`);
+      const layer = c.to as Layer;
+      if (layer.id !== c.layerId) throw new Error(`Layer "${c.layerId}" has a mismatched id`);
+      let nextMaster: Master;
+      if (target === undefined) {
+        nextMaster = { ...acc.master, layers: [...acc.master.layers, layer] };
+      } else {
+        const variant = variantOf(acc.master, target);
+        nextMaster = { ...acc.master, variants: acc.master.variants.map((v) =>
+          v === variant ? withEntries(v, { ...v.layers, [c.layerId]: layer }) : v) };
+      }
+      // Retain a complete label-local snapshot and its original override order:
+      // partial promotion must not shuffle private neighbours, and disabling
+      // the target version or rebinding must not make the label lose its art.
+      return {
+        master: nextMaster,
+        label: clearValue({
+          ...acc.label, overrides: { ...acc.label.overrides, [c.layerId]: layer },
+        }, c.layerId),
+      };
+    }
+    if (c.path === undefined) return acc;
     // An own-property `undefined` is patchLayer's "delete this key"; null is
     // setLabelOverride's wire spelling of the same thing, and only ever sits
     // at the top level (see there).
@@ -317,12 +341,11 @@ export function applyPromotions(
     if (clears && owned) nextMaster = unsetLayerKeys(acc.master, c.layerId, [c.path]);
     else if (target !== undefined) nextMaster = setLayerIn(acc.master, target, c.layerId, patch as LayerPatch);
     else nextMaster = setLayer(acc.master, c.layerId, patch as LayerPatch);
-    return {
-      master: nextMaster,
-      label: c.source === "value"
-        ? clearValue(acc.label, c.layerId)
-        : clearLabelOverride(acc.label, c.layerId, c.path),
-    };
+    let nextLabel = acc.label;
+    if (c.source === "value") nextLabel = clearValue(nextLabel, c.layerId);
+    else if (!nextLabel.overrides?.[c.layerId]?.kind)
+      nextLabel = clearLabelOverride(nextLabel, c.layerId, c.path);
+    return { master: nextMaster, label: nextLabel };
   }, { master, label });
   // Rows can depend on one another: a binding switch clears its old axis,
   // and hiding a bound target requires hiding its dependents in the same edit.

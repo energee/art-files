@@ -19,10 +19,12 @@ const mocks = vi.hoisted(() => ({
   /** Latest props each stub editor rendered with, by mount order. */
   editors: [] as Array<{
     fileToOpen: FileToOpen | null;
-    onOpenSettled: (seq: number, cancelled: boolean) => void;
+    onOpenSettled: (seq: number) => void;
+    onMeta: (meta: import("../src/tabs").TabMeta) => void;
   }>,
   /** Editors currently mounted: one per open tab. */
   mounted: 0,
+  drained: false,
 }));
 
 // Tauri's own IPC mocks, as in tabs-open-dom.test.tsx. The handler plays the
@@ -32,7 +34,11 @@ const mocks = vi.hoisted(() => ({
 const { mockIPC, mockWindows } = await import("@tauri-apps/api/mocks");
 mockWindows("main");
 mockIPC((cmd, args) => {
-  if (cmd === "take_opened_file") return mocks.queue.shift() ?? null;
+  if (cmd === "take_opened_file") {
+    const path = mocks.queue.shift() ?? null;
+    if (path === null) mocks.drained = true;
+    return path;
+  }
   // Without shouldMockEvents, listen() reaches this handler. Rust side:
   // OpenedFile::push, then an emit to no one — the listener is not
   // registered until this call returns.
@@ -69,15 +75,17 @@ afterEach(async () => {
   await unmountToaster();
 });
 
-/** Mount the shell with `paths` delivered at listen time, and let the
- *  dynamic event import, the listen round-trip and the drain settle (a few
- *  macrotasks, each flushed through act so React commits). */
+/** Await the final empty queue response after the listener registers. */
 async function boot(paths: string[]) {
   mocks.atListen = paths;
+  mocks.drained = false;
   const host = document.createElement("div");
   root = createRoot(host);
   await act(async () => { root.render(createElement(TabsShell)); });
-  for (let i = 0; i < 5; i++) await act(() => new Promise((r) => setTimeout(r, 0)));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(mocks.drained).toBe(true);
+  });
   return host;
 }
 
@@ -105,13 +113,24 @@ it("a second stray file replaces the first toast, and a .label delivered after s
   expect(mocks.editors[0]?.fileToOpen).toMatchObject({ path: "/labels/Real.label" });
 }, 30_000);
 
+it("a failed open cannot close edits made while the file was loading", async () => {
+  const host = await boot(["/labels/A.label", "/labels/B.label"]);
+  const pending = mocks.editors[1];
+  await act(async () => pending.onMeta({
+    title: "Operator draft", dirty: true, edited: true, masterUnsaved: false, filePath: null,
+  }));
+  await act(async () => pending.onOpenSettled(pending.fileToOpen!.seq));
+  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain("Operator draft");
+  expect(mocks.mounted).toBe(2);
+});
+
 it("a cancelled open closes the tab made for it, not the pristine tab it reused", async () => {
   await boot(["/labels/A.label", "/labels/B.label"]);
   expect(mocks.mounted).toBe(2); // A reused the startup tab, B got a new one
   const [a, b] = mocks.editors;
 
-  await act(async () => { b.onOpenSettled(b.fileToOpen!.seq, true); });
+  await act(async () => { b.onOpenSettled(b.fileToOpen!.seq); });
   expect(mocks.mounted).toBe(1);
-  await act(async () => { a.onOpenSettled(a.fileToOpen!.seq, true); });
+  await act(async () => { a.onOpenSettled(a.fileToOpen!.seq); });
   expect(mocks.mounted).toBe(1);
 });

@@ -10,11 +10,10 @@ import type { LabelConfig } from "../src/types";
 import { drawBarcode } from "../src/pdf/build";
 import { barcodeItem } from "./legacy/plan";
 import { type MeasureFace } from "../src/plan";
-import { barcodeDigitsFor, barcodeGeometry, barcodeStrokePt } from "./legacy/barcode";
-import { encodeUpc, encodeEan13 } from "../src/upc";
-import { encodeCode128 } from "../src/code128";
+import { barcodeDigitsFor } from "../src/barcode";
+import { encodeUpc } from "../src/upc";
 import { defaultConfig, parseConfigFile } from "../src/defaults";
-import { BARCODE as B, COLORS, PAGE, PX, parseFill, parseHexFill } from "./legacy/layout";
+import { BARCODE as B, COLORS, PAGE, PX, parseFill } from "./legacy/layout";
 
 const UPC = "850051366224";
 
@@ -207,10 +206,17 @@ describe("drawBarcode styling", () => {
   it("paints bars, digits and halo in the configured colors", () => {
     const cfg = { ...defaultConfig(), barcodeFill: "#112233" as const, barcodeStroke: "#445566" as const };
     const { bars, halo, digits, digitHalo } = split(cfg);
-    for (const r of bars) expect(sameColor(r.color, parseHexFill("#112233"))).toBe(true);
-    for (const t of digits) expect(sameColor(t.color, parseHexFill("#112233"))).toBe(true);
-    for (const r of halo) expect(sameColor(r.color, parseHexFill("#445566"))).toBe(true);
-    for (const t of digitHalo) expect(sameColor(t.color, parseHexFill("#445566"))).toBe(true);
+    expect(bars.length).toBeGreaterThan(0);
+    expect(digits.map((t) => t.txt)).toEqual(["8", "50051", "36622", "4"]);
+    expect(halo).toHaveLength(bars.length);
+    expect(digitHalo.map((t) => t.txt)).toEqual(digits.map((t) => t.txt));
+    // Channel values come directly from the authored hexadecimal colours.
+    const fill = { r: 17 / 255, g: 34 / 255, b: 51 / 255 };
+    const stroke = { r: 68 / 255, g: 85 / 255, b: 102 / 255 };
+    for (const r of bars) expect(sameColor(r.color, fill)).toBe(true);
+    for (const t of digits) expect(sameColor(t.color, fill)).toBe(true);
+    for (const r of halo) expect(sameColor(r.color, stroke)).toBe(true);
+    for (const t of digitHalo) expect(sameColor(t.color, stroke)).toBe(true);
   });
 
   it("paints a white stroke outside a metallic barcode fill", () => {
@@ -238,6 +244,12 @@ describe("drawBarcode styling", () => {
     };
     const art = split(cfg);
     const mask = draw(cfg, "mask");
+    expect(art.bars.length).toBeGreaterThan(0);
+    expect(art.digits.map((t) => t.txt)).toEqual(["8", "50051", "36622", "4"]);
+    expect(art.halo).toHaveLength(art.bars.length);
+    expect(art.digitHalo).toHaveLength(art.digits.length);
+    expect(mask.rects.map(geom)).toEqual([...art.halo, ...art.bars].map(geom));
+    expect(mask.texts.map(placed)).toEqual([...art.digitHalo, ...art.digits].map(placed));
     for (const r of mask.rects.slice(0, art.halo.length))
       expect(sameColor(r.color, COLORS.white)).toBe(true);
     for (const t of mask.texts.slice(0, art.digitHalo.length))
@@ -249,70 +261,13 @@ describe("drawBarcode styling", () => {
   });
 });
 
-// The geometry entry point (barcodeGeometry) became symbology-agnostic: an
-// optional trailing `pattern` lets a caller supply any {modules, guards}
-// shape, while the default (no pattern) path must stay byte-identical to
-// today's UPC-A-only behavior.
-describe("barcodeGeometry pattern parameter", () => {
-  const measure = () => 10;
-
-  it("explicit UPC pattern matches the implicit default exactly", () => {
-    const implicit = barcodeGeometry(UPC, measure);
-    const explicit = barcodeGeometry(UPC, measure, encodeUpc(UPC));
-    // Controller ruling (fix round 1): the digit-layout gate is on
-    // `pattern === undefined`, uniformly — even an explicit `encodeUpc`
-    // pattern that reproduces the default path's bars gets `digits: []`,
-    // because gating on guard shape instead would silently apply UPC-A's
-    // 12-digit slicing to an explicit EAN-13 pattern (which shares UPC-A's
-    // guard shape). So this equality holds for everything EXCEPT `digits`;
-    // that field is asserted separately, and always empty on the explicit
-    // path.
-    const { digits: _implicitDigits, ...implicitRest } = implicit;
-    const { digits: _explicitDigits, ...explicitRest } = explicit;
-    expect(explicitRest).toEqual(implicitRest);
-    expect(implicit.digits.length).toBeGreaterThan(0);
-    expect(explicit.digits).toEqual([]);
-  });
-
-  it("an explicit EAN-13 pattern also gets empty digits, not UPC-A digit slicing", () => {
-    // EAN-13 shares UPC-A's guard shape ([0,10),[45,50),[85,95)), so a gate
-    // on guard presence would misfire here and slice the 13-digit value
-    // with UPC-A's 12-digit layout. The uniform "any explicit pattern gets
-    // empty digits" rule is what prevents that.
-    const geo = barcodeGeometry("4006381333931", measure, encodeEan13("4006381333931"));
-    expect(geo.digits).toEqual([]);
-    expect(geo.bars.length).toBeGreaterThan(0);
-    expect(geo.bars.some((b) => b.w === B.guardLen)).toBe(true);
-  });
-
-  it("a Code 128 pattern yields bars, no digits, uniform heights", () => {
-    const geo = barcodeGeometry("BEER-123", measure, encodeCode128("BEER-123"));
-    expect(geo.digits).toEqual([]);
-    expect(geo.bars.length).toBeGreaterThan(0);
-    // No guards on a Code 128 pattern, so every bar uses the plain bar
-    // length — none stretches to the tall guardLen used at UPC-A's guard
-    // groups.
-    const widths = new Set(geo.bars.map((b) => b.w));
-    expect(widths.size).toBe(1);
-  });
-});
-
-// The halo width is resolved once, in src/barcode.ts, and read by BOTH
-// deliverable builders (pdf/build.ts drawBarcode, psd/build.ts) — the
-// expression used to be duplicated verbatim in the two, where any drift
-// would put the white-ink plate out of register with the printed artwork.
-describe("shared barcode stroke resolver", () => {
-  it("resolves none / explicit px / unset the way both builders need", () => {
-    expect(barcodeStrokePt({ barcodeStroke: "none", barcodeStrokeWidth: 20 })).toBe(0);
-    expect(barcodeStrokePt({ barcodeStroke: "#FFFFFF", barcodeStrokeWidth: 20 })).toBeCloseTo(20 * PX, 10);
-    // Unset keeps the halo measured off the finished labels, not DEFAULT_STROKE_PX.
-    expect(barcodeStrokePt({ barcodeStroke: "#FFFFFF", barcodeStrokeWidth: undefined })).toBe(B.stroke);
-  });
-
-  it("is the width the PDF actually draws", () => {
+// The historical geometry/stroke helpers in tests/legacy are fixture builders,
+// not production entry points. Check their result through the real PDF painter.
+describe("explicit barcode stroke width", () => {
+  it("draws the authored width in points on both PDF plates", () => {
     const cfg = { ...defaultConfig(), barcodeStrokeWidth: 31 };
     const { bars, halo } = split(cfg);
-    const expected = barcodeStrokePt(cfg);
+    const expected = 31 * 72 / 600;
     // Every halo rect is its bar carrying a centered 2S border, which reaches
     // S past the bar on each side.
     expect(halo[0].borderWidth).toBeCloseTo(2 * expected, 10);
@@ -322,23 +277,25 @@ describe("shared barcode stroke resolver", () => {
   });
 });
 
-// barcodeDigitsFor (P3) — generic per-symbology digit grouping for a custom
-// barcode layer's own EXPLICIT pattern; barcodeGeometry itself is untouched
-// (see its own comment) and keeps returning digits:[] for any pattern.
+// Human-readable groups follow the UPC/EAN guard halves; Code 128 centers
+// the complete payload below its symbol.
 describe("barcodeDigitsFor", () => {
   it("upc-a: historical 4-group layout", () => {
     const d = barcodeDigitsFor("upc-a", "850051366224", 95, 9, (t) => t.length * 4);
     expect(d.map((g) => g.text)).toEqual(["8", "50051", "36622", "4"]);
+    expect(d.map((g) => g.center)).toEqual([-7, 27.5, 67.5, 102]);
   });
 
   it("ean-13 digits: leading digit + two centered sixes", () => {
     const d = barcodeDigitsFor("ean-13", "4006381333931", 95, 9, (t) => t.length * 4);
     expect(d.map((g) => g.text)).toEqual(["4", "006381", "333931"]);
+    expect(d.map((g) => g.center)).toEqual([-7, 27.5, 67.5]);
   });
 
   it("code-128 digits: one group, centered", () => {
     const d = barcodeDigitsFor("code-128", "LOLEV-123", 68, 10, (t) => t.length * 4);
     expect(d).toHaveLength(1);
     expect(d[0].text).toBe("LOLEV-123");
+    expect(d[0].center).toBe(34);
   });
 });

@@ -62,6 +62,27 @@ export function redone<T>(s: Stacks<T>): Stacks<T> {
   return { past: [...s.past, s.present], present: s.future[0], future: s.future.slice(1) };
 }
 
+/** Select a retained state by its chronological index, preserving every redo
+ * step until an actual edit replaces that branch. The values remain the same
+ * objects, including master-switch boundary keys and shared artwork ids. */
+export function jumped<T>(s: Stacks<T>, index: number): Stacks<T> {
+  const current = s.past.length;
+  if (!Number.isInteger(index) || index < 0 || index > current + s.future.length || index === current) return s;
+  if (index < current) {
+    return {
+      past: s.past.slice(0, index),
+      present: s.past[index],
+      future: [...s.past.slice(index + 1), s.present, ...s.future],
+    };
+  }
+  const ahead = index - current - 1;
+  return {
+    past: [...s.past, s.present, ...s.future.slice(0, ahead)],
+    present: s.future[ahead],
+    future: s.future.slice(ahead + 1),
+  };
+}
+
 // `initial` takes a value or a lazy initializer, same as useState.
 export function useHistory<T>(initial: T | (() => T)) {
   const [h, setH] = useState<Stacks<T>>(() =>
@@ -98,13 +119,13 @@ export function useHistory<T>(initial: T | (() => T)) {
   const undo = useCallback(() => {
     // Break the coalescing window: the next edit after an undo must start a
     // fresh step, never merge into the one we just stepped back over.
-    lastEdit.current = 0;
+    lastEdit.current = -Infinity;
     lastKey.current = null;
     setH(undone);
   }, []);
 
   const redo = useCallback(() => {
-    lastEdit.current = 0;
+    lastEdit.current = -Infinity;
     lastKey.current = null;
     setH(redone);
   }, []);
@@ -113,8 +134,14 @@ export function useHistory<T>(initial: T | (() => T)) {
    *  undo, a redo or a reset came after it, or if `key` never opened one. */
   const ownsStep = useCallback((key: string) => lastKey.current === key, []);
 
+  const jump = useCallback((index: number) => {
+    lastEdit.current = -Infinity;
+    lastKey.current = null;
+    setH(s => jumped(s, index));
+  }, []);
+
   const reset = useCallback((value: T) => {
-    lastEdit.current = 0;
+    lastEdit.current = -Infinity;
     lastKey.current = null;
     setH(resetTo(value));
   }, []);
@@ -128,6 +155,7 @@ export function useHistory<T>(initial: T | (() => T)) {
     set,
     undo,
     redo,
+    jump,
     reset,
     ownsStep,
     canUndo: h.past.length > 0,

@@ -69,6 +69,9 @@ import {
 import { FillContract, Vocabulary } from "./LayerInspectorTemplate";
 import { useTranslation } from "@/i18n";
 import { useStableCallback } from "@/useStableCallback";
+import { LayerInspectorSources, type InspectorDocument } from "./LayerInspectorSources";
+import type { InspectorResetSource } from "./inspectorProperties";
+import { InspectorAlignment, type InspectorAlignmentProps } from "./InspectorAlignment";
 
 /** Position's badge path groups, for page art that hides Position but may
  *  still carry an override from before (see `stalePosition`). */
@@ -93,6 +96,8 @@ export function LayerInspector(props: {
   unit?: LengthUnit;
   /** The resolved layer being edited. */
   layer: Layer;
+  /** Renaming an existing layer is a label-only action. */
+  readOnlyName?: boolean;
   /** Every layer's id and name, for the "Bind to layer…" picker (the layer
    *  itself is filtered out here regardless). */
   layerNames: { id: string; name: string }[];
@@ -105,12 +110,16 @@ export function LayerInspector(props: {
   /** Every edit is one minimal partial patch; the parent decides where it
    *  lands. See the file header for the two patches that need care. */
   onChange: (patch: Patch) => void;
-  onReset: (path: string, source: "variant" | "label") => void;
+  onReset: (path: string, source: InspectorResetSource, variantId?: string) => void;
+  /** Source records are read only while Property sources is open. */
+  inspection?: InspectorDocument;
   /** A Fill/Stroke HEX/CMYK format switch; the parent converts each
    *  selected layer's own colour (model/multiEdit.ts formatPatch). */
   onFormat?: Ctx["setFormat"];
   /** Unbind: the parent freezes the resolved coordinates before clearing the binding. */
-  onUnbind: () => void; onBind?: (to: string, side: BindingSide) => void;
+  onUnbind?: () => void; onBind?: (to: string, side: BindingSide) => void;
+  /** Measured, anchor-preserving alignment in one selection-wide undo step. */
+  alignment?: InspectorAlignmentProps;
   /** Opens the visual guide picker; reset zeroes the offset and detach
    *  freezes the resolved position, each on the selected layers anchored on
    *  that axis only. */
@@ -166,7 +175,7 @@ export function LayerInspector(props: {
   const set = useStableCallback(props.onChange);
   const onReset = useStableCallback(props.onReset);
   const setFormat = useStableCallback((key: "fill" | "stroke", mode: "hex" | "cmyk") => props.onFormat?.(key, mode));
-  const onUnbind = useStableCallback(props.onUnbind);
+  const onUnbind = useStableCallback(() => props.onUnbind?.());
   const onBind = useStableCallback((to: string, side: BindingSide) => props.onBind?.(to, side));
   const onPickGuide = useStableCallback(() => props.onPickGuide?.());
   const onResetGuide = useStableCallback((axis: "x" | "y") => props.onResetGuide?.(axis));
@@ -175,7 +184,7 @@ export function LayerInspector(props: {
   const onMore = useStableCallback((section: Parameters<Ctx["onMore"]>[0]) => props.onMore?.(section));
   // App builds new Sets with every edit; only new contents should reach `badge`.
   const overriddenKey = JSON.stringify([
-    [...props.overridden.variant], [...props.overridden.label], props.overridden.variantName,
+    [...props.overridden.variant], [...props.overridden.label], props.overridden.variantName, props.overridden.variantSources,
   ]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- overriddenKey is props.overridden's contents
   const sets = useMemo(() => props.overridden, [overriddenKey]);
@@ -214,6 +223,7 @@ export function LayerInspector(props: {
   // is required (parseMaster fails on an empty one), so an emptied box is
   // flagged and leaving it restores the name.
   const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const nameError = nameDraft !== null && !nameDraft.trim();
   const commitName = () => {
     const next = nameDraft?.trim();
     if (next && next !== layer.name) set({ name: next });
@@ -238,7 +248,8 @@ export function LayerInspector(props: {
   // Page art hides Position, so a position override left on it needs its own reset.
   const stalePosition = page && STALE_POSITION.some(([paths]) => overridden(paths));
   const properties = !floating || props.section === "properties";
-  const position = !page && (!floating || props.section === "position");
+  const canPosition = !page || (multi && !!props.alignment?.count);
+  const position = canPosition && (!floating || props.section === "position");
   const hasGeometry = sameKind && !page;
   const hasTemplate = !multi && (layer.kind === "text" || layer.kind === "barcode");
   const selectionName = multi ? t("{{count}} layer", { count: props.others!.length + 1 }) : layer.name;
@@ -247,7 +258,7 @@ export function LayerInspector(props: {
   const showBody = maskControls || properties || position || stalePosition || content || !!props.offVariant || (!multi && props.pastDie);
   const editButton = editOnLabel && (
     <Button id={contentId} variant="ghost" size={floating ? "icon-lg" : "icon-sm"} className={cn(!floating && "touch:mr-auto")}
-      aria-label={editLabel} title={editLabel} onClick={() => {
+      aria-label={editLabel} aria-describedby={props.error ? `${contentId}-error` : undefined} title={editLabel} onClick={() => {
         if (editOnLabel()) return;
         if (floating && position) props.onSection?.(null);
         setEditHere(true);
@@ -261,7 +272,7 @@ export function LayerInspector(props: {
   // toolbar's Module width. A line of its own under the controls; inline-size
   // containment keeps a long message from widening the toolbar.
   const valueError = editOnLabel && props.error && (
-    <p className="basis-full px-1 text-xs text-destructive-text contain-inline-size">{props.error}</p>
+    <p id={`${contentId}-error`} role="alert" className="basis-full px-1 text-xs text-destructive-text contain-inline-size">{props.error}</p>
   );
   const moduleWarning = floating && hasGeometry && layer.kind === "barcode" && minModuleWarning(layer.symbology, layer.moduleW);
 
@@ -276,7 +287,7 @@ export function LayerInspector(props: {
       {hasGeometry && <InspectorQuickTools layer={layer} fontFamily={props.fontFamily} {...ctx} />}
       {hasInk && <InspectorInk layer={layer} rasterArt={props.rasterArt} {...ctx} />}
       <div className="ml-auto flex min-w-0 items-center gap-1 border-l pl-1.5">
-        {!page && (
+        {canPosition && (
           <Toggle variant="format" size="icon" aria-label={t("Position")} title={t("Position")} className={disclosure}
             aria-expanded={position} aria-pressed={undefined} aria-controls={`${layer.id}-position`} pressed={position}
             onPressedChange={(open) => props.onSection?.(open ? "position" : null)}>
@@ -285,7 +296,7 @@ export function LayerInspector(props: {
         )}
         <Toggle variant="format" size={multi ? "sm" : "icon"} aria-label={propertiesLabel} title={propertiesLabel}
           // Multi keeps sm's padding for its count, at Position's 30px and 16px icon.
-          className={cn(disclosure, multi && "h-[30px] [&_svg:not([class*='size-'])]:size-[16px]")}
+          className={cn(disclosure, multi && "h-[30px] touch:min-h-tap [&_svg:not([class*='size-'])]:size-[16px]")}
           aria-expanded={properties} aria-pressed={undefined} pressed={properties}
           aria-controls={[
             `${layer.id}-actions`, hasGeometry && `${layer.id}-properties`, hasTemplate && `${layer.id}-template`,
@@ -302,14 +313,13 @@ export function LayerInspector(props: {
 
   // Keep the fields mounted across layout switches so half-typed drafts survive.
   const body = (
-    <div hidden={!showBody} className={cn("space-y-1 px-4 py-3", floating &&
-      "pointer-events-auto min-h-0 max-h-[50dvh] w-[min(340px,var(--inspector-max-width,90vw))] self-end overflow-y-auto overscroll-contain rounded-xl border bg-popover shadow-lg",
+    <div hidden={!showBody} className={cn("flex min-w-0 flex-col gap-2 px-4 py-3", floating &&
+      "pointer-events-auto min-h-0 max-h-[min(50dvh,var(--inspector-body-height,50dvh))] w-[min(340px,var(--inspector-max-width,90vw))] self-end overflow-y-auto overscroll-contain rounded-xl border bg-popover shadow-lg",
       floating && position && "w-[min(400px,var(--inspector-max-width,90vw))] px-3 py-1.5")}>
       <div id={`${layer.id}-actions`} role="group" aria-label={t("Layer actions")}
-        hidden={!properties} className="flex items-center gap-2 touch:flex-wrap">
+        hidden={!properties} className="group/reset flex flex-wrap items-center gap-2">
         {!floating && editButton}
-        {multi ? (
-          // A name is one layer's: the count stands in, and names the dialog.
+        {multi || props.readOnlyName ? (
           <h2 id={`${layer.id}-name`} className="flex-1 truncate text-xs font-medium">
             {selectionName}
           </h2>
@@ -317,18 +327,25 @@ export function LayerInspector(props: {
           // Also names the inspector dialog (App.tsx, #616).
           id={`${layer.id}-name`}
           aria-label={t("Layer name")}
-          className="h-7 flex-1 text-xs font-medium touch:order-last touch:basis-full"
+          className="h-7 min-w-24 flex-1 text-xs font-medium touch:order-last touch:basis-full"
           value={nameDraft ?? layer.name}
           data-draft={nameDraft !== null ? "" : undefined}
-          aria-invalid={(nameDraft !== null && !nameDraft.trim()) || undefined}
+          aria-invalid={nameError || undefined}
+          aria-describedby={nameError ? `${layer.id}-name-error` : undefined}
           onFocus={() => props.onSection?.("properties")}
           onChange={(e) => setNameDraft(e.target.value)}
           onBlur={commitName}
           onKeyDown={(e) => {
-            if (e.key === "Enter") commitName();
-            else if (e.key === "Escape") setNameDraft(null);
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (e.key === "Enter" || e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              if (e.key === "Enter") commitName();
+              else setNameDraft(null);
+            }
           }}
         />}
+        {!multi && !props.readOnlyName && badge(["name"], "Layer name")}
         {/* The selection's actions, with the Layers row's icons: they stay
             reachable with the sidebar hidden (⌘B). Page art has no lock — it
             can't be dragged, so locking it would do nothing. */}
@@ -364,7 +381,25 @@ export function LayerInspector(props: {
           </SheetClose>
         )}
       </div>
+      {nameError && <p id={`${layer.id}-name-error`} role="alert" hidden={!properties} className="text-xs text-destructive-text">
+        {t("Layer name cannot be empty.")}
+      </p>}
+      {props.inspection && props.offVariant === undefined && (
+        <div hidden={!properties} className="pt-1">
+          <LayerInspectorSources document={props.inspection} layer={layer} unit={ctx.unit}
+            layerNames={props.layerNames} onReset={onReset} />
+        </div>
+      )}
       {!floating && valueError}
+      {multi && <p hidden={!properties} className="pt-1 text-xs text-muted-foreground">
+        {t("Only shared properties are shown. Select one layer to edit its content and template settings.")}
+      </p>}
+      {!multi && !enabled && props.offVariant === undefined && (
+        <div hidden={!properties} className="flex flex-wrap items-center gap-1 pt-1">
+          <p className="text-xs text-muted-foreground">{t("This layer is hidden from preview and exports.")}</p>
+          <Button variant="link" size="sm" onClick={() => set({ enabled: true })}>{t("Show in preview and exports")}</Button>
+        </div>
+      )}
       {props.offVariant !== undefined && (
         <p className="text-[11px] text-muted-foreground">
           {t("From {{variant}}. Turn on this variant to edit the layer.", { variant: props.offVariant })}
@@ -373,11 +408,18 @@ export function LayerInspector(props: {
 
       {content && <div hidden={floating && position} className={cn(properties && "pt-2")}>{props.content}</div>}
 
-      {!multi && props.pastDie && <p className="pt-1 text-xs text-destructive-text">{t("Runs past the label edge")}</p>}
+      {!multi && props.pastDie && (
+        <div className="flex flex-wrap items-center gap-1 pt-1">
+          <p className="text-xs text-destructive-text">{t("Runs past the label edge")}</p>
+          {!page && (floating && props.onSection
+            ? <Button variant="link" size="sm" onClick={() => props.onSection?.("position")}>{t("Position")}</Button>
+            : <p className="text-xs text-muted-foreground">{t("Use Position to move the layer inside the label.")}</p>)}
+        </div>
+      )}
       {maskControls && layer.kind === "image" && <PrintMaskControls layer={layer} {...ctx} />}
       {hasGeometry && (
         <div id={`${layer.id}-properties`} hidden={!properties} className={cn(floating && "mt-2 border-t pt-2")}>
-          {layer.kind === "text" && <TextGeometry layer={layer} fontFamily={props.fontFamily} {...ctx}
+          {layer.kind === "text" && <TextGeometry layer={layer} showLayout={properties && !multi} fontFamily={props.fontFamily} {...ctx}
             showHeadingScale={multi || layer.headerScale !== undefined || overridden(["headerScale"]) || layer.lines.some((line) => line.header)} />}
           {layer.kind === "image" && <ImageGeometry layer={layer} rasterArt={props.rasterArt && !hasMaskPeer} {...ctx} />}
           {layer.kind === "barcode" && <BarcodeGeometry layer={layer} {...ctx} />}
@@ -393,16 +435,17 @@ export function LayerInspector(props: {
           </span>
         </div>
       )}
-      {!page && (
+      {canPosition && (
         <div id={`${layer.id}-position`} hidden={!position}>
-          <Position layer={layer} layerNames={props.layerNames} onUnbind={onUnbind} onBind={props.onBind && onBind}
-            onPickGuide={props.onPickGuide && onPickGuide} onResetGuide={props.onResetGuide && onResetGuide} onDetachGuide={props.onDetachGuide && onDetachGuide} multi={multi} {...ctx} />
+          {!page && <Position layer={layer} layerNames={props.layerNames} onUnbind={props.onUnbind && onUnbind} onBind={props.onBind && onBind}
+            onPickGuide={props.onPickGuide && onPickGuide} onResetGuide={props.onResetGuide && onResetGuide} onDetachGuide={props.onDetachGuide && onDetachGuide} multi={multi} {...ctx} />}
+          {props.alignment && <InspectorAlignment {...props.alignment} />}
         </div>
       )}
       {!floating && hasInk && <InspectorInk layer={layer} rasterArt={props.rasterArt} {...ctx} />}
       {hasTemplate && (
         <details id={`${layer.id}-template`} hidden={!properties} className={floating ? "mt-2" : "mt-7"}>
-          <summary className="cursor-pointer rounded py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/40">
+          <summary className="cursor-pointer rounded py-1 text-xs font-medium touch:min-h-tap touch:py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/40">
             {t("Template field settings")}
           </summary>
           <div className="flex flex-col gap-3 pt-2">

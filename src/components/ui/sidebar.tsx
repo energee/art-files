@@ -94,7 +94,8 @@ function SidebarProvider({
   React.useEffect(() => {
     if (!hotkey) return
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || keyOwner(event.target) === "text") return
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229
+        || event.altKey || event.shiftKey || keyOwner(event.target) === "text") return
       if (
         // Lower-cased: with Caps Lock on, Windows and Linux report "B" (#787).
         event.key.toLowerCase() === SIDEBAR_KEYBOARD_SHORTCUT &&

@@ -20,7 +20,7 @@ import {
   type GuideAxis, type ManualGuide, type LengthUnit,
 } from "@/rulers";
 import { cn } from "@/lib/utils";
-import { decimalsOf } from "@/numeric";
+import { roundToStep } from "@/numeric";
 import type { PreviewCompareHandle } from "@/components/PreviewCompare";
 import type { LiveView } from "@/useZoomPan";
 import { ScrubField } from "@/components/ScrubField";
@@ -99,7 +99,7 @@ function RulerSettings(props: {
       {/* The inspector's numeric field, so the inset scrubs like every other
           number in the app and clamps/rounds the same way (NumberRoot). */}
       <ScrubField id="guide-margin" label={t("Margin inset")} unit={unit}
-        value={Number(marginValue.toFixed(decimalsOf(MARGIN_STEP[unit])))}
+        value={roundToStep(marginValue, MARGIN_STEP[unit])}
         min={0} max={marginMax} step={MARGIN_STEP[unit]} disabled={marginLocked}
         onChange={(value) => onMarginChange(clampMargin(unitToPoint(value, 0, unit)))} />
     </div>

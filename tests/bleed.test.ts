@@ -77,6 +77,11 @@ describe("bleed — the shipped default", () => {
     expect(shipped.top).toBeCloseTo(measured.top, 10);
   });
 
+  it("shows a four-decimal half tie rounded up without changing the imported bleed on focus", () => {
+    expect(displayBleedIn(0.06355)).toBe(0.0636);
+    expect(commitBleedIn(0.06355, 0.0636)).toBe(0.06355);
+  });
+
   it("does not let the field's own rounding round-trip into storage", () => {
     // The measured bleed is finer than the field's four decimals, so it shows
     // as 0.0633 and would commit as 0.0633. Storing that changes the document —
@@ -109,7 +114,6 @@ describe("bleed — the shipped default", () => {
     // rather than the thing holding the shipped value together.
     expect(BLEED_STEP_IN).toBe(0.0005);
     expect(displayBleedIn(0.0635)).toBe(0.0635);
-    expect(Number((0.0635).toFixed(3))).toBe(0.064); // what the old step did
     expect(commitBleedIn(0.0635, 0.0635)).toBe(0.0635);
     // ...and 0.064 is now a real, reachable value rather than a rounding
     // artifact, so it must land instead of being absorbed as an echo.
@@ -256,10 +260,14 @@ describe("bleed — the preview's cached plan (#789)", () => {
     const m: MeasureFace = (t, s, f) => measureBW(t, s, f !== "regular");
     const plan = { custom: { ...planAssets.custom, tex: { aspect: 2 } } };
     const page = () => planLayers(layers, m, plan).find((i) => i.kind === "page");
-    const fitted = () => ({ kind: "page", id: "background", role: "background", asset: "tex", ...L.coverFit(2, 1) });
-    expect(page()).toEqual(fitted());
+    // A 2:1 texture covers the 585.12 × 369.12 pt page by height,
+    // cropping 76.56 pt from each side. Do not use coverFit as the oracle.
+    expect(page()).toMatchObject({
+      kind: "page", id: "background", role: "background", asset: "tex",
+      x: expect.closeTo(-76.56, 8), y: 0, w: 738.24, h: 369.12,
+    });
     // A Settings change replaces none of the three inputs, so the layout memo hits.
     L.setBleed(WIDE_IN);
-    expect(page()).toEqual(fitted());
+    expect(page()).toMatchObject({ x: -81, y: 0, w: 756, h: 378 });
   });
 });

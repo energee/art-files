@@ -4,7 +4,8 @@
 // licence forbids embedding, and anything that isn't a single TTF/OTF.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { importedFamily, readImportedFont } from "../src/fontImport";
+import { readImportedFont } from "../src/fontImport";
+import { importedFamily } from "../src/fontkit";
 import type { FontAsset } from "../src/labelfile";
 
 const asset = (path: string): FontAsset => {

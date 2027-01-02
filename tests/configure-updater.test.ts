@@ -3,17 +3,27 @@
 // given, and a half-set signing config fails the build instead of shipping
 // unsigned (#397).
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { expect, it } from "vitest";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
 
-const generated = new URL("../src-tauri/tauri.release.generated.conf.json", import.meta.url);
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "configure-updater-"));
+  mkdirSync(join(dir, "scripts"));
+  mkdirSync(join(dir, "src-tauri"));
+  cpSync(new URL("../scripts/configure-updater.mjs", import.meta.url), join(dir, "scripts/configure-updater.mjs"));
+  cpSync(new URL("../src-tauri/tauri.release.conf.json", import.meta.url), join(dir, "src-tauri/tauri.release.conf.json"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 function configure(env: Record<string, string>) {
-  execFileSync("node", ["scripts/configure-updater.mjs"], {
+  execFileSync("node", [join(dir, "scripts/configure-updater.mjs")], {
     env: { PATH: process.env.PATH, TAURI_UPDATER_PUBLIC_KEY: "test-key", ...env },
     stdio: "pipe",
   });
-  return JSON.parse(readFileSync(generated, "utf8"));
+  return JSON.parse(readFileSync(join(dir, "src-tauri/tauri.release.generated.conf.json"), "utf8"));
 }
 
 it("leaves Windows unsigned without the Artifact Signing settings", () => {

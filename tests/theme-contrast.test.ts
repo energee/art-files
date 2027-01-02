@@ -6,10 +6,18 @@
 // commits to. Raw accents (`--primary` etc.) are fills/rings/dots, so they
 // only need the 3:1 non-text minimum; the `-text` tokens are the ones put on
 // tinted/plain backgrounds as text, so those need 4.5:1.
+// @vitest-environment happy-dom
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { join } from "node:path";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { compile } from "tailwindcss";
+import { describe, expect, it, vi } from "vitest";
+import { LayerList } from "../src/components/LayerList";
+import { SidebarProvider } from "../src/components/ui/sidebar";
+import { lolevMaster } from "./fixtures/lolevMaster";
 
-const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+const css = readFileSync(join(import.meta.dirname, "../src/index.css"), "utf8");
 
 // ---- :root block extraction --------------------------------------------
 
@@ -55,7 +63,8 @@ function splitTopLevel(s: string): string[] {
 type Rgb = [number, number, number];
 
 function hexToRgb(hex: string): Rgb {
-  const n = parseInt(hex.replace("#", ""), 16);
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error(`Unsupported contrast input: ${hex}`);
+  const n = parseInt(hex.slice(1), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
@@ -257,12 +266,22 @@ describe("invalid Layers row — destructive-text on its tints", () => {
 // it needs the 3:1 non-text minimum against that tint. Tint and ring are read
 // from the class string LayerList puts on that row, so changing either class
 // changes what is checked.
-const layerListSource = readFileSync(new URL("../src/components/LayerList.tsx", import.meta.url), "utf8");
-
 function selectedInvalidRowClasses(): string[] {
-  const match = layerListSource.match(/invalid && isSelected && "([^"]+)"/);
-  if (!match) throw new Error("could not find the selected invalid row's classes in LayerList.tsx");
-  return match[1].split(/\s+/);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const layer = lolevMaster().layers.find(row => row.id === "barcode")!;
+  try {
+    act(() => root.render(createElement(SidebarProvider, null, createElement(LayerList, {
+      rows: [{ layer }], selected: [layer.id], invalid: new Map([[layer.id, "Needs 12 digits"]]),
+      selecting: false, onSelect: vi.fn(), onToggle: vi.fn(), onRename: vi.fn(),
+      onDuplicate: vi.fn(), onReorder: vi.fn(), onAdd: vi.fn(), onRemove: vi.fn(),
+      onReset: vi.fn(), onStartSelecting: vi.fn(),
+    }))));
+    const row = host.querySelector("[data-layer-id=barcode][data-invalid]")!;
+    return Array.from(row.firstElementChild!.classList);
+  } finally {
+    act(() => root.unmount());
+  }
 }
 
 /** The `bg-<token>[/<alpha>]` or `ring-<token>[/<alpha>]` colour class among
@@ -305,19 +324,17 @@ describe("label sheet edge", () => {
   });
 });
 
-describe("semantic utilities — @theme inline exposure", () => {
-  it("exposes --color-<accent>, --color-<accent>-text and --color-<accent>-soft for all six accents", () => {
-    for (const accent of ACCENTS) {
-      for (const suffix of ["", "-text", "-soft"]) {
-        expect(css, `--color-${accent}${suffix} missing from @theme inline`).toContain(
-          `--color-${accent}${suffix}:`,
-        );
-      }
-    }
-  });
-
-  it("grep-style acceptance: the four new accent names appear at least 8 times", () => {
-    const matches = css.match(/color-attention|color-warning|color-success|color-info/g) ?? [];
-    expect(matches.length).toBeGreaterThanOrEqual(8);
-  });
+it("generates accent utilities using the same colors the contrast checks measured", async () => {
+  const theme = css.match(/@theme\s+inline\s*\{[^}]*\}/g) ?? [];
+  const compiler = await compile(`${theme.join("\n")}\n@tailwind utilities;`);
+  const utilities = ACCENTS.flatMap(accent => [
+    [`bg-${accent}`, `background-color: var(--${accent})`],
+    [`bg-${accent}-soft`, `background-color: var(--${accent}-soft)`],
+    [`text-${accent}-text`, `color: var(--${accent}-text)`],
+  ]);
+  const generated = compiler.build(utilities.map(([name]) => name));
+  for (const [name, declaration] of utilities) {
+    const rule = generated.match(new RegExp(`\\.${name}\\s*\\{([^}]*)\\}`));
+    expect(rule?.[1], name).toContain(declaration);
+  }
 });

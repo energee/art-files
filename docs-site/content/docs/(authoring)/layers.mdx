@@ -34,6 +34,16 @@ Drag a row to reorder (by its grip on a touch screen). Up the list is toward the
 
 Click a row to select it (inspector opens). The selected row is tinted blue. `⇧` extends. `⌘` / `Ctrl` toggles. Selecting a layer on the preview scrolls its row into view.
 
+## Copy and paste
+
+Select one or more layers and press `⌘C` (`Ctrl+C` on Windows). Switch to the destination tab and press `⌘V` (`Ctrl+V`). You can also use Layer → **Copy Layers** and Layer → **Paste Layers** in the menu or command palette. Allow clipboard access if prompted. Text fields keep their usual shortcuts.
+
+Pasted layers start in place and stay with the destination `.label`, even when you're editing a variant. Press `⌘Z` once to undo the paste. To share a layer with other labels, select it explicitly in **Save Master**.
+
+Copy both ends of a binding to keep them connected. Otherwise the pasted layer keeps its position without following the original target. Linked codes keep links to copied fields and use the current text for fields left behind. The clipboard includes artwork and imported fonts, so paste only into a trusted destination. Background and Metallic mask are page slots: use their file fields instead.
+
+`⌘X` (`Ctrl+X`) cuts by copying and then removing the selection. Removing a template layer changes the source master.
+
 ## Header
 
 One line: the title, then Add layer.

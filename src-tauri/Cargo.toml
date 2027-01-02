@@ -1,6 +1,6 @@
 [package]
 name = "label-lab"
-version = "0.1.132"
+version = "0.1.133"
 description = "Desktop label artwork and print plate generator"
 edition = "2021"
 rust-version = "1.90"
@@ -15,6 +15,10 @@ dunce = "1.0.5"
 # Scans the installed fonts for the desktop Font menu (src/system_fonts.rs).
 # No memmap/fontconfig: we only need each face's names, weight and file path.
 fontdb = { version = "0.24.0", default-features = false, features = ["std", "fs"] }
+# Fontations' maintained, zero-copy parser; only cmap coverage is needed.
+read-fonts = { version = "0.47.0", default-features = false, features = ["std"] }
+# Compare a held save guard with its directory entry before removing it.
+same-file = "1.0.6"
 # Serializes SystemFont for the list_system_fonts command. Already in the tree via tauri.
 serde = { version = "1", features = ["derive"] }
 # Not called directly, but tauri::generate_context!() expands to serde_json paths.
@@ -25,14 +29,14 @@ tauri-plugin-fs = "2.5.1"
 # Reveals an exported file in Finder / File Explorer (src/reveal.ts).
 tauri-plugin-opener = "2"
 tauri-plugin-updater = "2.14.1"
-# Checks an installed font has Latin letters before System Fonts lists it (system_fonts.rs).
-ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] }
-
 # Windows/Linux receive file-association opens as argv on a NEW process;
 # single-instance forwards that argv to the running app instead (macOS gets
 # Apple events natively, so it does not need the plugin).
 [target."cfg(not(target_os = \"macos\"))".dependencies]
 tauri-plugin-single-instance = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 # macOS: adds applicationShouldTerminate: to tao's app delegate so app-level
 # quits run the unsaved-tabs prompt (src/terminate.rs). Already in the tree

@@ -106,8 +106,10 @@
 // A digest that moves is NOT a golden to regenerate outside an approved
 // rendering change: it is proof that what prints changed. Stop and report
 // it, or re-baseline per docs/goldens.md with a reviewed diff PNG.
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
+import { rasterizePdf } from "../scripts/golden-diff.mjs";
+import { approvedReference, assertReference, type ReferencePlate } from "./approved-reference";
 import { buildArtPdf, buildMaskPdf, type Assets } from "../src/pdf/build";
 import { buildPsd } from "../src/psd/build";
 import { assets as pdfFixture, lolevLayers, lolevPlan, onePxPng, psdAssets, type LolevOpts } from "./fixtures";
@@ -117,6 +119,13 @@ import { assets as pdfFixture, lolevLayers, lolevPlan, onePxPng, psdAssets, type
 vi.mock("../package.json", () => ({ version: "0.0.0-golden" }));
 
 const hash = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+
+/** Existing zero-change review PNGs preserve the approved plate at quarter
+ * ink. Apply exactly golden-diff's fade to the new render, not to the reference.
+ * This is a six-bit/channel visual gate; the digests retain full byte precision. */
+function expectApprovedRaster(pdf: Uint8Array, collab: boolean, plate: ReferencePlate): void {
+  assertReference(`legacy-${collab ? "on" : "off"}-${plate}`, approvedReference(collab, plate), rasterizePdf(pdf));
+}
 
 /** The shipped master with `variants` enabled and both slots bound to a
  *  loaded 1x1 PNG, handed to the builders exactly as the app hands them. */
@@ -143,22 +152,34 @@ const digests = (r: Awaited<ReturnType<typeof shipped>>) => ({
   psd: hash(r.psd), psdLen: r.psd.length,
 });
 
-describe("collab byte-identity goldens — Collab variant OFF, both slots loaded", () => {
-  it("art PDF, mask PDF and PSD are byte-for-byte the re-baselined goldens", async () => {
-    expect(digests(await shipped([]))).toEqual({
+// Build each document once. Byte identity, art and white ink are independent
+// checks: one slow or failing raster must not hide the other plate's result.
+describe.each([
+  {
+    variant: "OFF", collab: false,
+    expected: {
       art: "c83c6b9a232aa4e78da4e998103b56e321ff70106f7cf54e63595bc40d5664cf", artLen: 74998,
       mask: "eb70a4792c0640d87bda15584d0c4474a473febbd8b84c8971171cc44487756c", maskLen: 75117,
       psd: "991cfa88a897ffc74866467a2aee658ec0cedfd2cbd7ee664db1350c914b0703", psdLen: 1169316,
-    });
-  });
-});
-
-describe("collab byte-identity goldens — Collab variant ON, both slots loaded", () => {
-  it("art PDF, mask PDF and PSD are byte-for-byte the re-baselined goldens", async () => {
-    expect(digests(await shipped(["collab"]))).toEqual({
+    },
+  },
+  {
+    variant: "ON", collab: true,
+    expected: {
       art: "0ebb66d399f0d518f9a6bfffaa685f305570004f8dacedbf48ae7502e64ce25f", artLen: 76969,
       mask: "164db1af82080ca0cb69f4526db5c710f5ecef2a045e2630112221020622350a", maskLen: 77066,
       psd: "d417469626e0c4c326e19aa1d2b7c17309d2ed42522083b52831e16ca29f651a", psdLen: 1179336,
-    });
+    },
+  },
+])("Collab $variant, both slots loaded", ({ collab, expected }) => {
+  let output: Awaited<ReturnType<typeof shipped>>;
+  beforeAll(async () => { output = await shipped(collab ? ["collab"] : []); }, 20_000);
+
+  it("keeps the approved art PDF, mask PDF and PSD bytes", () => {
+    expect(digests(output)).toEqual(expected);
   });
+
+  it.each(["art", "mask"] as const)("matches the approved %s plate at 600 DPI", (plate) => {
+    expectApprovedRaster(output[plate], collab, plate);
+  }, 30_000);
 });

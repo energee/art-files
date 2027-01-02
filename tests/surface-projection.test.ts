@@ -26,6 +26,20 @@ function can() {
   return mesh;
 }
 
+it("maps a flat sheet to independently calculated perspective screen coordinates", () => {
+  const projection = setup([{ mesh: sheet(), copy: 0, sheet: true }]);
+  // A 2 by 1.25 plane at distance 5, with a 40-degree vertical FOV:
+  // pixels per world unit = half viewport height / (distance * tan(FOV / 2)).
+  const scale = 300 / (5 * Math.tan(Math.PI / 9));
+  const x = ART.x + ART.w * 0.75, y = ART.y + ART.h * 0.25;
+  const screen = { x: 437 + 0.5 * scale, y: 359 - 0.3125 * scale };
+  expect(projection.project(x, y, 0)?.x).toBeCloseTo(screen.x, 5);
+  expect(projection.project(x, y, 0)?.y).toBeCloseTo(screen.y, 5);
+  expect(projection.pick(screen.x, screen.y)).toMatchObject({
+    copy: 0, x: expect.closeTo(x, 5), y: expect.closeTo(y, 5),
+  });
+});
+
 it.each([Infinity, 1.5, 0.5])("round trips actual flat/bent triangles at radius %s with client offsets and page bleed", radius => {
   const projection = setup([{ mesh: sheet(radius), copy: 0, sheet: true }]);
   for (const [u, v] of [[0.22, 0.2], [0.5, 0.5], [0.76, 0.87]]) {
@@ -98,6 +112,58 @@ it("resolves nearest pack copy and does not pick through another copy or a body"
   const blocked = setup([{ mesh: near, copy: 1, sheet: false }], [body]);
   expect(blocked.pick(screen.x, screen.y)).toBeNull();
   expect(blocked.project(center().x, center().y, 1)).toBeNull();
+});
+
+it.each([false, true])("preserves exact body occlusion after partitioning indexed=%s triangles", indexed => {
+  const label = sheet();
+  const geometry = new THREE.TorusKnotGeometry(0.45, 0.12, 48, 8);
+  const body = new THREE.Mesh(indexed ? geometry : geometry.toNonIndexed(), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  body.position.z = 1;
+  body.rotation.set(0.3, 0.7, 0.2);
+  const projection = setup([{ mesh: label, copy: 0, sheet: true }], [body]);
+  const visibleSheet = setup([{ mesh: label, copy: 0, sheet: true }]);
+  const camera = new THREE.PerspectiveCamera(40, rect.width / rect.height, 0.01, 100);
+  camera.position.z = 5;
+  camera.updateMatrixWorld(true);
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  let blocked = 0, visible = 0;
+  for (let row = 1; row < 10; row++) {
+    for (let column = 1; column < 10; column++) {
+      const x = ART.x + ART.w * column / 10, y = ART.y + ART.h * row / 10;
+      const screen = visibleSheet.project(x, y, 0)!;
+      ndc.set((screen.x - rect.left) / rect.width * 2 - 1, 1 - (screen.y - rect.top) / rect.height * 2);
+      raycaster.setFromCamera(ndc, camera);
+      if (raycaster.intersectObject(body).length) {
+        blocked++;
+        expect(projection.pick(screen.x, screen.y)).toBeNull();
+        expect(projection.project(x, y, 0)).toBeNull();
+      } else {
+        visible++;
+        expect(projection.pick(screen.x, screen.y)).toMatchObject({ x: expect.closeTo(x, 5), y: expect.closeTo(y, 5) });
+        expect(projection.project(x, y, 0)).not.toBeNull();
+      }
+    }
+  }
+  expect(blocked).toBeGreaterThan(0);
+  expect(visible).toBeGreaterThan(0);
+});
+
+it("partitions coincident triangle centers without dropping an occluder or modifying geometry", () => {
+  const geometry = new THREE.PlaneGeometry(0.6, 0.6);
+  const original = geometry.index!.array.slice();
+  const repeated = Array.from({ length: 32 }, () => [...original]).flat();
+  geometry.setIndex(repeated);
+  const body = new THREE.Mesh(geometry);
+  body.position.z = 1;
+  const projection = setup([{ mesh: sheet(), copy: 0, sheet: true }], [body]);
+  const visibleSheet = setup([{ mesh: sheet(), copy: 0, sheet: true }]);
+  const middle = visibleSheet.project(center().x, center().y, 0)!;
+  const edge = visibleSheet.project(ART.x + ART.w * 0.9, center().y, 0)!;
+  expect(projection.pick(middle.x, middle.y)).toBeNull();
+  expect(projection.project(center().x, center().y, 0)).toBeNull();
+  expect(projection.pick(edge.x, edge.y)).not.toBeNull();
+  expect([...geometry.index!.array]).toEqual(repeated);
 });
 
 it("continues a drag beyond trim in the same tangent and returns cumulative page deltas", () => {

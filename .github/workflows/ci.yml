@@ -23,9 +23,18 @@ jobs:
       # Poppler rasterizes PDF goldens; Ghostscript verifies process/spot separations.
       - run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends poppler-utils ghostscript
       - run: npm ci
+      # Real canvas reference tests use an isolated, pinned Chromium profile.
+      - run: npx playwright-core install --with-deps chromium
       - run: npx tsc --noEmit
       - run: npm run lint
       - run: npm test
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: approved-reference-mismatches
+          path: out/references/
+          if-no-files-found: ignore
+          retention-days: 7
       # The production bundle (vite build) must still build after the tests pass.
       - run: npm run build
       # Dead code: unused files, exports and dependencies (config in knip.json).
@@ -86,39 +95,66 @@ jobs:
           npm ci
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run desktop:build -- --bundles nsis -- --locked
+      - name: Upgrade an installed release with saved files and preferences
+        if: runner.os == 'Windows'
+        timeout-minutes: 8
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $old = 'Captiva_0.1.132_x64-setup.exe'
+          gh release download label-lab-v0.1.132 --repo energee/art-files --pattern $old --dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $setup = Join-Path $env:RUNNER_TEMP $old
+          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne 'acfe5767274714658c2208047038f5d5415c9da98113419ee274bd47e4c3eff0') {
+            throw 'Unexpected 0.1.132 installer digest'
+          }
+          Remove-Item Env:GH_TOKEN
+          $install = Start-Process $setup -ArgumentList "/S /D=$env:RUNNER_TEMP\Captiva" -Wait -PassThru
+          if ($install.ExitCode) { throw "Previous installer exited with $($install.ExitCode)" }
+          $installers = @(Get-Item .\src-tauri\target\release\bundle\nsis\Captiva_*-setup.exe)
+          if ($installers.Count -ne 1) { throw 'Expected a single upgrade candidate' }
+          $env:CAPTIVA_UPGRADE_INSTALLER = $installers[0].FullName
+          ./scripts/run-windows-installed.ps1 -Executable "$env:RUNNER_TEMP\Captiva\label-lab.exe"
+          $uninstall = Start-Process "$env:RUNNER_TEMP\Captiva\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($uninstall.ExitCode -or (Test-Path "$env:RUNNER_TEMP\Captiva\label-lab.exe")) { throw 'Could not remove upgrade fixture' }
       # Server runners may lack the Evergreen runtime. Exercise the same
       # bootstrap as users rather than bypassing it with the loose executable.
       - name: Install Captiva and its WebView2 prerequisite
         if: runner.os == 'Windows'
         timeout-minutes: 5
         run: |
-          $setup = Get-Item .\src-tauri\target\release\bundle\nsis\Captiva_*-setup.exe
+          $installers = @(Get-Item .\src-tauri\target\release\bundle\nsis\Captiva_*-setup.exe)
+          if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)" }
+          $setup = $installers[0]
           $install = Start-Process $setup.FullName -ArgumentList "/S /D=$env:RUNNER_TEMP\Captiva" -Wait -PassThru
           if ($install.ExitCode) { throw "NSIS exited with $($install.ExitCode)" }
-          Get-Item "$env:RUNNER_TEMP\Captiva\label-lab.exe"
-      - name: Exercise production previews in WebView2
-        if: runner.os == 'Windows'
-        timeout-minutes: 4
-        env:
-          WEBVIEW2_USER_DATA_FOLDER: ${{ runner.temp }}\captiva-webview
-          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222 --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader
-        run: |
-          $app = Start-Process "$env:RUNNER_TEMP\Captiva\label-lab.exe" -PassThru
-          try {
-            if ($app.WaitForExit(2000)) { throw "Captiva exited during startup: $($app.ExitCode)" }
-            node scripts/check-windows-preview.mjs
-            if ($LASTEXITCODE) {
-              Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Id, Path
-              throw "Preview smoke failed (Captiva exited: $($app.HasExited), exit code: $($app.ExitCode))"
-            }
-          } finally {
-            if (!$app.HasExited) { $app.Kill() }
+          $binary = Get-Item "$env:RUNNER_TEMP\Captiva\label-lab.exe"
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $info = $binary.VersionInfo
+          $actual = "$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart)"
+          if ($actual -ne $version) { throw "Installed version $actual differs from $version" }
+          $built = Get-FileHash -Algorithm SHA256 .\src-tauri\target\release\label-lab.exe
+          $installed = Get-FileHash -Algorithm SHA256 $binary.FullName
+          if ($built.Hash -ne $installed.Hash) { throw 'NSIS installed different executable bytes' }
+          New-Item -ItemType Directory -Force out/webview2 | Out-Null
+          $packages = foreach ($item in @($setup, $binary)) {
+            $trust = (Get-AuthenticodeSignature -LiteralPath $item.FullName).Status.ToString()
+            # PR builds receive no release credentials. An invalid signature is
+            # different from an intentionally unsigned candidate.
+            if ($trust -notin 'Valid', 'NotSigned') { throw "$($item.Name): $trust" }
+            [pscustomobject]@{ name = $item.Name; version = $version; authenticode = $trust
+              sha256 = (Get-FileHash -Algorithm SHA256 $item.FullName).Hash }
           }
+          $packages | ConvertTo-Json | Set-Content -Encoding utf8 out/webview2/installer.json
+      - name: Exercise installed Windows files, recovery, print and previews
+        if: runner.os == 'Windows'
+        timeout-minutes: 8
+        run: ./scripts/run-windows-installed.ps1 -Executable "$env:RUNNER_TEMP\Captiva\label-lab.exe"
       - uses: actions/upload-artifact@v7
-        if: failure() && runner.os == 'Windows'
+        if: always() && runner.os == 'Windows'
         with:
-          name: webview2-previews
-          path: out/webview2/*.png
+          name: webview2-installed-journeys
+          path: out/webview2/
           if-no-files-found: ignore
           retention-days: 7
 

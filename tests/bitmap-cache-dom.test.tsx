@@ -6,8 +6,16 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_RENDER } from "../src/settings";
+import { PAGE_ART_ID } from "../src/model/layers";
+import type { CanvasRenderSource } from "../src/canvas/draw";
 
-vi.mock("../src/components/PreviewCompare", () => ({ PreviewCompare: () => null }));
+const preview = vi.hoisted(() => ({ source: null as CanvasRenderSource | null }));
+vi.mock("../src/components/PreviewCompare", () => ({
+  PreviewCompare: ({ canvasRender }: { canvasRender: CanvasRenderSource | null }) => {
+    preview.source = canvasRender;
+    return null;
+  },
+}));
 vi.mock("../src/components/CanView", () => ({ CanView: () => null }));
 vi.mock("../src/components/Rulers", () => ({ Rulers: () => null }));
 vi.mock("../src/fonts", () => ({ importedFamilies: () => new Map(), registerImportedFonts: async () => {}, importedFontBundle: () => undefined, loadLabelFaces: async () => (t: string, s: number) => t.length * s * 0.55, labelFontCss: () => "sans-serif" }));
@@ -49,18 +57,19 @@ it("re-decodes only the changed page art, and closes every bitmap on unmount", a
     Object.defineProperty(e, "clientX", { value: clientX });
     await act(async () => { document.body.dispatchEvent(e); });
   };
-  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 250)); });
+  const decoded = (count: number, slot: "background" | "mask") => vi.waitFor(async () => {
+    await act(async () => {});
+    expect(previews).toHaveLength(count);
+    expect(preview.source?.drawAssets.images?.[PAGE_ART_ID[slot]]).toBe(previews[count - 1]);
+  });
 
   await drop(new File(["t"], "art.png", { type: "image/png" }), 10);
-  await vi.waitFor(async () => { await settle(); expect(previews).toHaveLength(1); });
+  await decoded(1, "background");
   const texture = previews[0];
   await drop(new File(["m"], "mask.png", { type: "image/png" }), window.innerWidth - 10);
-  await vi.waitFor(async () => { await settle(); expect(previews).toHaveLength(2); });
-  await settle();
-  expect(previews).toHaveLength(2); // the texture kept its decode
+  await decoded(2, "mask"); // the texture kept its decode
   expect(texture.closed).toBe(false);
 
   await act(async () => root.unmount());
-  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-  expect(previews.every((b) => b.closed)).toBe(true);
+  await vi.waitFor(() => expect(previews.every((b) => b.closed)).toBe(true));
 }, 30_000);

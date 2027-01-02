@@ -14,6 +14,7 @@ import { strToU8, zipSync } from "fflate";
 import { packLabel, unpackLabel } from "../src/model/files";
 import { setLanguage } from "../src/i18n";
 import { mountToaster, removedFlags, settle, shown, toastTitles, unmountToaster } from "./real-timer-toaster";
+import { memoryFileHandle } from "./memory-file-handle";
 
 // Written against the Lolev layers and its "lolev" id (barcode, QR, Collab),
 // so the shipped master is swapped for the Lolev fixture here.
@@ -53,11 +54,7 @@ async function openLabel(
 ) {
   const bytes = label instanceof Uint8Array ? label : packLabel(label, {});
   const writes: Uint8Array[] = [];
-  const handle = {
-    name: "a.label",
-    getFile: async () => new File([bytes as unknown as BlobPart], "a.label"),
-    createWritable: async () => ({ write: async (b: Uint8Array) => { writes.push(b); }, close: async () => {} }),
-  } as unknown as FileSystemFileHandle;
+  const handle = memoryFileHandle("a.label", { bytes, write: (bytes) => writes.push(bytes) }) as unknown as FileSystemFileHandle;
   const onOpenSettled = vi.fn();
   const onMeta = vi.fn();
   const saveSlot: { current: (() => Promise<boolean>) | null } = { current: null };
@@ -72,9 +69,10 @@ async function openLabel(
   const root = createRoot(container);
   try {
     await act(async () => { root.render(createElement(DocumentEditor, props)); });
-    for (let i = 0; i < 400 && !onOpenSettled.mock.calls.length; i++)
-      await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
-    expect(onOpenSettled).toHaveBeenCalledWith(1, false);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(onOpenSettled).toHaveBeenCalledWith(1);
+    }, { timeout: 4000 });
     const save = () => act(async () => { expect(await saveSlot.current!()).toBe(true); });
     const closeTab = () => act(async () => { root.unmount(); });
     await check({ save, writes, closeTab, dirty: onMeta.mock.calls.at(-1)![0].dirty });

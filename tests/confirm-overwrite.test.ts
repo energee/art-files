@@ -1,7 +1,7 @@
 // confirm-overwrite.test.ts — the check before a Save rewrites a bound file in
 // place (#682). A file another tab or app changed since this tab last saw it
-// stops for a native alert; an unchanged file, a missing one, or one this tab
-// has no baseline for saves as before. Anything but Overwrite must not write.
+// stops for a native alert; an unchanged or missing file saves directly.
+// An unknown baseline asks rather than blessing an unread file.
 import { beforeEach, expect, it, vi } from "vitest";
 
 const native = vi.hoisted(() => ({
@@ -12,6 +12,7 @@ const native = vi.hoisted(() => ({
 }));
 vi.mock("@tauri-apps/plugin-fs", () => ({
   exists: async () => native.mtime !== null,
+  readFile: async () => new Uint8Array([1]),
   stat: async () => {
     if (native.statFails) throw new Error("no access");
     return { mtime: new Date(native.mtime!) };
@@ -28,17 +29,25 @@ beforeEach(() => {
 });
 
 it("saves without asking when the file is as this tab last saw it", async () => {
-  expect(await confirmOverwrite("/a/Beer.label", 100)).toBe("overwrite");
+  expect(await confirmOverwrite("/a/Beer.label", 100)).toMatchObject({ choice: "overwrite" });
   expect(native.message).not.toHaveBeenCalled();
 });
 
-it("saves without asking when there is nothing to compare or nothing to lose", async () => {
-  expect(await confirmOverwrite("/a/Beer.label", undefined)).toBe("overwrite");
-  native.mtime = null; // deleted: rewriting it loses nothing
-  expect(await confirmOverwrite("/a/Beer.label", 100)).toBe("overwrite");
-  native.mtime = 100;
-  native.statFails = true; // can't tell: the write reports any real problem
-  expect(await confirmOverwrite("/a/Beer.label", 50)).toBe("overwrite");
+it("asks when the baseline is unknown, but saves a missing file without asking", async () => {
+  native.answer = "Cancel";
+  expect(await confirmOverwrite("/a/Beer.label", undefined)).toMatchObject({ choice: "cancel" });
+  expect(native.message).toHaveBeenCalledOnce();
+  native.message.mockClear();
+  native.mtime = null;
+  expect(await confirmOverwrite("/a/Beer.label", 100)).toEqual({ choice: "overwrite", version: null });
+  expect(native.message).not.toHaveBeenCalled();
+});
+
+it("stops when revoked read access prevents checking for external changes", async () => {
+  native.statFails = true;
+  await expect(confirmOverwrite("/a/Beer.label", 50)).rejects.toThrow(
+    "Could not check whether Beer.label changed. Restore access or use Save As to save a separate copy. no access",
+  );
   expect(native.message).not.toHaveBeenCalled();
 });
 
@@ -49,7 +58,7 @@ it.each([
   ["anything else", "cancel"],
 ])("a changed file asks, and %s means %s", async (answer, choice) => {
   native.answer = answer;
-  expect(await confirmOverwrite("/a/Beer.label", 50)).toBe(choice);
+  expect(await confirmOverwrite("/a/Beer.label", 50)).toMatchObject({ choice });
   expect(native.message).toHaveBeenCalledOnce();
 });
 

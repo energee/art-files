@@ -24,12 +24,13 @@ export const viewState = (mode: ViewMode, split: number) =>
 /** The status bar's clickable zoom readout: a faint idle border so it reads
  *  as a control, not as text like the readouts beside it. It goes on a
  *  wrapping label so the "%" sits inside the border. */
-const STATUS_CONTROL = "touch:min-h-tap rounded border border-border/60 bg-transparent text-xs text-muted-foreground outline-none hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+const STATUS_CONTROL = "min-h-6 touch:min-h-tap rounded-md border border-border bg-field text-xs text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
 
 /** One segment of a status-bar segmented control (the view and the 1|4 can count). */
 const segmentClass = (on: boolean) =>
-  `px-2 py-0.5 text-xs touch:min-h-tap touch:min-w-tap outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-    on ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"}`;
+  cn("min-h-6 px-2 py-0.5 text-xs touch:min-h-tap touch:min-w-tap outline-none focus-visible:inset-ring-2",
+    on ? "bg-primary text-primary-foreground focus-visible:inset-ring-primary-foreground"
+      : "text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:inset-ring-ring");
 /** The four preview views in keys-1–4 order, as the status bar lists them. */
 const VIEWS = [
   { state: "label", label: "Label", id: "view-label" },
@@ -45,7 +46,7 @@ const VIEWS = [
  *  controls. */
 export function StatusBar({
   phone, besideInspector, zoomField, zoomDraft, setZoomDraft, applyTypedZoom, shownZoomPct,
-  view, byId, canSceneMode, prepareView, cancelPreparation, proofProfile, proof,
+  view, byId, singleKeyShortcuts, canSceneMode, prepareView, cancelPreparation, proofProfile, proof,
   cans, setCans, lightDeg, setLightDeg, curvePct, setCurvePct,
 }: {
   phone: boolean;
@@ -62,6 +63,7 @@ export function StatusBar({
   view: ReturnType<typeof viewState>;
   /** App's command table by id: a view button's label, shortcut and action. */
   byId: (id: string) => Command;
+  singleKeyShortcuts: boolean;
   /** The scene the Can view opens with from 2D: one can or the four-pack. */
   canSceneMode: CanSceneMode;
   /** The Rendered and Can views start loading on hover or focus, and cancel on leaving. */
@@ -114,16 +116,16 @@ export function StatusBar({
       {/* Pick a view directly; keys 1–4 do the same. Mid-split (Compare)
           none is pressed and the group is described by the Compare
           note. Each label starts with its visible text. */}
-      <div role="group" aria-label={t("View mode")} aria-keyshortcuts="1 2 3 4"
+      <div role="group" aria-label={t("View mode")} aria-keyshortcuts={singleKeyShortcuts ? "1 2 3 4" : undefined}
         aria-describedby={view === "compare" ? compareId : undefined}
-        className="flex shrink-0 overflow-hidden rounded border border-border">
+        className="flex shrink-0 overflow-hidden rounded-md border border-border bg-field">
         {VIEWS.map((v) => {
           const warm = twoD && (v.state === "rendered" || v.state === "can")
             ? () => prepareView(v.state === "rendered" ? "flat" : canSceneMode) : undefined;
           const command = byId(v.id);
           return (
             <button key={v.id} type="button" aria-pressed={view === v.state}
-              title={t("{{name}} view ({{shortcut}})", { name: command.label, shortcut: command.key })}
+              title={command.key ? t("{{name}} view ({{shortcut}})", { name: command.label, shortcut: command.key }) : undefined}
               onPointerEnter={warm} onFocus={warm}
               onPointerLeave={warm && cancelPreparation} onBlur={warm && cancelPreparation}
               onClick={() => command.run()}

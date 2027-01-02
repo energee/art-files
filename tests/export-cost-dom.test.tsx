@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// export-cost-dom.test.tsx — what one export costs, as counts: font parses
+// export-cost-dom.test.tsx — what one export costs: font families in use
 // (#736), and for a print PSD the image decodes and the pixels its job copies
 // rather than transfers (#723), and how much of a PDF build stays on the main
 // thread (#713). The real builders run; only the dialog, the font loader and
@@ -7,18 +7,22 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import fontkit from "@pdf-lib/fontkit";
-import { PDFDocument } from "pdf-lib";
+import { PDFDict, PDFDocument, PDFName } from "pdf-lib";
 import * as L from "../src/layout";
 import { PAGE_ART_ID, type Layer } from "../src/model/layers";
 import { notify } from "../src/notify";
 
 const cost = vi.hoisted(() => ({
   fontsLoaded: [] as string[],
+  saved: [] as { name: string; bytes: Uint8Array }[],
   psdJobs: [] as { job: import("../src/psd/offThread").PsdJob; transfer?: ArrayBuffer[] }[],
 }));
 vi.mock("../src/files", () => ({
-  saveThrough: async (bytes: Uint8Array, options: { name: string }) => ({ name: options.name, bytes }),
+  saveThrough: async (bytes: Uint8Array, { name }: { name: string }) => {
+    const file = { name, bytes };
+    cost.saved.push(file);
+    return file;
+  },
   nativeExists: async () => false,
 }));
 vi.mock("../src/fonts", () => ({
@@ -31,7 +35,7 @@ vi.mock("../src/fonts", () => ({
   },
 }));
 
-vi.mock("../src/canvas/draw", () => ({ drawPlate: () => {} }));
+vi.mock("../src/canvas/draw", () => ({ drawPlate: () => {}, releasePreviewLayers: () => {} }));
 vi.mock("../src/psd/offThread", async (real) => {
   const actual = await real<typeof import("../src/psd/offThread")>();
   return {
@@ -65,6 +69,7 @@ const mount = (layers: Layer[]) => act(async () => { root.render(createElement(P
 beforeEach(() => {
   cost.fontsLoaded = [];
   cost.psdJobs = [];
+  cost.saved = [];
   pageArt = {};
   L.setOutputDpi(36); // a small document: these tests count, they don't look
   root = createRoot(document.createElement("div"));
@@ -96,15 +101,19 @@ async function exported(run: () => Promise<void>) {
   expect(failed.mock.calls).toEqual([]);
 }
 
-it("parses only the families the label uses (#736)", async () => {
-  const parses = vi.spyOn(fontkit, "create");
+it("loads only the label's family and embeds it on both saved plates (#736)", async () => {
   await mount(lolevLayers());
   await exported(() => api.buildFull({}, "pair"));
   expect(new Set(cost.fontsLoaded)).toEqual(new Set(["poppins"]));
-  // Three faces each: the plan's measure, the art plate, the mask plate. The
-  // Lolev label has letter-spaced text, so each plate embeds its three faces
-  // a second time without ligatures (#776).
-  expect(parses).toHaveBeenCalledTimes(15);
+  expect(cost.saved.map(file => file.name)).toEqual(["Lupula.pdf", "Lupula-mask.pdf"]);
+  for (const { bytes } of cost.saved) {
+    const doc = await PDFDocument.load(bytes);
+    const names = doc.context.enumerateIndirectObjects().flatMap(([, object]) =>
+      object instanceof PDFDict && object.get(PDFName.of("Type")) === PDFName.of("Font")
+        ? [String(object.get(PDFName.of("BaseFont")))] : []);
+    expect(names).toContainEqual(expect.stringContaining("Poppins-Regular"));
+    expect(names.every(name => name.includes("Poppins"))).toBe(true);
+  }
 }, 30_000);
 
 it("still measures a family only one layer picks (#736)", async () => {
@@ -139,12 +148,16 @@ it("transfers a print PSD's pixels and plates, and never the cached fonts (#723)
   for (const font of Object.values(job.assets.fonts)) expect(transfer).not.toContain(font.buffer);
 }, 30_000);
 
-it("copies a PSD pair's pixels: both jobs read them", async () => {
+it("copies shared pixels only for the first PSD, then transfers them with each job's own composite", async () => {
   stubDecodes();
   pageArt = { texture: { bytes: onePxPng, kind: "png" } };
   await mount(lolevLayers());
   await exported(() => api.exportPsd({}, "pair"));
-  expect(cost.psdJobs.map(({ transfer }) => transfer ?? [])).toEqual([[], []]);
+  const [art, mask] = cost.psdJobs;
+  expect(art.transfer).toEqual([art.job.opts.composite!.data.buffer]);
+  expect(new Set(mask.transfer)).toEqual(new Set([
+    mask.job.assets.images![PAGE_ART_ID.background]!.data.buffer, mask.job.opts.composite!.data.buffer,
+  ]));
 }, 30_000);
 
 /** A Worker that loads, takes its job and answers with a stand-in file. */

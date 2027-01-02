@@ -7,7 +7,7 @@ import type { Box } from "./place";
 import { bindingOf, hAnchorOf, vAnchorOf } from "./layers";
 import { isPlain } from "./merge";
 import { anchorFraction } from "./position";
-import { PT_STEP, roundToStep } from "../numeric";
+import { MODULE_STEP_PT, PT_STEP, roundToStep } from "../numeric";
 import type { LayerPatch } from "./editRecords";
 import { detachPatch } from "./guideAnchor";
 
@@ -141,7 +141,7 @@ export function moveBy(
  *  not grabbed (a side handle), 1 = right/bottom edge. */
 export interface ResizeHandle { hx: -1 | 0 | 1; hy: -1 | 0 | 1 }
 
-/** The resize patch for a drag on any of the eight selection handles.
+/** The effective page-space size change for any selection handle.
  *  `dx`/`dy` are the pointer's page-space deltas; the grabbed edge follows the pointer and the opposite edge stays
  *  put, whatever the layer's anchor (the anchor only decides how that
  *  translates into x/y — a center-anchored box dragged by its left edge
@@ -150,11 +150,11 @@ export interface ResizeHandle { hx: -1 | 0 | 1; hy: -1 | 0 | 1 }
  *  grabbed axis's factor to both; QR, and an image without `h`, are always
  *  uniform. Text resizes only its wrap width — type size stays the
  *  inspector's — so for text only the width axis (page-vertical when rotated)
- *  does anything. Locked layers and degenerate boxes return {}. */
-export function resizeBy(
+ *  does anything. Locked layers and degenerate boxes return zero deltas. */
+export function resizeDeltas(
   layer: Layer, box: { w: number; h: number }, handle: ResizeHandle, dx: number, dy: number, uniform: boolean,
-): LayerPatch {
-  if (layer.locked || box.w <= 0 || box.h <= 0) return {};
+): { dw: number; dh: number } {
+  if (layer.locked || box.w <= 0 || box.h <= 0) return { dw: 0, dh: 0 };
   const rot = layer.rotation === 90;
   // Page-space box deltas, clamped so a box never inverts.
   let dw = handle.hx === 0 ? 0 : Math.max(handle.hx * dx, 0.05 * box.w - box.w);
@@ -166,8 +166,21 @@ export function resizeBy(
     if (byW) dh = box.h * (dw / box.w); else dw = box.w * (dh / box.h);
   }
   // Text: only the width axis exists (page-vertical when rotated).
-  if (layer.kind === "text") { if (rot) dw = 0; else dh = 0; }
+  if (layer.kind === "text") {
+    if (rot) { dw = 0; if (dh) dh = Math.max(dh, 1 - (layer.width ?? box.h)); }
+    else { dh = 0; if (dw) dw = Math.max(dw, 1 - (layer.width ?? box.w)); }
+  }
+  return { dw, dh };
+}
+
+/** Minimal size and position patch, preserving the opposite edge unless its
+ * axis is bound to another layer. */
+export function resizeBy(
+  layer: Layer, box: { w: number; h: number }, handle: ResizeHandle, dx: number, dy: number, uniform: boolean,
+): LayerPatch {
+  const { dw, dh } = resizeDeltas(layer, box, handle, dx, dy, uniform);
   if (!dw && !dh) return {};
+  const rot = layer.rotation === 90;
   // Layer-space size deltas.
   const [lw, lh] = rot ? [dh, dw] : [dw, dh];
   const [bw, bh] = rot ? [box.h, box.w] : [box.w, box.h];
@@ -178,7 +191,7 @@ export function resizeBy(
       // finer precision (a module is under a point).
       case "text": return { width: pt(Math.max((layer.width ?? bw) + lw, 1)) };
       case "qr": return { size: pt(layer.size * sx) };
-      case "barcode": return { h: pt(layer.h * sy), moduleW: roundToStep(layer.moduleW * sx, 0.0001) };
+      case "barcode": return { h: pt(layer.h * sy), moduleW: roundToStep(layer.moduleW * sx, MODULE_STEP_PT) };
       case "image": return { w: pt(layer.w * sx), ...(layer.h != null ? { h: pt(layer.h * sy) } : {}) };
     }
   })();

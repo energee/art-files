@@ -68,7 +68,9 @@ function DialogContent({
           bar
             // top-10 is the header's height: the bar sits where the tab strip does.
             ? (bar === "plain" ? "shrink-0 border-b" : "fixed inset-x-0 top-10 z-50 border-y shadow-sm") + " flex flex-wrap items-center justify-end gap-x-4 gap-y-2 bg-popover px-3 py-2 text-sm text-popover-foreground duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:slide-in-from-top-2 data-closed:animate-out data-closed:fade-out-0 [&_[data-slot=dialog-header]]:min-w-48 [&_[data-slot=dialog-header]]:flex-1 [&_[data-slot=dialog-header]]:gap-1 [&_[data-slot=dialog-title]]:text-sm [&_[data-slot=dialog-description]]:text-xs [&_[data-slot=dialog-footer]]:m-0! [&_[data-slot=dialog-footer]]:flex-row! [&_[data-slot=dialog-footer]]:rounded-none! [&_[data-slot=dialog-footer]]:border-0! [&_[data-slot=dialog-footer]]:bg-transparent! [&_[data-slot=dialog-footer]]:p-0!"
-            : "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            : "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "[&>*]:min-w-0",
+          showCloseButton && !bar && "[&>[data-slot=dialog-header]]:pr-7 [&>[data-slot=dialog-title]]:pr-7 touch:[&>[data-slot=dialog-header]]:pr-14 touch:[&>[data-slot=dialog-title]]:pr-14",
           className
         )}
         {...props}
@@ -118,7 +120,8 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:justify-end",
+        "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:flex-wrap sm:justify-end",
+        "[&>button]:h-auto [&>button]:min-h-8 [&>button]:max-w-full [&>button]:py-1.5 [&>button]:wrap-anywhere [&>button]:whitespace-normal touch:[&>button]:min-h-tap",
         className
       )}
       {...props}
@@ -138,7 +141,7 @@ function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
     <DialogPrimitive.Title
       data-slot="dialog-title"
       className={cn(
-        "font-heading text-base leading-none font-medium",
+        "font-heading text-base leading-snug font-semibold wrap-anywhere",
         className
       )}
       {...props}
@@ -154,7 +157,7 @@ function DialogDescription({
     <DialogPrimitive.Description
       data-slot="dialog-description"
       className={cn(
-        "text-sm text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
+        "text-sm wrap-anywhere text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
         className
       )}
       {...props}

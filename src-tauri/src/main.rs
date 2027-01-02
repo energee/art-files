@@ -5,6 +5,7 @@
 // Prevents an additional console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod save_lock;
 mod system_fonts;
 mod terminate;
 
@@ -232,6 +233,8 @@ fn main() {
             updater_enabled,
             relaunch_app,
             take_opened_file,
+            save_lock::acquire_save_lock,
+            save_lock::sync_save_file,
             system_fonts::list_system_fonts,
             system_fonts::read_system_font,
             terminate::set_unsaved
@@ -292,7 +295,13 @@ mod tests {
     #[test]
     fn argv_filter_matches_the_extension_case_insensitively() {
         let paths = label_paths_from_args(["exe", "/x/BEER.LABEL", "/x/Mixed.Label"]);
-        assert_eq!(paths.len(), 2);
+        assert_eq!(
+            paths,
+            [
+                PathBuf::from("/x/BEER.LABEL"),
+                PathBuf::from("/x/Mixed.Label")
+            ]
+        );
     }
 
     #[test]

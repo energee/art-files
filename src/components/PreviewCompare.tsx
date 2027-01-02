@@ -21,6 +21,7 @@ import {
 import { ChevronsLeftRight } from "lucide-react";
 import { useTranslation } from "@/i18n";
 import { useStableCallback } from "@/useStableCallback";
+import { watchDisplayScale } from "@/displayScale";
 import { drawPlate, type CanvasRenderSource } from "@/canvas/draw";
 import type { PaintedFrame } from "@/useOpeningFrame";
 import { planLayerScene } from "@/planLayers";
@@ -36,27 +37,26 @@ import { errMsg } from "@/lib/utils";
 import { lengthLabel, type LengthUnit } from "@/rulers";
 import {
   BLEED, BLEED_STROKE, cornerRadius, dieRadius, GROUP_PAD, HANDLES, pageBox, pagePointOf,
-  SEL_PAD, snapColor, type SnapLines,
+  SEL_PAD, snapColor, type GestureSnap, type SnapLines,
 } from "./previewOverlay";
 import { InPlaceRichField } from "./InPlaceRichField";
 import { paneBounds, toolbarPosition } from "./inspectorPlacement";
 import { InPlacePlainField } from "./InPlacePlainField";
 import { usesRichText } from "./TextEditor";
 import { useSheetPress } from "./useSheetPress";
+import { watchPreviewPaint } from "./previewPaint";
 import type { EditSurface } from "@/surface";
 import type { Box } from "@/model/place";
 import { SurfaceField } from "./SurfaceField";
 import { SurfaceOverlay } from "./SurfaceOverlay";
+import { CanvasPositionControls } from "./CanvasPositionControls";
 import { useHoveredLayer, type LayerHover } from "./layerHover";
 import type { LiveView } from "@/useZoomPan";
 import type { Patch } from "./LayerInspectorControls";
 
-/** The plates worth painting: the art always (it is the base the mask sits
- *  over), the mask only once the divider reveals any of it (split > 0) — at
- *  split 0 it is fully clipped, so painting it would double the per-keystroke
- *  raster work for nothing (#395). */
-export const platesToPaint = (maskShown: boolean): ("art" | "mask")[] =>
-  maskShown ? ["art", "mask"] : ["art"];
+function releasePlate(canvas: HTMLCanvasElement | null) {
+  if (canvas?.width) canvas.width = canvas.height = 0;
+}
 
 /** Drag snap distance to a guide or another layer's edge/middle, in label points. */
 export const SNAP_PT = 6;
@@ -135,7 +135,7 @@ export const PreviewCompare = forwardRef<
      *  layer, if `id` is selected) and folds the drag into one undo step.
      *  Returns the lines the drag snapped to, which drive
      *  the highlights here. */
-    onDrag: (id: string, dx: number, dy: number, first: boolean) => SnapLines;
+    onDrag: (id: string, dx: number, dy: number, first: boolean, snapping?: GestureSnap) => SnapLines;
     /** Escape mid-drag or mid-resize: App undoes the gesture's single step,
      *  if it opened one. Never called when the drag never crossed the
      *  threshold (a plain click). */
@@ -144,7 +144,7 @@ export const PreviewCompare = forwardRef<
      *  page-space pointer deltas and the grabbed handle, `uniform` while shift is held, `first` on the
      *  movement that opens the undo step. App applies resizeBy, and reports
      *  back what the grabbed edge snapped to (same contract as onDrag). */
-    onResize: (id: string, handle: ResizeHandle, dx: number, dy: number, uniform: boolean, first: boolean) => SnapLines;
+    onResize: (id: string, handle: ResizeHandle, dx: number, dy: number, uniform: boolean, first: boolean, snapping?: GestureSnap) => SnapLines;
     /** The layer currently being edited on the preview, null when idle. */
     onEditSession: (id: string | null) => void;
     onTransforming?: (active: boolean) => void;
@@ -181,6 +181,7 @@ export const PreviewCompare = forwardRef<
   const dieR = dieRadius(cornerRadiusPct);
   const artCanvas = useRef<HTMLCanvasElement>(null);
   const maskCanvas = useRef<HTMLCanvasElement>(null);
+  const paintSequence = useRef(0);
   const pageElement = useRef<HTMLDivElement>(null);
   const [split, setSplit] = useState(0); // % width showing white-ink
   const changeSplit = useCallback((value: number) => {
@@ -193,14 +194,19 @@ export const PreviewCompare = forwardRef<
   const [rasterScale, setRasterScale] = useState(() =>
     previewRasterScale(zoom, window.devicePixelRatio));
 
+  const paintingPlates = !!canvasRender && !surface;
   useEffect(() => {
-    // Follows the zoom in both directions — the settled density is paid again
-    // on every repaint (which is per keystroke), so it has to come back down.
-    const timeout = window.setTimeout(
-      () => setRasterScale(previewRasterScale(zoom, window.devicePixelRatio)),
-      RASTER_DEBOUNCE_MS);
-    return () => window.clearTimeout(timeout);
-  }, [zoom]);
+    if (!paintingPlates) return;
+    // Settle zoom before reallocating both plates, but a display change
+    // needs a fresh raster even when the zoom and pane size stay the same.
+    const update = () => setRasterScale(previewRasterScale(zoom, window.devicePixelRatio));
+    const timeout = window.setTimeout(update, RASTER_DEBOUNCE_MS);
+    const unsubscribe = watchDisplayScale(update);
+    return () => {
+      window.clearTimeout(timeout);
+      unsubscribe();
+    };
+  }, [zoom, paintingPlates]);
 
   // The display list and boxes, measured once per layers/source/Bleed change. A throw here
   // (a bad binding, an unparsable payload) is caught by the paint effect
@@ -228,14 +234,29 @@ export const PreviewCompare = forwardRef<
     return masks ? hitBoxes.filter((b) => !masks.has(b.id)) : hitBoxes;
   }, [layers, hitBoxes]);
 
-  // The one render path: repaint the visible plates (platesToPaint) straight from the display list
-  // on every change, on a rAF so a burst of keystrokes coalesces into one
-  // paint per frame. null canvasRender paints nothing: see the effect below.
+  // Release backing stores even when an event or closing portal keeps the DOM
+  // alive. A 3D handoff detaches the plates but doesn't unmount this component.
+  const releasePlates = useStableCallback(() => {
+    releasePlate(artCanvas.current);
+    releasePlate(maskCanvas.current);
+  });
+  useLayoutEffect(() => releasePlates, [releasePlates]);
+
+  // A split change needs only the newly exposed mask. Never reuse pixels
+  // after suspension, context loss, a failed paint or a raster size change.
+  const localFrame = useRef<PaintedFrame | null>(null);
+  const frame = painted ?? localFrame;
   useEffect(() => {
     if (!canvasRender || !plan) return;
-    const raf = requestAnimationFrame(() => {
+    const art = artCanvas.current;
+    const mask = maskCanvas.current;
+    if (!art || !mask) return;
+    if (!maskShown) releasePlate(mask);
+    art.dataset.previewState = "pending";
+    return watchPreviewPaint((recovering) => {
       try {
-        if (painted) painted.current = null;
+        const previous = frame.current;
+        frame.current = null;
         if (plan instanceof Error) throw plan;
         // Long-edge guard: rasterScale alone would let a user-expanded bleed
         // grow the backing store past PREVIEW_RASTER_MAX_EDGE. PAGE.w and
@@ -243,32 +264,32 @@ export const PreviewCompare = forwardRef<
         // derived edge) never depends on which one triggered the cap.
         const rawW = PAGE.w * rasterScale, rawH = PAGE.h * rasterScale;
         const cap = Math.min(1, PREVIEW_RASTER_MAX_EDGE / Math.max(rawW, rawH));
-        for (const mode of platesToPaint(maskShown)) {
-          const canvas = mode === "art" ? artCanvas.current : maskCanvas.current;
-          if (!canvas) continue;
-          const w = Math.round(rawW * cap);
-          const h = Math.round(rawH * cap);
+        const w = Math.round(rawW * cap);
+        const h = Math.round(rawH * cap);
+        const paint = (canvas: HTMLCanvasElement, mode: "art" | "mask") => {
           if (canvas.width !== w || canvas.height !== h) {
             canvas.width = w;
             canvas.height = h;
           }
           drawPlate(canvas.getContext("2d")!, plan.items, canvasRender.drawAssets, mode, canvasRender.fontCss);
-        }
-        if (painted && artCanvas.current) painted.current = {
-          source: canvasRender, layers, bleedIn, plan: plan.items, art: artCanvas.current,
-          mask: maskShown ? maskCanvas.current : null,
         };
+        if (recovering || previous?.art !== art || previous.plan !== plan.items
+          || previous.source !== canvasRender || art.width !== w || art.height !== h) paint(art, "art");
+        if (maskShown) paint(mask, "mask");
+        frame.current = { source: canvasRender, layers, bleedIn, plan: plan.items, art, mask: maskShown ? mask : null };
+        art.dataset.previewFrame = String(++paintSequence.current);
+        art.dataset.previewState = "painted";
         onRenderError?.("");
       } catch (err) {
+        art.dataset.previewState = "error";
         // Routed to App's error strip; the canvases keep whatever frame
         // last painted successfully.
         onRenderError?.(errMsg(err));
       }
-    });
-    return () => cancelAnimationFrame(raf);
+    }, [art, mask]);
     // onRenderError is a useState setter in App — identity-stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasRender, plan, rasterScale, bleedIn, maskShown, layers, painted]);
+  }, [canvasRender, plan, rasterScale, bleedIn, maskShown, layers, frame]);
 
   // Which layer under the event, or null — undefined means "can't tell":
   // source not assembled, not laid out, or the click was really the divider.
@@ -327,11 +348,12 @@ export const PreviewCompare = forwardRef<
     return true;
   });
 
+  const [snapEnabled, setSnapEnabled] = useState(true);
   // Presses on the sheet and its ticks: move, resize, tap, double-tap.
   const press = useSheetPress({
     pageElement, surface, boxesById, editing, sessionRef, toolbarRef, endEditing: () => setEditing(null),
     hitOf, startEditing: (e, id) => startEditing(id, e),
-    selected, onPick, onDrag, onResize, onDragCancel,
+    selected, onPick, onDrag, onResize, onDragCancel, snapEnabled,
   });
   const { snap, readout, cancelLayerGesture } = press;
   // A camera/mode switch invalidates a drag's coordinate system and any
@@ -361,8 +383,9 @@ export const PreviewCompare = forwardRef<
     hover?.set(null);
     setEditing(null);
     cancelLayerGesture();
-    for (const c of [artCanvas.current, maskCanvas.current]) if (c) c.width = c.height = 0;
-  }, [canvasRender, cancelLayerGesture, hover]);
+    localFrame.current = null;
+    releasePlates();
+  }, [canvasRender, cancelLayerGesture, hover, releasePlates]);
 
   // Report the open session so App can render its draft, and COMMIT the
   // one that just ended if it changed anything.
@@ -511,7 +534,7 @@ export const PreviewCompare = forwardRef<
           editing={editing} press={press} boxesById={boxesById} unit={unit} guides={surfaceGuides} />
       ) : <>
       {(canvasRender || !painted) && <>
-        <canvas ref={artCanvas} className="absolute inset-0 h-full w-full" />
+        <canvas ref={artCanvas} data-preview-plate="art" className="absolute inset-0 h-full w-full" />
         <canvas
           ref={maskCanvas}
           className="absolute inset-0 h-full w-full"
@@ -645,6 +668,11 @@ export const PreviewCompare = forwardRef<
         </div>
       ))}
       </>}
+      {!editing && selBoxes.length > 0 && (
+        <CanvasPositionControls container={pageElement.current?.closest('[data-slot="preview-pane"]')}
+          boxes={selBoxes} layers={layers} onDrag={onDrag} onResize={onResize}
+          snapEnabled={snapEnabled} onSnapEnabled={setSnapEnabled} snap={snap} />
+      )}
       {/* The same native field owns typing and history in every mode. */}
       {editing && editLayer?.kind === "text" && editBox && canvasRender && (() => {
         const layer = editLayer;

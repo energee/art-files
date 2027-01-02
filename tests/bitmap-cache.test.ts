@@ -6,8 +6,6 @@ import { createBitmapCache } from "../src/canvas/bitmapCache";
 class FakeBitmap { closed = false; close() { this.closed = true; } }
 const decodes = vi.fn(async () => new FakeBitmap() as unknown as ImageBitmap);
 afterEach(() => { vi.unstubAllGlobals(); decodes.mockClear(); });
-/** Closing waits on the decode promise, so let its callbacks run. */
-const flush = () => new Promise((r) => setTimeout(r, 0));
 
 it("decodes the same source bytes once", async () => {
   vi.stubGlobal("createImageBitmap", decodes);
@@ -26,12 +24,28 @@ it("retain closes and forgets only the bitmaps not kept", async () => {
   const k = await cache.get(kept);
   const d = await cache.get(dropped);
   cache.retain([kept]);
-  await flush();
+  await vi.waitFor(() => expect((d as unknown as FakeBitmap).closed).toBe(true));
   expect((k as unknown as FakeBitmap).closed).toBe(false);
-  expect((d as unknown as FakeBitmap).closed).toBe(true);
   expect(await cache.get(kept)).toBe(k);
   expect(await cache.get(dropped)).not.toBe(d); // re-decoded after being dropped
   expect(decodes).toHaveBeenCalledTimes(3);
+});
+
+it("prunes unused decodes without closing the invalidated frame until its replacement commits", async () => {
+  vi.stubGlobal("createImageBitmap", decodes);
+  const cache = createBitmapCache();
+  const source = new Uint8Array([1]);
+  const held = await cache.get(source);
+  cache.invalidate();
+  const replacement = await cache.get(source);
+  const unused = await cache.get(new Uint8Array([2]));
+  cache.prune([source]);
+  await vi.waitFor(() => expect((unused as unknown as FakeBitmap).closed).toBe(true));
+  expect((held as unknown as FakeBitmap).closed).toBe(false);
+  expect((replacement as unknown as FakeBitmap).closed).toBe(false);
+  cache.retain([source]);
+  await vi.waitFor(() => expect((held as unknown as FakeBitmap).closed).toBe(true));
+  expect((replacement as unknown as FakeBitmap).closed).toBe(false);
 });
 
 it("a failed decode is not cached", async () => {
@@ -56,7 +70,6 @@ it("retain([]) closes every bitmap, including one still decoding", async () => {
   const late = new FakeBitmap();
   finish(late as unknown as ImageBitmap);
   await pending;
-  await flush();
   expect((done as unknown as FakeBitmap).closed).toBe(true);
   expect(late.closed).toBe(true);
 });

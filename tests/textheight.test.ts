@@ -124,6 +124,8 @@ describe("imported families", () => {
     const { id, font } = await readImportedFont([svnBold()]);
     await expect(loadTextChecks(id)).rejects.toThrow("An imported font this label uses is not loaded.");
     await fonts.registerImportedFont(id, font);
-    await expect(loadTextChecks(id)).resolves.toMatchObject({ missingGlyphs: expect.any(Function) });
+    const checks = await loadTextChecks(id);
+    expect(checks.missingGlyphs(text("RỒNG"))).toEqual([]);
+    expect(checks.missingGlyphs(text("啤"))).toEqual([0x5564]);
   });
 });

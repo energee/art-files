@@ -25,8 +25,10 @@ import { DocumentEditor } from "../src/App";
 it("keeps a settings field focused while its value is edited", async () => {
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
+  let savedDpi = DEFAULT_RENDER.dpi;
   function Harness() {
     const [render, setRender] = useState({ ...DEFAULT_RENDER });
+    savedDpi = render.dpi;
     return createElement(DocumentEditor, {
       active: true, fileToOpen: null, onOpenSettled: vi.fn(), onMeta: vi.fn(),
       saveSlot: { current: null }, render, onRenderChange: setRender,
@@ -49,6 +51,7 @@ it("keeps a settings field focused while its value is edited", async () => {
     }
     await act(async () => { field.blur(); });
     expect(field.value).toBe("725");
+    expect(savedDpi).toBe(725);
   } finally {
     await act(async () => { root.unmount(); });
     container.remove();

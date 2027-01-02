@@ -16,10 +16,13 @@ describe("QR options", () => {
   it("rounded style emits arcs on rects", () => {
     expect(qrPath(qrShapes("test", { style: "rounded" }), 100)).toContain("a ");
   });
-  it("higher EC level yields an equal-or-larger matrix", () => {
-    const l = qrShapes("test", { ecLevel: "L" }).count;
-    const h = qrShapes("test", { ecLevel: "H" }).count;
-    expect(h).toBeGreaterThanOrEqual(l);
+  it("higher EC level reserves more capacity for the same byte payload", () => {
+    // Thirty bytes fit a smaller symbol at L than at H. A four-byte payload
+    // fits version 1 at both levels and cannot catch an ignored EC option.
+    const payload = "abcdefghijklmnopqrstuvwxyz1234";
+    const l = qrShapes(payload, { ecLevel: "L" }).count;
+    const h = qrShapes(payload, { ecLevel: "H" }).count;
+    expect(h).toBeGreaterThan(l);
   });
   it("empty data yields no modules instead of a code for a space (#72)", () => {
     for (const style of ["dots", "square", "rounded"] as const) {
@@ -34,6 +37,10 @@ describe("QR options", () => {
     const a = qrShapes("same", { style: "square" });
     const b = qrShapes("same", { style: "dots" });
     expect(a).not.toBe(b);
+    expect(a.squares!.length).toBeGreaterThan(0);
+    expect(a.dots).toEqual([]);
+    expect(b.dots.length).toBeGreaterThan(0);
+    expect(b.squares).toBeUndefined();
   });
   it("keeps two payloads at once, so two QR layers do not evict each other (#779)", () => {
     const a = qrShapes("A");

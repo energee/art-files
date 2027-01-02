@@ -78,6 +78,27 @@ describe("⌘K over an open dialog (#237)", () => {
     expect(palette()).toBeNull();
   });
 
+  it.each([{ repeat: true }, { isComposing: true }, { keyCode: 229 }, { altKey: true }, { shiftKey: true }])("does not toggle the palette for repeated, composing or differently modified shortcuts (%j)", async (init) => {
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, ...init }));
+    });
+    expect(palette()).toBeNull();
+    await pressK(document.body);
+    await vi.waitFor(() => expect(palette()).not.toBeNull());
+    await act(async () => {
+      palette()!.querySelector("input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, ...init }));
+    });
+    expect(palette()).not.toBeNull();
+  });
+
+  it("leaves a shortcut already handled by the focused control alone", async () => {
+    const field = document.createElement("input");
+    field.addEventListener("keydown", event => event.preventDefault());
+    document.body.append(field);
+    await pressK(field);
+    expect(palette()).toBeNull();
+  });
+
   it("Ctrl+K opens the palette with Caps Lock on, when the key reads as an upper-case K (#787)", async () => {
     await act(async () => {
       document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "K", ctrlKey: true, bubbles: true, cancelable: true }));
@@ -85,10 +106,102 @@ describe("⌘K over an open dialog (#237)", () => {
     await vi.waitFor(() => expect(palette()).not.toBeNull(), { timeout: 5000 });
   });
 
+  it("runs the command and reopens with an empty search even if exit motion never finishes", async () => {
+    const run = vi.fn();
+    await act(async () => root.render(<CommandMenu actions={[{ id: "view-rendered", label: "Rendered", run }]} />));
+    await pressK(document.body);
+    await vi.waitFor(() => expect(palette()).not.toBeNull());
+    const input = palette()!.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Rendered");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(input.value).toBe("Rendered");
+    const dialog = input.closest('[role="dialog"]')!;
+    Object.defineProperty(dialog, "getAnimations", { value: () => [{
+      playState: "paused", finished: new Promise(() => {}), effect: { getComputedTiming: () => ({ endTime: 100 }) },
+    }] });
+    await act(async () => palette()!.querySelector<HTMLElement>('[cmdk-item]')!.click());
+    expect(run).toHaveBeenCalledOnce();
+    expect(dialog.isConnected).toBe(false);
+    await pressK(document.body);
+    expect(palette()!.querySelector("input")!.value).toBe("");
+  });
+
+  it("finds commands by either platform's shortcut and never runs a disabled match", async () => {
+    const run = vi.fn();
+    await act(async () => root.render(<CommandMenu actions={[
+      { id: "save", label: "Save label", key: "s", mods: "⇧⌘", disabled: true, run },
+      { id: "plain", label: "Other action", run: vi.fn() },
+    ]} />));
+    await pressK(document.body);
+    await vi.waitFor(() => expect(palette()).not.toBeNull());
+    const input = palette()!.querySelector<HTMLInputElement>("input")!;
+    for (const search of ["Ctrl+Shift+S", "⇧⌘S"]) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, search);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const match = palette()!.querySelector<HTMLElement>("[cmdk-item]")!;
+      expect(match.textContent).toContain("Save label");
+      expect(match.getAttribute("aria-disabled")).toBe("true");
+      await act(async () => {
+        match.click();
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      });
+      expect(run).not.toHaveBeenCalled();
+      expect(palette()).not.toBeNull();
+    }
+  });
+
+  it("clears an empty-result search and returns keyboard focus to the search field", async () => {
+    const run = vi.fn();
+    await act(async () => root.render(<CommandMenu actions={[{ id: "a", label: "Show Guides", run }]} />));
+    await pressK(document.body);
+    await vi.waitFor(() => expect(palette()).not.toBeNull());
+    const input = palette()!.querySelector<HTMLInputElement>("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "not-a-real-command-xyz");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const clear = [...palette()!.querySelectorAll("button")].find(button => button.textContent === "Clear search")!;
+    await act(async () => { clear.focus(); clear.click(); });
+    expect(input.value).toBe("");
+    expect(document.activeElement).toBe(input);
+    expect(palette()!.querySelector("[cmdk-item]")?.textContent).toContain("Show Guides");
+    const close = [...palette()!.querySelectorAll("button")].find(button => button.textContent === "Close")!;
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    await act(async () => {
+      close.focus();
+      close.dispatchEvent(enter);
+      if (!enter.defaultPrevented) close.click();
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(palette()).toBeNull();
+  });
+
+  it("Escape returns focus to the control that opened the palette", async () => {
+    const trigger = document.body.appendChild(document.createElement("button"));
+    trigger.textContent = "Edit layer";
+    await act(async () => { trigger.focus(); });
+    await pressK(trigger);
+    await vi.waitFor(() => expect(palette()).not.toBeNull());
+    const input = palette()!.querySelector<HTMLInputElement>("input")!;
+    await vi.waitFor(() => expect(document.activeElement).toBe(input));
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(palette()).toBeNull();
+  });
+
   it("⌘K opens the palette from the app, and ⌘K inside the palette closes it", async () => {
     await pressK(document.body);
     await vi.waitFor(() => expect(palette()).not.toBeNull(), { timeout: 5000 });
     const input = document.querySelector("[data-slot=command-input]") as HTMLInputElement;
+    expect(input.getAttribute("aria-label")).toBe("Search for a command to run...");
+    const label = document.getElementById(input.getAttribute("aria-labelledby")!);
+    expect(label?.textContent).toBe("Search for a command to run...");
     expect(input.closest('[data-slot="dialog-content"]')).not.toBeNull();
     await pressK(input);
     expect(palette()).toBeNull();

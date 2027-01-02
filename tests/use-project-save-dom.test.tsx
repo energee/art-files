@@ -7,6 +7,10 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { useProjectSave } from "@/useProjectSave";
+import { fileVersion } from "@/fileVersions";
+import { deferred } from "./deferred";
+
+vi.mock("@/nativeSaveLock", () => import("./native-save-lock"));
 
 it("saveProject resolves false and reports the error when packing throws", async () => {
   const onError = vi.fn();
@@ -32,10 +36,11 @@ it("saveProject packs for the path the label is written to", async () => {
   vi.doMock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
   const written: string[] = [];
   vi.doMock("@tauri-apps/plugin-fs", () => ({
-    writeFile: async () => undefined,
+    open: async () => ({ write: async (bytes: Uint8Array) => bytes.length, close: async () => {} }),
     rename: async (_from: string, to: string) => { written.push(to); },
     remove: async () => undefined,
-    exists: async () => true, stat: async () => ({ mtime: new Date(1) }), // bindPath's baseline stat
+    readFile: async () => new Uint8Array([1]),
+    exists: async (path: string) => !path.endsWith("b.label"), stat: async () => ({ mtime: new Date(1) }),
   }));
   const { useProjectSave: hook } = await import("@/useProjectSave");
   const packedFor: (string | undefined)[] = [];
@@ -49,9 +54,7 @@ it("saveProject packs for the path the label is written to", async () => {
   }
   const root = createRoot(document.createElement("div"));
   await act(async () => { root.render(createElement(Probe)); });
-  // Settle bindPath's baseline stat first: vitest can hand a second, overlapping
-  // dynamic import of a doMocked module the real one.
-  await act(async () => { api!.bindPath("/Users/me/beers/a.label"); await new Promise((r) => setTimeout(r, 0)); });
+  await act(async () => { api!.bindPath("/Users/me/beers/a.label"); await api!.boundVersion(); });
   await expect(api!.saveProject()).resolves.toBe(true);
   expect(packedFor).toEqual(["/Users/me/beers/a.label"]);
   expect(written).toEqual(["/Users/me/beers/a.label"]);
@@ -69,8 +72,9 @@ it("saveProject fails an oversized label before the dialog, and repacks for Save
   const dialog = vi.fn(async () => "/Users/me/other/b.label");
   vi.doMock("@tauri-apps/plugin-dialog", () => ({ save: dialog }));
   vi.doMock("@tauri-apps/plugin-fs", () => ({
-    writeFile: async () => undefined, rename: async () => undefined, remove: async () => undefined,
-    exists: async () => true, stat: async () => ({ mtime: new Date(1) }), // bindPath's baseline stat
+    open: async () => ({ write: async (bytes: Uint8Array) => bytes.length, close: async () => {} }), rename: async () => undefined, remove: async () => undefined,
+    readFile: async () => new Uint8Array([1]),
+    exists: async (path: string) => !path.endsWith("b.label"), stat: async () => ({ mtime: new Date(1) }),
   }));
   const { useProjectSave: hook } = await import("@/useProjectSave");
   let tooBig = true;
@@ -101,43 +105,76 @@ it("saveProject fails an oversized label before the dialog, and repacks for Save
   vi.doUnmock("@tauri-apps/plugin-fs");
 });
 
-// Audit: crash recovery rebinds a restored tab only to a file still carrying
-// the mtime this tab saw (recovery.ts canRebind), so binding a path records
-// it, and a save re-records it once the tab's own write has landed.
-it("bindPath and a save record the bound file's mtime as the recovery baseline", async () => {
+// Recovery retains the actual opened/saved bytes' version, not the edited
+// document or a fresh read of a file another app may have replaced.
+it("bindPath and a save record the saved content and mtime as the recovery baseline", async () => {
   vi.resetModules();
   vi.doMock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
   let mtime = 100;
   vi.doMock("@tauri-apps/plugin-fs", () => ({
-    writeFile: async () => undefined,
+    open: async () => ({ write: async (bytes: Uint8Array) => bytes.length, close: async () => {} }),
     rename: async () => { mtime = 200; },
     remove: async () => undefined,
     exists: async () => true,
-    stat: async () => ({ mtime: new Date(mtime) }),
+    readFile: async () => new Uint8Array([1]),
+    stat: async (path: string) => ({ mtime: new Date(path.includes(".saving-") ? 200 : mtime) }),
   }));
   const { useProjectSave: hook } = await import("@/useProjectSave");
   let api: ReturnType<typeof hook> | undefined;
   function Probe() {
     api = hook({
-      pack: () => new Uint8Array([1]),
+      pack: () => new Uint8Array([2]),
       exportBase: "x", onSaved: () => true, onError: vi.fn(),
     });
     return null;
   }
   const root = createRoot(document.createElement("div"));
   await act(async () => { root.render(createElement(Probe)); });
-  await act(async () => { api!.bindPath("/w/a.label"); await new Promise((r) => setTimeout(r, 0)); });
-  expect(api!.boundModifiedAt()).toBe(100);
-  await act(async () => { await api!.saveProject(); await new Promise((r) => setTimeout(r, 0)); });
-  expect(api!.boundModifiedAt()).toBe(200);
-  // A baseline the caller already knows (a restore cleared to rebind) is taken as is.
-  act(() => api!.bindPath("/w/b.label", 42));
-  expect(api!.boundModifiedAt()).toBe(42);
+  await act(async () => { api!.bindPath("/w/a.label", undefined, new Uint8Array([1])); });
+  expect(await api!.boundVersion()).toEqual(await fileVersion(new Uint8Array([1]), 100));
+  await act(async () => { await api!.saveProject(); });
+  expect(await api!.boundVersion()).toEqual(await fileVersion(new Uint8Array([2]), 200));
+  const restored = await fileVersion(new Uint8Array([3]), 42);
+  act(() => api!.bindPath("/w/b.label", restored));
+  expect(await api!.boundVersion()).toEqual(restored);
+  // Mtime-only callers never gain a content digest by reading today's file.
+  act(() => api!.bindPath("/w/legacy.label", 42));
+  expect(await api!.boundVersion()).toBe(42);
   act(() => api!.forgetProjectFile());
-  expect(api!.boundModifiedAt()).toBeUndefined();
+  expect(await api!.boundVersion()).toBeUndefined();
   act(() => root.unmount());
   vi.doUnmock("@tauri-apps/api/core");
   vi.doUnmock("@tauri-apps/plugin-fs");
+});
+
+it("a delayed old baseline cannot replace the version of a later binding", async () => {
+  vi.resetModules();
+  const gate = deferred<number>();
+  vi.doMock("@/files", async (importOriginal) => ({
+    ...await importOriginal<typeof import("@/files")>(),
+    nativeModifiedAt: () => gate.promise,
+  }));
+  // Reload after installing this test's filesystem boundary.
+  const { useProjectSave: hook } = await import("@/useProjectSave");
+  const newer = await fileVersion(new Uint8Array([2]), 200);
+  let api: ReturnType<typeof hook> | undefined;
+  function Probe() {
+    api = hook({ pack: () => new Uint8Array([1]), exportBase: "x", onSaved: () => true, onError: vi.fn() });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  onTestFinished(() => { act(() => root.unmount()); vi.doUnmock("@/files"); });
+  await act(async () => { root.render(createElement(Probe)); });
+  act(() => api!.bindPath("/w/old.label", undefined, new Uint8Array([1])));
+  const old = api!.boundVersion();
+  const oldSnapshot = api!.captureBaseline();
+  act(() => api!.bindPath("/w/new.label", newer));
+  expect(oldSnapshot()).toBeUndefined();
+  gate.resolve(100);
+  await old;
+  expect(oldSnapshot()).toEqual(await fileVersion(new Uint8Array([1]), 100));
+  expect(await api!.boundVersion()).toEqual(newer);
+  expect(api!.filePath).toBe("/w/new.label");
 });
 
 /** A useProjectSave bound to /w/a.label whose writes each wait for the test:
@@ -148,14 +185,20 @@ async function heldSave(fail = (_n: number) => false) {
   const written: number[] = [];
   const landed: number[] = [];
   const finish: (() => void)[] = [];
-  vi.doMock("@/files", () => ({
-    confirmOverwrite: async () => "overwrite",
+  const entered: { promise: Promise<void>; resolve: () => void }[] = [];
+  const started = (n: number) => entered[n] ??= deferred<void>();
+  vi.doMock("@/files", async (importOriginal) => ({
+    ...await importOriginal<typeof import("@/files")>(),
+    confirmOverwrite: async () => ({ choice: "overwrite", version: undefined }),
     nativeModifiedAt: async () => 1,
     saveThrough: async (content: ((name: string) => Uint8Array) | Uint8Array, options: { target?: { path: string } }) => {
       const path = options.target?.path ?? "/w/x.label"; // what Save As picks
       const bytes = typeof content === "function" ? content(path) : content;
       const n = written.push(bytes[0]) - 1;
-      await new Promise<void>((resolve) => { finish.push(resolve); });
+      const held = deferred<void>();
+      finish.push(held.resolve);
+      started(n).resolve();
+      await held.promise;
       if (fail(n)) throw new Error("Disk full");
       landed.push(bytes[0]);
       return { name: path, bytes, target: { path } };
@@ -174,12 +217,17 @@ async function heldSave(fail = (_n: number) => false) {
   }
   const root = createRoot(document.createElement("div"));
   const render = (doc: number) => act(async () => { root.render(createElement(Probe, { doc })); });
+  onTestFinished(() => {
+    for (const release of finish) release();
+    act(() => root.unmount());
+    vi.doUnmock("@/files");
+  });
   await render(1);
   act(() => api!.bindPath("/w/a.label"));
   return {
     written, landed, onSaved, onError, render, api: () => api!, save: (as?: boolean) => api!.saveProject(as),
+    started: (n: number) => started(n).promise,
     release: (n: number) => finish[n](),
-    cleanup: () => { act(() => root.unmount()); vi.doUnmock("@/files"); },
   };
 }
 
@@ -188,36 +236,37 @@ async function heldSave(fail = (_n: number) => false) {
 it("a Save during a write waits its turn, then writes the newest document", async () => {
   const s = await heldSave();
   const first = s.save();
-  await vi.waitFor(() => expect(s.written).toEqual([1]));
+  await s.started(0);
+  expect(s.written).toEqual([1]);
   await s.render(2);
   const second = s.save();
   await s.render(3); // edited again while that Save waits
-  await new Promise((r) => setTimeout(r, 0));
   expect(s.written).toEqual([1]); // the second write has not started
   s.release(0);
-  await vi.waitFor(() => expect(s.written).toEqual([1, 3]));
+  await s.started(1);
+  expect(s.written).toEqual([1, 3]);
   expect(s.landed).toEqual([1]);
   s.release(1);
   await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
   expect(s.landed).toEqual([1, 3]); // the newest bytes land last
-  s.cleanup();
 });
 
 // A failed write must not read as saved, and must not stop the Save behind it.
 it("a failed write reports failure, and the Save behind it still runs", async () => {
   const s = await heldSave((n) => n === 0);
   const first = s.save();
-  await vi.waitFor(() => expect(s.written).toEqual([1]));
+  await s.started(0);
+  expect(s.written).toEqual([1]);
   const second = s.save();
   s.release(0);
   await expect(first).resolves.toBe(false);
   expect(s.onError).toHaveBeenCalledWith("Could not save label: Disk full");
   expect(s.onSaved).not.toHaveBeenCalled();
-  await vi.waitFor(() => expect(s.written).toEqual([1, 1]));
+  await s.started(1);
+  expect(s.written).toEqual([1, 1]);
   s.release(1);
   await expect(second).resolves.toBe(true);
   expect(s.onSaved).toHaveBeenCalledOnce();
-  s.cleanup();
 });
 
 // #693: a pristine tab's Save As sheet can sit open while an OS open lands in
@@ -226,37 +275,39 @@ it("a failed write reports failure, and the Save behind it still runs", async ()
 it("a Save finishing after an Open leaves the Open's binding and clean state", async () => {
   const s = await heldSave();
   const saving = s.save(true);
-  await vi.waitFor(() => expect(s.written).toEqual([1]));
+  await s.started(0);
+  expect(s.written).toEqual([1]);
   act(() => s.api().bindPath("/w/opened.label"));
   s.release(0);
   await act(async () => { await expect(saving).resolves.toBe(false); });
   expect(s.api().filePath).toBe("/w/opened.label");
   expect(s.onSaved).not.toHaveBeenCalled();
-  s.cleanup();
 });
 
 // A dropped .label has no file: the Save must not bind it to the sheet's either.
 it("a Save finishing after a pathless Open leaves the tab unbound", async () => {
   const s = await heldSave();
   const saving = s.save(true);
-  await vi.waitFor(() => expect(s.written).toEqual([1]));
+  await s.started(0);
+  expect(s.written).toEqual([1]);
   act(() => s.api().forgetProjectFile());
   s.release(0);
   await act(async () => { await expect(saving).resolves.toBe(false); });
   expect(s.api().filePath).toBeNull();
-  s.cleanup();
 });
 
 // An edit is not an Open: Save As still moves the tab to the file it wrote.
 it("an edit during Save As still binds the tab to the new file", async () => {
   const s = await heldSave();
   const saving = s.save(true);
-  await vi.waitFor(() => expect(s.written).toEqual([1]));
+  await s.started(0);
+  expect(s.written).toEqual([1]);
   await s.render(2);
   s.release(0);
   await act(async () => { await expect(saving).resolves.toBe(true); });
   expect(s.api().filePath).toBe("/w/x.label");
-  s.cleanup();
+  // Recovery reconnects against the bytes written, not the newer edit.
+  expect(await s.api().boundVersion()).toEqual(await fileVersion(new Uint8Array([1]), 1));
 });
 
 // Phone layout, Phase 5 (Task 5.3). With no save picker (iOS Safari, Firefox)

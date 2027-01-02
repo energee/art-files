@@ -9,7 +9,7 @@ import type { Layer, TextLayer } from "@/model/layers";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { InspectorFontPicker } from "./LayerInspectorSections";
 import {
-  DimensionField, PT, ignoringContentAndPlacement, useInspectorOptions, type Ctx,
+  DimensionField, MODULE_WIDTH, PT, ignoringContentAndPlacement, useInspectorOptions, type Ctx,
 } from "./LayerInspectorControls";
 import { ScrubField } from "./ScrubField";
 
@@ -114,7 +114,7 @@ export const InspectorQuickTools = memo(function InspectorQuickTools(props: Ctx 
     case "barcode": return (
       <QuickField badge={badge(["moduleW"], t("Module width"))}>
         <DimensionField id={`${id}-modulew`} label={quickLabel(t("Module width"))} unit={props.unit}
-          value={layer.moduleW} min={0.01} max={10} step={0.01} dragStep={0.05} inline
+          value={layer.moduleW} {...MODULE_WIDTH} inline
           onChange={(moduleW) => set({ moduleW })} />
       </QuickField>
     );

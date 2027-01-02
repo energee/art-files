@@ -40,11 +40,13 @@ const readbacks = vi.hoisted(() => ({ count: 0 }));
 vi.mock("../src/three/canModel", () => ({ loadCanGeometry: async () => new THREE.BoxGeometry(1, 2, 1) }));
 vi.mock("../src/three/studioEnvironment", () => ({ loadStudioEnvironment: async () => new THREE.CubeTexture() }));
 import { CanScene, type CanSceneMode } from "../src/three/canScene";
-import { buildLabelTextures, type LabelTextures } from "../src/three/labelTextures";
+import { FoilMask } from "../src/three/foilMask";
+import { buildLabelTextures, releaseLabelTextures, type LabelTextures } from "../src/three/labelTextures";
 
 type Label = THREE.MeshStandardMaterial;
 type Internals = {
   scene: THREE.Scene;
+  single: THREE.Group;
   renderer: THREE.WebGLRenderer;
   textures: LabelTextures;
   canModel: THREE.Object3D | null;
@@ -52,6 +54,7 @@ type Internals = {
   labelMesh: THREE.Mesh;
   flat: { front: THREE.Mesh; back: THREE.Mesh<THREE.BufferGeometry, Label> };
   packGroup: THREE.Group | null;
+  prepareView(): Promise<void>;
 };
 
 const canvas = () => {
@@ -100,7 +103,7 @@ beforeEach(() => {
 
 async function loadedScene(mode: CanSceneMode = "can") {
   const host = document.createElement("div");
-  Object.defineProperties(host, { clientWidth: { value: 640 }, clientHeight: { value: 480 } });
+  Object.defineProperties(host, { clientWidth: { value: 640, configurable: true }, clientHeight: { value: 480 } });
   const scene = new CanScene(host, mode);
   const internals = scene as unknown as Internals;
   await vi.waitFor(() => {
@@ -145,8 +148,10 @@ it.each(["resume", "dispose", "failure"] as const)("handles %s while shaders are
     };
   }));
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const preparation = vi.spyOn(internals, "prepareView");
   const before = renders.count;
   scene.setMode("flat");
+  const submitted = vi.mocked(internals.renderer.compileAsync).mock.calls.length;
   drainFrames();
   scene.setMode("can");
   drainFrames();
@@ -154,7 +159,7 @@ it.each(["resume", "dispose", "failure"] as const)("handles %s while shaders are
   if (action === "dispose") scene.dispose();
   if (action === "resume") expect(scene.pause()).toBe(true);
   finish();
-  await Promise.resolve();
+  await preparation.mock.results[0].value;
   drainFrames();
   if (action === "resume") {
     expect(renders.count).toBe(before);
@@ -162,7 +167,7 @@ it.each(["resume", "dispose", "failure"] as const)("handles %s while shaders are
     drainFrames();
   }
   expect(renders.count > before).toBe(action !== "dispose");
-  expect(internals.renderer.compileAsync).toHaveBeenCalledTimes(1);
+  expect(internals.renderer.compileAsync).toHaveBeenCalledTimes(submitted);
   if (action !== "dispose") scene.dispose();
   warn.mockRestore();
 });
@@ -175,8 +180,12 @@ it.each(["flat", "can", "pack"] as const)("prepares only %s materials and upload
   scene.applyTextures(plates());
   drainFrames();
   expect(renders.count).toBe(0);
-  await vi.waitFor(() => expect(renderer.compileAsync).toHaveBeenCalledTimes(1));
-  const [subject] = vi.mocked(renderer.compileAsync).mock.calls[0];
+  await vi.waitFor(() => {
+    drainFrames();
+    expect(renders.count).toBeGreaterThan(0);
+  });
+  const subject = mode === "flat" ? internals.flat.front : internals.single;
+  expect(renderer.compileAsync).toHaveBeenCalledWith(subject, expect.any(THREE.PerspectiveCamera), internals.scene);
   const materials: THREE.Material[] = [];
   subject.traverse(o => { if (o instanceof THREE.Mesh) materials.push(o.material); });
   expect(materials).toContain(internals.labelMaterial);
@@ -189,6 +198,35 @@ it.each(["flat", "can", "pack"] as const)("prepares only %s materials and upload
   drainFrames();
   expect(renders.count).toBeGreaterThan(0);
   scene.dispose();
+});
+
+it("waits for mask shaders without drawing stale foil when artwork changes during compilation", async () => {
+  const scene = new CanScene(document.createElement("div"), "flat");
+  const internals = scene as unknown as Internals;
+  vi.spyOn(internals.renderer.extensions, "has").mockReturnValue(true);
+  const preparation = vi.spyOn(internals, "prepareView");
+  const update = vi.spyOn(FoilMask.prototype, "update");
+  let finish!: (subject: THREE.Object3D) => void;
+  vi.mocked(internals.renderer.compileAsync).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  try {
+    scene.applyTextures(plates());
+    const latest = plates();
+    scene.applyTextures(latest);
+    drainFrames();
+    expect(renders.maskPasses).toBe(0);
+    expect(renders.count).toBe(0);
+    finish(internals.flat.front);
+    await preparation.mock.results[0].value;
+    await vi.waitFor(() => {
+      drainFrames();
+      expect(renders.count).toBeGreaterThan(0);
+    });
+    expect(update).toHaveBeenCalledExactlyOnceWith(latest.mask!.canvas, expect.any(Number));
+    expect(internals.textures).toBe(latest);
+  } finally {
+    scene.dispose();
+    update.mockRestore();
+  }
 });
 
 it.each([1 + 1e-12, 1.5])("chooses opening artwork density at %sx zoom", zoom => {
@@ -207,11 +245,11 @@ it.each([1 + 1e-12, 1.5])("chooses opening artwork density at %sx zoom", zoom =>
 
 it("links smooth aluminum before geometry arrives and never draws the empty buffer", async () => {
   const scene = new CanScene(document.createElement("div"), "can");
-  const { renderer } = scene as unknown as Internals;
+  const { renderer, single: subject } = scene as unknown as Internals;
   vi.spyOn(renderer.extensions, "has").mockReturnValue(true);
   const tex = plates();
   scene.beginArtwork(tex.art, true);
-  const [subject] = vi.mocked(renderer.compileAsync).mock.calls[0];
+  expect(renderer.compileAsync).toHaveBeenCalledWith(subject, expect.any(THREE.PerspectiveCamera), expect.any(THREE.Scene));
   const body = subject.children.find(o => o instanceof THREE.Mesh && o.material instanceof THREE.MeshPhysicalMaterial) as THREE.Mesh;
   expect(body.geometry.getAttribute("normal").itemSize).toBe(3);
   scene.applyTextures(tex);
@@ -229,16 +267,19 @@ it("starts compiling before pixels exist but never uploads or shows an unpainted
   vi.spyOn(renderer.extensions, "has").mockReturnValue(true);
   const tex = plates();
   scene.beginArtwork(tex.art, true);
-  expect(renderer.compileAsync).toHaveBeenCalledTimes(1);
+  const submitted = vi.mocked(renderer.compileAsync).mock.calls.length;
+  expect(submitted).toBeGreaterThan(0);
   expect(renderer.initTexture).not.toHaveBeenCalled();
   await vi.waitFor(() => expect((scene as unknown as Internals).scene.environment).not.toBeNull());
   drainFrames();
   expect(renders.count).toBe(0);
   expect(scene.pause()).toBe(false);
   scene.applyTextures(tex);
-  drainFrames();
-  expect(renders.count).toBeGreaterThan(0);
-  expect(renderer.compileAsync).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => {
+    drainFrames();
+    expect(renders.count).toBeGreaterThan(0);
+  });
+  expect(renderer.compileAsync).toHaveBeenCalledTimes(submitted);
   scene.dispose();
 });
 
@@ -305,6 +346,32 @@ it("updates same-size art in place and releases storage when the plate grows", a
   expect(freed).toHaveBeenCalledTimes(1);
 });
 
+it("keeps one pack across transitions and shows updated art on every copy", async () => {
+  const { scene, internals } = await loadedScene("pack");
+  const pack = internals.packGroup!;
+  const units = [...pack.children];
+  scene.setMode("flat");
+  expect(pack.visible).toBe(false);
+  scene.applyTextures(plates());
+  scene.setMode("can");
+  expect(pack.visible).toBe(false);
+  scene.setMode("pack");
+  drainFrames();
+  expect(pack.visible).toBe(true);
+  expect(internals.packGroup).toBe(pack);
+  expect(pack.children).toEqual(units);
+  const labels: THREE.Mesh[] = [];
+  pack.traverse(o => {
+    if ((o as THREE.Mesh).material === internals.labelMaterial) labels.push(o as THREE.Mesh);
+  });
+  expect(labels).toHaveLength(4);
+  for (const label of labels) {
+    expect(label.geometry).toBe(internals.labelMesh.geometry);
+    expect((label.material as Label).map!.image).toBe(internals.textures.art);
+  }
+  scene.dispose();
+});
+
 it("paints a rebuild, in every view", async () => {
   for (const mode of ["can", "pack", "flat"] as const) {
     const { scene, internals } = await loadedScene(mode);
@@ -368,6 +435,34 @@ it("reuses a GPU mask for color-only edits but recomputes it for changed glyphs"
   scene.dispose();
 });
 
+it("releases obsolete background references without reclassifying an unchanged foil mask", async () => {
+  const { scene, internals } = await loadedScene();
+  const page = { kind: "page", id: "background", role: "background", asset: "background", x: 0, y: 0, w: 100, h: 80 } as const;
+  const firstAssets = { images: { background: canvas() } };
+  const nextAssets = { images: { background: canvas() } };
+  const first = buildLabelTextures([page, foilText], firstAssets, "serif", null);
+  scene.applyTextures(first);
+  const map = internals.labelMaterial.metalnessMap;
+  const passes = renders.maskPasses;
+  const nextPlan = [page, foilText];
+  const next = buildLabelTextures(nextPlan, nextAssets, "serif", first);
+  try {
+    expect(next.mask!.canvas).toBe(first.mask!.canvas);
+    expect(next.mask!.assets).toBe(nextAssets);
+    expect(next.mask!.plan).toBe(nextPlan);
+    scene.applyTextures(next);
+    releaseLabelTextures(first, next);
+    expect(first.art.width).toBe(0);
+    expect(next.mask!.canvas.width).toBeGreaterThan(0);
+    expect(internals.labelMaterial.metalnessMap).toBe(map);
+    expect(renders.maskPasses).toBe(passes);
+  } finally {
+    scene.dispose();
+    releaseLabelTextures(first);
+    releaseLabelTextures(next);
+  }
+});
+
 it("drops the foil target for a flood, skips softness work and restores foil on the next knockout", async () => {
   const { scene, internals } = await loadedScene();
   const label = internals.labelMaterial;
@@ -411,8 +506,10 @@ it("switches the live foil lighting and relief between Rendered and Can without 
 
 it("feeds metalness and bump from one texture", async () => {
   const { scene, internals } = await loadedScene();
+  expect(internals.labelMaterial.metalnessMap).not.toBeNull();
   expect(internals.labelMaterial.bumpMap).toBe(internals.labelMaterial.metalnessMap);
   scene.setLabelOptions({ edgeSoftnessRatio: 0.004 });
+  expect(internals.labelMaterial.metalnessMap).not.toBeNull();
   expect(internals.labelMaterial.bumpMap).toBe(internals.labelMaterial.metalnessMap);
   scene.dispose();
 });
@@ -440,10 +537,112 @@ it("changes both die-cut radii without a texture upload or program change", asyn
   scene.dispose();
 });
 
+it("does not reallocate the drawing buffer on unchanged entry observations", async () => {
+  const { scene, internals } = await loadedScene();
+  const resize = vi.spyOn(internals.renderer, "setSize");
+  const host = internals.renderer.domElement.parentElement!;
+  for (let entry = 0; entry < 3; entry++) {
+    expect(scene.pause()).toBe(true);
+    scene.applyTextures(internals.textures);
+    scene.resize();
+    drainFrames();
+  }
+  expect(resize).not.toHaveBeenCalled();
+  Object.defineProperty(host, "clientWidth", { value: 800 });
+  scene.resize();
+  expect(resize).toHaveBeenCalledExactlyOnceWith(800, 480);
+  scene.dispose();
+});
+
+it("redraws a same-size pane at the new display density and skips duplicate observations", async () => {
+  const { scene, internals } = await loadedScene();
+  const ratio = vi.spyOn(internals.renderer, "setPixelRatio");
+  const before = renders.count;
+  try {
+    vi.stubGlobal("devicePixelRatio", 3);
+    scene.resize();
+    drainFrames();
+    expect(renders.count).toBeGreaterThan(before);
+    scene.resize();
+    expect(ratio).toHaveBeenCalledExactlyOnceWith(3);
+    vi.stubGlobal("devicePixelRatio", 1);
+    scene.resize();
+    expect(ratio).toHaveBeenLastCalledWith(2);
+  } finally {
+    scene.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("restores a parked foil target only when the scene is resumed", async () => {
+  const { scene, internals } = await loadedScene();
+  expect(scene.pause()).toBe(true);
+  const before = { ...renders };
+  const canvas = internals.renderer.domElement;
+  canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+  canvas.dispatchEvent(new Event("webglcontextrestored"));
+  drainFrames();
+  expect(renders).toEqual(before);
+  scene.applyTextures(internals.textures);
+  drainFrames();
+  expect(renders.maskPasses).toBe(before.maskPasses + 1);
+  expect(renders.count).toBeGreaterThan(before.count);
+  scene.dispose();
+});
+
+it("defers mask changes during loss and recovers the latest label", async () => {
+  const { scene, internals } = await loadedScene();
+  const canvas = internals.renderer.domElement;
+  const before = { ...renders };
+  const loss = new Event("webglcontextlost", { cancelable: true });
+  canvas.dispatchEvent(loss);
+  expect(loss.defaultPrevented).toBe(true);
+  const edited = plates();
+  scene.applyTextures(edited);
+  scene.setLabelOptions({ edgeSoftnessRatio: 0.004 });
+  drainFrames();
+  expect(renders).toEqual(before);
+  canvas.dispatchEvent(new Event("webglcontextrestored"));
+  drainFrames();
+  expect(internals.textures).toBe(edited);
+  expect(internals.labelMaterial.map!.image).toBe(edited.art);
+  expect(renders.maskPasses).toBeGreaterThan(before.maskPasses);
+  expect(renders.count).toBeGreaterThan(before.count);
+  scene.dispose();
+});
+
+it("restarts compilation after loss without letting the stale compile unblock a frame", async () => {
+  const { scene, internals } = await loadedScene();
+  const { renderer } = internals;
+  vi.spyOn(renderer.extensions, "has").mockReturnValue(true);
+  const finish: Array<(mesh: THREE.Object3D) => void> = [];
+  vi.mocked(renderer.compileAsync).mockImplementation(() =>
+    new Promise<THREE.Object3D>(resolve => finish.push(resolve)));
+  const preparation = vi.spyOn(internals, "prepareView");
+  scene.setLight(15);
+  const stale = finish.splice(0);
+  const before = { ...renders };
+  renderer.domElement.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+  renderer.domElement.dispatchEvent(new Event("webglcontextrestored"));
+  for (const resolve of stale) resolve(internals.labelMesh);
+  await preparation.mock.results[0].value;
+  drainFrames();
+  expect(renders).toEqual(before);
+  for (const resolve of finish) resolve(internals.labelMesh);
+  await preparation.mock.results[1].value;
+  await vi.waitFor(() => {
+    drainFrames();
+    expect(renders.count).toBeGreaterThan(before.count);
+    expect(renders.maskPasses).toBeGreaterThan(before.maskPasses);
+  });
+  scene.dispose();
+});
+
 it("rebuilds the target after context restoration and edge softness changes", async () => {
   const { scene, internals } = await loadedScene();
   const canvas = internals.renderer.domElement;
   const before = renders.maskPasses;
+  canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
   canvas.dispatchEvent(new Event("webglcontextrestored"));
   expect(renders.maskPasses).toBeGreaterThan(before);
   const restored = renders.maskPasses;

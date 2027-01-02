@@ -17,7 +17,7 @@ vi.mock("@/components/CommandPalette", async () => {
   probe.imports++;
   await probe.gate;
   const { createElement: h } = await import("react");
-  return { CommandPalette: (p: { open: boolean }) => p.open ? h("div", { "data-testid": "palette" }) : null };
+  return { CommandPalette: () => h("div", { "data-testid": "palette" }) };
 });
 import { CommandMenu } from "@/components/CommandMenu";
 
@@ -42,7 +42,13 @@ it("a blocked ⌘K fetches nothing; a loading palette already blocks the tab's k
     expect(document.querySelector("[data-testid=palette]")).toBeNull();
     expect(dialogOpen()).toBe(true);
 
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(dialogOpen()).toBe(false);
     await act(async () => { probe.release(); await probe.gate; });
+    expect(document.querySelector("[data-testid=palette]")).toBeNull();
+    await pressK();
     await vi.waitFor(() => expect(document.querySelector("[data-testid=palette]")).not.toBeNull());
   } finally {
     await act(async () => root.unmount());

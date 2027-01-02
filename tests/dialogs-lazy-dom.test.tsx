@@ -36,7 +36,7 @@ vi.mock("../src/components/MasterSaveReview", async () => {
 vi.mock("../src/components/CommandPalette", async () => {
   const { createElement: h } = await import("react");
   probe.palette++;
-  return { CommandPalette: (p: { open: boolean }) => p.open ? h("div", { "data-testid": "palette" }) : null };
+  return { CommandPalette: () => h("div", { "data-testid": "palette" }) };
 });
 import { DocumentEditor } from "../src/App";
 

@@ -10,6 +10,10 @@ Settings or Save Master is open, every shortcut below (file, edit, view, the
 sidebar toggle and the arrow-key nudge) and the menu commands leave the tab
 behind it alone: close the dialog first.
 
+In **Edit Master…**, `⌘S` or `Ctrl+S` opens **Save Master** for review. It doesn't save the label. Undo and Redo in the designer stop before a private label edit.
+
+To disable `1`–`4`, `R` and `G` everywhere, turn off **Single-key shortcuts** in [Settings → Keyboard](/docs/settings#keyboard).
+
 ## File and edit
 
 | Action | Keys |
@@ -27,6 +31,10 @@ behind it alone: close the dialog first.
 | Settings | `⌘,` |
 
 On Windows and Linux, `⌘` is `Ctrl`.
+
+Tab into the document strip to focus the active label. Use `←` and `→` to move between tabs, or `Home` and `End` to reach the first or last. Press `Enter` or `Space` to switch, `Delete` or `Backspace` to close the focused label, or `Tab` to move to **New tab**.
+
+Choose **Edit → Edit history…** or search for it in the command palette to jump to an earlier or later state in this tab. The current state is marked. You can move forward again until you make a new edit, which replaces later steps. This list holds up to 100 editing steps. It doesn't restore files on disk. For previous saves of a shared master, use [Revision history](/docs/masters-and-labels#restoring-a-saved-master).
 
 ## View
 
@@ -50,12 +58,15 @@ On Windows and Linux, `⌘` is `Ctrl`.
 | --- | --- |
 | Nudge selection | Arrow keys (1 pt) |
 | Coarse nudge | `⇧` + arrow (10 pt) |
+| Fine nudge on the canvas | `Alt` / `⌥` + arrow (0.1 pt) |
+| Move along one axis / keep proportions | Hold `⇧` while dragging / resizing |
+| Bypass snapping | Hold `Alt` / `⌥` while dragging or resizing |
 | Rename one selected layer | `⌘R` (Enter saves, Escape cancels) |
 | Hide or show selected layers | `⇧⌘H` |
 | Lock or unlock selected layers on the canvas | `⇧⌘L` (except page art) |
 | Duplicate one selected layer | `⌘D` / `Ctrl+D` (except Background and the full-page Metallic mask) |
+| Copy, cut or paste layers | `⌘C`, `⌘X`, `⌘V` outside fields (use Ctrl on Windows). [Copy and paste](/docs/layers#copy-and-paste) |
 | Remove selected layers | Delete / Backspace (from the Layers list or the canvas; not while typing in a field or editing on the label, with a button focused or from inside a toast) |
-| Remove a master from the library | Delete (on its highlighted row in the open master picker) |
 | Reorder selected layers | `⌥↑` / `⌥↓` on macOS; `Alt+↑` / `Alt+↓` on Windows/Linux (focus a selected Layers row) |
 | Edit selected text or code | Enter on the canvas or selected layer row, or click selected text on the label |
 | Finish an on-preview text edit, keeping the text | Checkmark, Esc or a click away (Enter too in a one-line box) |
@@ -65,6 +76,6 @@ On Windows and Linux, `⌘` is `Ctrl`.
 | Pan | Right-button drag, or one finger where there is no layer, or on a locked one |
 | Zoom | Scroll or pinch. Type a % in the status bar |
 
-Export PDF As…, Export PSD As…, Open Master, Save Master, View → Appearance, View → Units and the Layer menu's **Add Text / Image / Barcode / QR Layer** and **Remove Layer** live in the menus and the palette. With two-file export on, the As… pairs and the single artwork and mask PDFs have no shortcuts. New Variant is in the palette and at the foot of the master picker, not the menus. None of these has a dedicated key, except Remove Layer's Delete / Backspace above (the menu shows `⌫` as a reminder).
+Export PDF As…, Export PSD As…, Open Master, Save Master, View → Appearance, View → Units and the Layer menu's **Add Text / Image / Barcode / QR Layer** and **Remove Layer** live in the menus and the palette. With two-file export on, the As… pairs and the single artwork and mask PDFs have no shortcuts. New Variant is in the palette and in **Master actions** (`…`) beside the picker. None of these has a dedicated key, except Remove Layer's Delete / Backspace above (the menu shows `⌫` as a reminder).
 
 While the label is invalid, `⌘E` and `⇧⌘E` export nothing and show a **Can't export yet** toast with the reason; its **Show layer** button selects the first invalid layer and focuses its value field.

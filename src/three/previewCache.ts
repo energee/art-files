@@ -167,15 +167,18 @@ async function png(blob: Blob, width: number, height: number): Promise<boolean> 
 
 async function decode(blob: Blob, width: number, height: number): Promise<HTMLCanvasElement> {
   const image = await createImageBitmap(blob);
+  const canvas = document.createElement("canvas");
   try {
     if (image.width !== width || image.height !== height) throw new Error("Invalid preview dimensions");
-    const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Preview canvas unavailable");
     context.drawImage(image, 0, 0);
     return canvas;
+  } catch (error) {
+    canvas.width = canvas.height = 0;
+    throw error;
   } finally {
     image.close();
   }
@@ -185,6 +188,7 @@ export async function readPreview(
   key: string, width: number, height: number, mask: boolean,
 ): Promise<{ art: HTMLCanvasElement; mask: HTMLCanvasElement | null } | null> {
   if (!KEY.test(key) || !dimensions(width, height)) return null;
+  let art: HTMLCanvasElement | undefined;
   try {
     const value = await stored<unknown>("readonly", (store, result) => {
       const request = store.get(key);
@@ -195,9 +199,10 @@ export async function readPreview(
       || (mask && !value.mask) || !await png(value.art, width, height)
       || (value.mask && !await png(value.mask, width, height))) return null;
     // Decode serially: a bad or unavailable mask must never publish half a hit.
-    const art = await decode(value.art, width, height);
+    art = await decode(value.art, width, height);
     return { art, mask: mask && value.mask ? await decode(value.mask, width, height) : null };
   } catch {
+    if (art) art.width = art.height = 0;
     return null;
   }
 }
@@ -214,6 +219,9 @@ export async function savePreview(
   try {
     const width = art.width, height = art.height;
     const artPng = await encode(art);
+    // A newer frame may retire the mask while art encodes. Skip this stale
+    // cache write, keeping native PNG encoder scratch space serial and bounded.
+    if (mask && (mask.width !== width || mask.height !== height)) return;
     const maskPng = mask ? await encode(mask) : null;
     if (!artPng || (mask && !maskPng) || !await png(artPng, width, height)
       || (maskPng && !await png(maskPng, width, height))) return;

@@ -2,12 +2,11 @@
 // value is authored in PDF points and has to mean the same thing in four
 // places: the width every renderer centres and justifies against, the hit
 // box the preview draws, the PDF text-state operator that actually spaces
-// the glyphs, and the deviation check that offers a Reset. One file, because
+// the glyphs, and migration of older labels. One file, because
 // the whole point of the feature is that those four cannot disagree.
 import { describe, expect, it } from "vitest";
 import { buildArtPdf, buildMaskPdf } from "../src/pdf/build";
 import { parseDescription } from "../src/description";
-import { isDefaultStyle } from "./legacy/elements";
 import { defaultConfig } from "../src/defaults";
 import * as L from "./legacy/layout";
 import { assets, boxOfLayer, contentStreamText, measure, configPlan, configLayers, planAssets } from "./fixtures";
@@ -40,12 +39,15 @@ describe("letter-spacing in the config model", () => {
     expect(d.lines[0].letterSpacing).toBe(0.6);
   });
 
-  it("counts a respaced element as deviating from its shipped style", () => {
+  it("preserves a legacy name's letter spacing in the live print plan", async () => {
     const cfg = defaultConfig();
-    expect(isDefaultStyle("name", cfg.nameStyle)).toBe(true);
-    expect(isDefaultStyle("name", { ...cfg.nameStyle, letterSpacing: 0.4 })).toBe(false);
-    // Absent and an explicit 0 are the same thing to every renderer.
-    expect(isDefaultStyle("name", { ...cfg.nameStyle, letterSpacing: 0 })).toBe(true);
+    cfg.beerName = "ALE";
+    for (const spacing of [undefined, 0, 0.4]) {
+      if (spacing === undefined) delete cfg.nameStyle.letterSpacing;
+      else cfg.nameStyle.letterSpacing = spacing;
+      const name = (await configPlan(cfg)).filter(item => item.id === "name");
+      expect(name).toMatchObject([{ kind: "text", text: "ALE", tracking: spacing ?? 0 }]);
+    }
   });
 });
 
@@ -68,11 +70,12 @@ describe("the art PDF's character-spacing operator", () => {
   it("emits Tc for a tracked element and clears it again", async () => {
     const cfg = defaultConfig();
     cfg.nameStyle.letterSpacing = 0.4;
-    const text = await contentStreamText(await buildArtPdf(await configPlan(cfg), assets));
-    expect(text).toContain("0.4 Tc");
-    // Cleared after the draw: Tc is page-wide state, so a stray one would
-    // silently space every element drawn after the name.
-    expect(text).toContain("0 Tc");
+    const name = (await configPlan(cfg)).filter(item => item.id === "name");
+    const text = await contentStreamText(await buildArtPdf(name, assets));
+    // A reset belonging to Info or another run cannot clear a leaked name state.
+    expect(text.match(/[-.\d]+ Tc\b/g)).toEqual(["0.4 Tc", "0 Tc"]);
+    expect(text.indexOf("0.4 Tc")).toBeLessThan(text.indexOf("Tj"));
+    expect(text.lastIndexOf("Tj")).toBeLessThan(text.indexOf("0 Tc"));
   });
 
   it("emits no Tc at all when nothing is tracked", async () => {
@@ -142,11 +145,16 @@ describe("the shipped keyline colour", () => {
   });
 
   it("draws the volume's stroke in that black on the art plate", async () => {
-    const text = await contentStreamText(await buildArtPdf(await configPlan(defaultConfig()), assets));
-    expect(text).toContain("0 g");
+    const volume = async (cfg: ReturnType<typeof defaultConfig>) => {
+      const items = (await configPlan(cfg)).filter(item => item.id === "volume");
+      return contentStreamText(await buildArtPdf(items, assets));
+    };
+    const text = await volume(defaultConfig());
     const bare = defaultConfig();
     bare.volume.stroke = "none";
-    const plain = await contentStreamText(await buildArtPdf(await configPlan(bare), assets));
+    const plain = await volume(bare);
+    expect(text).toMatch(/^0 G$/m);
+    expect(plain).not.toMatch(/^0 G$/m);
     expect(showOps(text)).toBeGreaterThan(showOps(plain));
   });
 });
