@@ -57,7 +57,10 @@ fn is_staged_sibling(lock: &Path, staged: &Path) -> bool {
         return false;
     };
     let prefix = format!("{stem}.saving-");
-    let Some(uuid) = name.strip_prefix(&prefix).and_then(|s| s.strip_suffix(suffix)) else {
+    let Some(uuid) = name
+        .strip_prefix(&prefix)
+        .and_then(|s| s.strip_suffix(suffix))
+    else {
         return false;
     };
     uuid.len() == 36
@@ -160,13 +163,13 @@ impl SaveLock {
     // A contender can open the old inode just before another writer removes
     // it. Never treat that detached handle as ownership of a replacement.
     fn owns_path(&self) -> bool {
-        fs::symlink_metadata(&self.path)
-            .is_ok_and(|m| m.is_file())
+        fs::symlink_metadata(&self.path).is_ok_and(|m| m.is_file())
             && Handle::from_path(&self.path).is_ok_and(|other| other == self.handle)
     }
 
     fn sync(&self, path: &Path) -> io::Result<()> {
-        let invalid = || io::Error::new(io::ErrorKind::PermissionDenied, "Invalid staged save path");
+        let invalid =
+            || io::Error::new(io::ErrorKind::PermissionDenied, "Invalid staged save path");
         if !self.owns_path()
             || !is_staged_sibling(&self.path, path)
             || !fs::symlink_metadata(path)?.is_file()
@@ -280,7 +283,9 @@ pub async fn acquire_save_lock(
         .and_then(|s| s.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("label") || ext.eq_ignore_ascii_case("master"));
     if !document {
-        if !export_destination_allowed(&paths.destination, paired_with.as_deref(), |p| scope.is_allowed(p)) {
+        if !export_destination_allowed(&paths.destination, paired_with.as_deref(), |p| {
+            scope.is_allowed(p)
+        }) {
             return Err("Export destination is outside the filesystem scope".into());
         }
         // Never add a derived mask to the runtime scope: it must not become
@@ -476,9 +481,21 @@ mod tests {
         let chosen = root.join("Été [print].pdf");
         let allowed = |p: &Path| p == chosen;
         assert!(export_destination_allowed(&chosen, None, allowed));
-        assert!(export_destination_allowed(&root.join("Été [print]-mask.pdf"), Some(&chosen), allowed));
-        assert!(!export_destination_allowed(&root.join("Été [print]-mask.pdf"), None, allowed));
-        assert!(export_destination_allowed(&root.join("Été [print]-mask.psd"), Some(&chosen), allowed));
+        assert!(export_destination_allowed(
+            &root.join("Été [print]-mask.pdf"),
+            Some(&chosen),
+            allowed
+        ));
+        assert!(!export_destination_allowed(
+            &root.join("Été [print]-mask.pdf"),
+            None,
+            allowed
+        ));
+        assert!(export_destination_allowed(
+            &root.join("Été [print]-mask.psd"),
+            Some(&chosen),
+            allowed
+        ));
         for rejected in [
             "other.pdf",
             "Été [print]-mask.zip",
@@ -486,7 +503,11 @@ mod tests {
             "Été [print]-mask-mask.pdf",
             "sub/Été [print]-mask.pdf",
         ] {
-            assert!(!export_destination_allowed(&root.join(rejected), Some(&chosen), allowed));
+            assert!(!export_destination_allowed(
+                &root.join(rejected),
+                Some(&chosen),
+                allowed
+            ));
         }
         assert!(!export_destination_allowed(&root, Some(&chosen), allowed));
         for art in ["Été [print].PDF", "Été [print].unusual", "Été [print]"] {
