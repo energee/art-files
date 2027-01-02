@@ -33,7 +33,7 @@ that section to the new version (see .agents/release-steward.md).
 - Preview and Can views recover after backgrounding, display changes and graphics resets. Opening large artwork, switching tabs and working in 3D use less temporary memory without reducing export resolution. Rendered view no longer triggers a resize loop.
 
 ### Saving and recovery
-- Follow artwork imports by filename and stage. Save and export wait for the chosen artwork to load. Late loads no longer replace another document's artwork, and opening the wrong file type explains how to proceed without leaving an empty tab.
+- Follow artwork imports by filename and stage. Saving, approving a proof and exporting wait for all artwork, including a newly opened master's background and mask. Late loads no longer replace another document's artwork, and opening the wrong file type explains how to proceed without leaving an empty tab.
 - A damaged draft no longer blocks other tabs from recovering. Captiva checks the original label's contents and timestamp before reconnecting a recovered tab. If it cannot verify the original, Save asks for a destination.
 - Competing saves no longer silently replace one another. Resume an interrupted save without removing lock files, or choose **Save As** when another writer is active.
 - Desktop saves and PDF, PSD, Illustrator and ZIP exports finish writing each file before replacing the original. Outside a batch, if only part of an art/mask pair saves, export both again.

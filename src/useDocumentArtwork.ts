@@ -37,7 +37,7 @@ type Inputs = {
   active: boolean;
   edits: Pick<ReturnType<typeof useDocumentEdits>,
     "doc" | "past" | "future" | "jump" | "markDirty" | "setContent">;
-  session: Pick<ReturnType<typeof useMasterSession>, "origins" | "adopting" | "crossSwitch">;
+  session: Pick<ReturnType<typeof useMasterSession>, "origins" | "adopting" | "setAdopting" | "isAdopting" | "crossSwitch">;
   clearSelection: () => void;
 };
 
@@ -360,8 +360,10 @@ export function useDocumentArtwork({ active, edits, session, clearSelection }: I
   async function adoptMasterAssets(a: MasterAssets, slots = savedAssetsRef.current): Promise<void> {
     const { texture, mask, customImages } = slots;
     const current = newestRun("adopt");
-    adopting.current = a;
-    await Promise.all([
+    session.setAdopting(a);
+    // A failed layer image must not unlock a save while either plate is
+    // still decoding. A superseded master never unlocks its successor.
+    const results = await Promise.allSettled([
       !texture && a.texture ? adoptRaster("texture", assetToFile(a.texture), current) : null,
       !mask && a.mask ? adoptRaster("mask", assetToFile(a.mask), current) : null,
       (async () => {
@@ -378,7 +380,9 @@ export function useDocumentArtwork({ active, edits, session, clearSelection }: I
         });
       })(),
     ]);
-    if (current()) adopting.current = null;
+    if (!current()) return;
+    session.setAdopting(null);
+    for (const result of results) if (result.status === "rejected") throw result.reason;
   }
 
   /** The assets this tab holds right now, read by the unmount cleanup: a
@@ -457,7 +461,7 @@ export function useDocumentArtwork({ active, edits, session, clearSelection }: I
       imageError.clear();
     },
     currentDocument, addImages, resetArtwork, decodeArtwork, installDecodedArtwork,
-    labelAssets, onPacked, importing: imports > 0,
+    labelAssets, onPacked, importing: imports > 0 || session.isAdopting,
     importFeedback, feedbackVersion: feedbackRun.current, dismissImport, clearLayerImage,
     onTexture: (file: File) => trackImport(importFile("texture", file, t("Texture"), texture?.name,
       newestRun("texture"), readRaster, decoded => swapLoaded(setTexture, previewOnce(decoded, file)), textureError)),

@@ -989,6 +989,23 @@ it("the well's X stops a decode still running (#686)", async () => {
 const templateArt = (name: string) => ({ texture: ownAsset(name) });
 const otherMaster = (id: string): Master => ({ ...lolevMaster(), id, name: id });
 
+it("blocks proof approval and save until both plates from the opened master are ready", async () => {
+  const release = gateDecoding("slow-mask.png");
+  const { saveSlot } = await mount();
+  openMasterFile(otherMaster("two-plates"), { texture: ownAsset("art.png"), mask: ownAsset("slow-mask.png") });
+  await run("master-open");
+  await textureShown("art.png");
+  const approval = () => menu.actions.find(c => c.id === "artwork-approval")!;
+  expect(approval().disabled).toBe(true);
+  expect(saveSlot.current).toBeNull();
+
+  await release();
+  expect(approval().disabled).toBe(false);
+  const { assets } = await savedAssets(saveSlot);
+  expect(assets.texture?.name).toBe("art.png");
+  expect(assets.mask?.name).toBe("slow-mask.png");
+});
+
 it("art dropped while the master's texture decodes keeps the slot (#687)", async () => {
   const release = gateDecoding("template.png");
   const { saveSlot } = await mount();

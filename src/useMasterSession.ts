@@ -36,6 +36,13 @@ export function useMasterSession(docRef: RefObject<Doc>) {
   const [switches] = useState(() => new WeakMap<Doc, { before: Snapshot; after?: Snapshot }>());
   const generation = useRef(0);
   const adopting = useRef<MasterAssets | null>(null);
+  // History snapshots need the pending assets synchronously. Save and print
+  // also need a render when the last decode finishes, even on failure.
+  const [isAdopting, setIsAdopting] = useState(false);
+  function setAdopting(assets: MasterAssets | null) {
+    adopting.current = assets;
+    setIsAdopting(assets !== null);
+  }
   const [update, setUpdate] = useState<MasterRevision | null>(null);
   const currentUpdate = useRef<MasterRevision | null>(null);
   const checking = useRef<MasterRevision | null>(null);
@@ -65,7 +72,7 @@ export function useMasterSession(docRef: RefObject<Doc>) {
   function resetMaster(master: Master, assets: MasterAssets, path?: string, handle?: FileSystemFileHandle,
     modified?: number | FileVersion, bytes?: Uint8Array) {
     generation.current++;
-    adopting.current = null;
+    setAdopting(null);
     offerUpdate(null);
     pristineMaster.current = master;
     pristineAssets.current = assets;
@@ -105,11 +112,11 @@ export function useMasterSession(docRef: RefObject<Doc>) {
     else if (destination.handle && typeof destination.version === "object")
       masterBaseline.recordHandle(destination.handle.target, undefined, destination.version);
     origins.current = destination.origins;
-    adopting.current = destination.adopting;
+    setAdopting(destination.adopting);
     offerUpdate(sameFile && newer && newer.master !== destination.baseline ? newer : destination.update);
     return restored;
   }
   return { pristineMaster, pristineAssets, masterFileHandle, masterFilePath, masterBaseline,
     bindMasterPath, savedTick, repaintMasterDirty, resetMaster, origins, generation,
-    update, currentUpdate, offerUpdate, publish, rememberSwitch, crossSwitch, adopting };
+    update, currentUpdate, offerUpdate, publish, rememberSwitch, crossSwitch, adopting, setAdopting, isAdopting };
 }
